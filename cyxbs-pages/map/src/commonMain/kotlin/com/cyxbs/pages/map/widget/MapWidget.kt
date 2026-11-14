@@ -44,10 +44,6 @@ fun MapWidgetCompose(
     onMapContainerChange = { size ->
       viewmodel.mapContainer.value = size
     },
-    onMapWidgetStateChange = { scale, offset ->
-      mapWidgetState.setScale(scale)
-      mapWidgetState.setOffset(offset)
-    },
     onClick = { offset ->
       if (mapWidgetState.isLock) {
         toast("取消锁定后对地图进行操作")

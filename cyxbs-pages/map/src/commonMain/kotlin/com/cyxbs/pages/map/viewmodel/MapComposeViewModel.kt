@@ -19,11 +19,11 @@ import com.cyxbs.pages.map.util.calculatePlaceInMap
 import com.cyxbs.pages.map.widget.AnchorItemState
 import com.cyxbs.pages.map.widget.MapUiEvent
 import com.cyxbs.pages.map.widget.MapWidgetState
+import kotlin.time.Clock
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withTimeoutOrNull
-import com.cyxbs.pages.map.util.getMilliseconds
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.readBytes
 import io.ktor.client.request.forms.MultiPartFormDataContent
@@ -80,7 +80,7 @@ class MapComposeViewModel : BaseViewModel() {
         uploadPhotoResultState.value = false
         for (i in imageList.indices) {
           val file = imageList[i]
-          val fileName = getMilliseconds().toString() + "${i}.jpg"
+          val fileName = Clock.System.now().toEpochMilliseconds().toString() + "${i}.jpg"
           val fileBytes = file.readBytes()
           val multipartBody = MultiPartFormDataContent(
             formData {

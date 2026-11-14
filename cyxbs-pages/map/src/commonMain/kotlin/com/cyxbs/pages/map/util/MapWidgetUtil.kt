@@ -13,26 +13,6 @@ import com.cyxbs.pages.map.model.bean.PlaceItem
  */
 
 /**
- * @param ratio 盒子的宽高比
- * @param containerSize 盒子的尺寸
- * @param offset 偏离的offset
- * @param scale 放缩倍数
- * @return 返回经过放缩后的偏离位置(不超过盒子范围)
- */
-fun actualOffset(ratio: Float, containerSize: IntSize, offset: Offset, scale: Float) : Offset {
-  val containerWith = containerSize.width.toFloat() // 容器的宽
-  val containerHeight = containerWith / ratio // 用宽/宽高比拿到高
-  val scaleWith = containerWith * scale // 放缩后的宽
-  val scaleHeight = containerHeight * scale // 放缩后的高
-  val maxX = (scaleWith - containerWith).coerceAtLeast(0f) / 2f // 计算以中心为原点两边的范围
-  val maxY = (scaleHeight - containerHeight).coerceAtLeast(0f) / 2f // 同上
-  return Offset(
-    x = offset.x.coerceIn(-maxX, maxX),
-    y = offset.y.coerceIn(-maxY, maxY)
-  )
-}
-
-/**
  * 用于计算当前坐标在地图中的真实坐标
  * @param center 容器中心的坐标
  * @param offset 当前的偏移量
