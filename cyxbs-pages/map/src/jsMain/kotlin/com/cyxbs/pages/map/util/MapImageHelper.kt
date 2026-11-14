@@ -1,7 +1,9 @@
 package com.cyxbs.pages.map.util
 
+import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import io.github.vinceglb.filekit.PlatformFile
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import okio.Sink
 
 
@@ -17,15 +19,16 @@ actual fun getSink(append: Boolean): Sink {
 }
 
 actual fun isFileExist(): Boolean {
-  TODO("Not yet implemented")
+  // Web 端没有本地文件系统，地图图片只存在于内存中
+  return false
 }
 
 actual suspend fun deleteImageFile() {
 }
 
-actual suspend fun getImageFile(): ByteArray? {
+actual suspend fun cachedImageSource(version: Long): SubsamplingImageSource? {
   return null
 }
 
 actual val dispatchersIO: CoroutineDispatcher
-  get() = TODO("Not yet implemented")
+  get() = Dispatchers.Default

@@ -59,6 +59,7 @@ import com.cyxbs.components.utils.compose.clickableNoIndicator
 import com.cyxbs.components.utils.compose.clickableSingle
 import com.cyxbs.components.utils.compose.dark
 import com.cyxbs.components.utils.compose.getWindowScreenSize
+import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import com.cyxbs.components.utils.extensions.toast
 import com.cyxbs.pages.map.api.MapNavArgument
 import com.cyxbs.pages.map.model.MapImageLoadRequest
@@ -490,7 +491,7 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
     anchorItemStateList = viewmodel.anchorItemStateList,
     mapContainer = viewmodel.mapContainer
   )
-  val imageResult by produceState<ByteArray?>(
+  val imageResult by produceState<SubsamplingImageSource?>(
     null,
     mapInfo?.mapUrl,
     mapInfo?.pictureVersion,
@@ -512,7 +513,7 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
       },
     )) {
       is MapImageLoadResult.Success -> {
-        value = result.bytes
+        value = result.source
         viewmodel.progressDialogState.value = false
         if (result.updateAvailable) {
           viewmodel.updateMapDialogState.value = true
@@ -533,7 +534,7 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
     viewmodel.mapInfo.value?.let { mapInfo ->
       imageResult?.let { imageResult ->
         MapWidgetCompose(
-          inputStream = imageResult,
+          source = imageResult,
           mapInfo = mapInfo,
           mapWidgetState = viewmodel.mapWidgetState,
           anchorItemState = viewmodel.anchorItemState,

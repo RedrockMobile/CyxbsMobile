@@ -1,6 +1,7 @@
 package com.cyxbs.pages.map.util
 
 import com.cyxbs.components.utils.network.HttpClientNoToken
+import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import io.github.vinceglb.filekit.PlatformFile
 import io.ktor.client.call.body
 import io.ktor.client.plugins.onDownload
@@ -23,7 +24,14 @@ expect fun getAbsolutePath(): String
 expect fun getSink(append: Boolean = false): Sink
 expect fun isFileExist(): Boolean
 expect suspend fun deleteImageFile()
-expect suspend fun getImageFile(): ByteArray?
+
+/**
+ * 获取本地已缓存的地图图片数据源，文件不存在时返回 null。
+ *
+ * 返回文件数据源而非整图字节，让分片解码器按需读取区域，避免大图全量读入堆内存；
+ * [version] 作为数据源 key，地图版本更新时触发解码器重建。
+ */
+expect suspend fun cachedImageSource(version: Long): SubsamplingImageSource?
 expect val dispatchersIO: CoroutineDispatcher
 
 /**
@@ -54,7 +62,7 @@ object MapImageHelper {
           sink.write(bytes)
           sink.flush()
         }
-        getImageFile()?.isNotEmpty() == true
+        isFileExist()
       }.onFailure {
         if (isFileExist()) {
           runCatching { deleteImageFile() }

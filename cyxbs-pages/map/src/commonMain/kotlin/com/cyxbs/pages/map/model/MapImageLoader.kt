@@ -1,8 +1,9 @@
 package com.cyxbs.pages.map.model
 
+import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import com.cyxbs.pages.map.util.MapImageDownloadResult
 import com.cyxbs.pages.map.util.MapImageHelper
-import com.cyxbs.pages.map.util.getImageFile
+import com.cyxbs.pages.map.util.cachedImageSource
 import kotlinx.coroutines.CancellationException
 
 internal data class MapImageLoadRequest(
@@ -13,15 +14,21 @@ internal data class MapImageLoadRequest(
 
 internal sealed interface MapImageLoadResult {
   data class Success(
-    val bytes: ByteArray,
+    val source: SubsamplingImageSource,
     val updateAvailable: Boolean,
   ) : MapImageLoadResult
 
   data class Failure(val cause: Throwable) : MapImageLoadResult
 }
 
+/**
+ * 地图底图加载器。
+ *
+ * 优先复用本地缓存文件并把文件路径交给分片解码器，避免把整张底图读入堆内存；
+ * 缓存写入失败（如 Web 端无文件系统）时退回内存字节数据源。
+ */
 internal class MapImageLoader(
-  private val readCachedImage: suspend () -> ByteArray? = { getImageFile() },
+  private val readCachedSource: suspend (Long) -> SubsamplingImageSource? = { cachedImageSource(it) },
   private val readCachedVersion: () -> Long? = { MapDataRepository.getMapVersion() },
   private val downloadImage: suspend (String, (Long, Long) -> Unit) -> MapImageDownloadResult =
     { url, listener -> MapImageHelper.downloadImage(url, listener) },
@@ -34,11 +41,11 @@ internal class MapImageLoader(
   ): MapImageLoadResult {
     try {
       if (!request.forceDownload) {
-        val cachedImage = readCachedImage()
         val cachedVersion = readCachedVersion()
-        if (cachedImage != null && cachedImage.isNotEmpty() && cachedVersion != null) {
+        val cachedSource = cachedVersion?.let { readCachedSource(it) }
+        if (cachedSource != null) {
           return MapImageLoadResult.Success(
-            bytes = cachedImage,
+            source = cachedSource,
             updateAvailable = cachedVersion != request.version,
           )
         }
@@ -61,7 +68,18 @@ internal class MapImageLoader(
         } catch (_: Exception) {
         }
       }
-      return MapImageLoadResult.Success(downloadResult.bytes, updateAvailable = false)
+      val cachedSource = if (downloadResult.isCached) {
+        readCachedSource(request.version)
+      } else {
+        null
+      }
+      return MapImageLoadResult.Success(
+        source = cachedSource ?: SubsamplingImageSource.Bytes(
+          bytes = downloadResult.bytes,
+          key = request.version,
+        ),
+        updateAvailable = false,
+      )
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {

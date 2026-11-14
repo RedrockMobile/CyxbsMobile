@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cyxbs.components.utils.compose.clickableSingle
 import com.cyxbs.components.utils.extensions.toast
+import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import com.cyxbs.pages.map.model.bean.MapInfo
 import com.cyxbs.pages.map.util.calculateOriginPosition
 import com.cyxbs.pages.map.viewmodel.MapComposeViewModel
@@ -29,7 +30,7 @@ import org.jetbrains.compose.resources.painterResource
 @Composable
 fun MapWidgetCompose(
   modifier: Modifier = Modifier,
-  inputStream: ByteArray?,
+  source: SubsamplingImageSource?,
   mapInfo: MapInfo,
   mapWidgetState: MapWidgetState,
   anchorItemState: AnchorItemState,
@@ -38,7 +39,7 @@ fun MapWidgetCompose(
   val viewmodel = viewModel(MapComposeViewModel::class)
 
   MapImageLoad(
-    inputStream = inputStream,
+    source = source,
     mapWidgetState = mapWidgetState,
     onMapContainerChange = { size ->
       viewmodel.mapContainer.value = size

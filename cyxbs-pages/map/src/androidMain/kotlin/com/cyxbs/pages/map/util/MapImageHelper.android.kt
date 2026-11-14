@@ -1,5 +1,6 @@
 package com.cyxbs.pages.map.util
 
+import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.absolutePath
@@ -7,7 +8,6 @@ import io.github.vinceglb.filekit.delete
 import io.github.vinceglb.filekit.div
 import io.github.vinceglb.filekit.exists
 import io.github.vinceglb.filekit.filesDir
-import io.github.vinceglb.filekit.readBytes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,9 +38,14 @@ actual suspend fun deleteImageFile() = withContext(Dispatchers.IO) {
   imageFile.delete()
 }
 
-actual suspend fun getImageFile(): ByteArray? {
-  return if (isFileExist()) imageFile.readBytes() else null
-}
+actual suspend fun cachedImageSource(version: Long): SubsamplingImageSource? =
+  withContext(Dispatchers.IO) {
+    if (isFileExist()) {
+      SubsamplingImageSource.File(getAbsolutePath(), key = version)
+    } else {
+      null
+    }
+  }
 
 actual val dispatchersIO: CoroutineDispatcher
   get() = Dispatchers.IO
