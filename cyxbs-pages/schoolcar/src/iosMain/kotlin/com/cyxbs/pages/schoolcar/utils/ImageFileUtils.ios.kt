@@ -1,5 +1,6 @@
 package com.cyxbs.pages.schoolcar.utils
 
+import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.absolutePath
@@ -7,7 +8,6 @@ import io.github.vinceglb.filekit.delete
 import io.github.vinceglb.filekit.div
 import io.github.vinceglb.filekit.exists
 import io.github.vinceglb.filekit.filesDir
-import io.github.vinceglb.filekit.readBytes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,8 +34,8 @@ actual suspend fun deleteImageFile() = withContext(Dispatchers.Default) {
   imageFile.delete()
 }
 
-actual suspend fun getImageFile(): ByteArray? {
-  return if (isFileExist()) imageFile.readBytes() else null
+actual suspend fun cachedImageSource(): SubsamplingImageSource? = withContext(Dispatchers.Default) {
+  return@withContext if (isFileExist()) SubsamplingImageSource.File(getAbsolutePath()) else null
 }
 
 actual val dispatchersIO: CoroutineDispatcher

@@ -14,7 +14,6 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.util.fastAny
-import com.jvziyaoyao.scale.zoomable.util.getMilliseconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -23,6 +22,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.pow
+import kotlin.time.Clock
 
 /**  
  * description ： 事件分发
@@ -56,7 +56,7 @@ suspend fun PointerInputScope.detectTransformGestures(
 			var lockedToPanZoom = false
 
 			awaitFirstDown(requireUnconsumed = false)
-			val t0 = getMilliseconds()
+			val t0 = Clock.System.now().toEpochMilliseconds()
 			var releasedEvent: PointerEvent? = null
 			var moveCount = 0
 			// 这里开始事件
@@ -106,7 +106,7 @@ suspend fun PointerInputScope.detectTransformGestures(
 				}
 			} while (event.changes.fastAny { it.pressed })
 
-			var t1 = getMilliseconds()
+			var t1 = Clock.System.now().toEpochMilliseconds()
 			val dt = t1 - t0
 			val dlt = t1 - lastReleaseTime
 			if (moveCount == 0) releasedEvent?.let { e ->
