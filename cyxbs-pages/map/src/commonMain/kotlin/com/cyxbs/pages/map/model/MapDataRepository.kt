@@ -22,7 +22,6 @@ object MapDataRepository {
 
   private const val SETTING_KEY_MAP_INFO = "map_info" // 地图基本信息
   private const val SETTING_KEY_MAP_BUTTON_INFO = "map_button_info" // 地图按钮信息
-  private const val SETTING_KEY_MAP_VERSION = "map_version" // 地图版本信息
   private const val SETTING_KEY_MAP_PLACE_DETAIL = "map_place_detail" // 地点详细信息
   private const val SETTING_KEY_MAP_COLLECT_LIST = "map_collect_list" // 收藏列表
   private const val SETTING_KEY_MAP_SEARCH_HISTORY = "map_search_history" // 搜索历史
@@ -59,20 +58,6 @@ object MapDataRepository {
         mapSettings.remove(SETTING_KEY_MAP_BUTTON_INFO)
       }.getOrNull()
     }
-  }
-
-  /**
-   * 保存地图版本号
-   */
-  fun saveMapVersion(version: Long) {
-    mapSettings.putLong(SETTING_KEY_MAP_VERSION, version)
-  }
-
-  /**
-   * 拿取地图版本号
-   */
-  fun getMapVersion(): Long? {
-    return mapSettings.getLongOrNull(SETTING_KEY_MAP_VERSION)
   }
 
   /**

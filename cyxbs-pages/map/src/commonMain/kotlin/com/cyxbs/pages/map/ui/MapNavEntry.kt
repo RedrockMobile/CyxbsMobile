@@ -30,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -59,12 +58,8 @@ import com.cyxbs.components.utils.compose.clickableNoIndicator
 import com.cyxbs.components.utils.compose.clickableSingle
 import com.cyxbs.components.utils.compose.dark
 import com.cyxbs.components.utils.compose.getWindowScreenSize
-import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import com.cyxbs.components.utils.extensions.toast
 import com.cyxbs.pages.map.api.MapNavArgument
-import com.cyxbs.pages.map.model.MapImageLoadRequest
-import com.cyxbs.pages.map.model.MapImageLoadResult
-import com.cyxbs.pages.map.model.MapImageLoader
 import com.cyxbs.pages.map.util.clickAnimation
 import com.cyxbs.pages.map.util.clickCompass
 import com.cyxbs.pages.map.viewmodel.SearchViewModel
@@ -483,48 +478,13 @@ fun SymbolListCompose(modifier: Modifier = Modifier) {
 @Composable
 fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
   val viewmodel = viewModel(MapComposeViewModel::class)
-  val mapInfo = viewmodel.mapInfo.value
-  val imageLoader = remember { MapImageLoader() }
   val mapUiController = rememberMapUiController(
     mapWidgetState = viewmodel.mapWidgetState,
     mainAnchorState = viewmodel.anchorItemState,
     anchorItemStateList = viewmodel.anchorItemStateList,
     mapContainer = viewmodel.mapContainer
   )
-  val imageResult by produceState<SubsamplingImageSource?>(
-    null,
-    mapInfo?.mapUrl,
-    mapInfo?.pictureVersion,
-    viewmodel.isUpdateStart.value
-  ) {
-    mapInfo ?: return@produceState
-    when (val result = imageLoader.load(
-      request = MapImageLoadRequest(
-        url = mapInfo.mapUrl,
-        version = mapInfo.pictureVersion,
-        forceDownload = viewmodel.isUpdateStart.value,
-      ),
-      onDownloadStart = {
-        viewmodel.downloadProgress.value = 0f
-        viewmodel.progressDialogState.value = true
-      },
-      onProgress = { progress ->
-        viewmodel.downloadProgress.value = progress
-      },
-    )) {
-      is MapImageLoadResult.Success -> {
-        value = result.source
-        viewmodel.progressDialogState.value = false
-        if (result.updateAvailable) {
-          viewmodel.updateMapDialogState.value = true
-        }
-      }
-      is MapImageLoadResult.Failure -> {
-        viewmodel.progressDialogState.value = false
-        viewmodel.downloadFailedDialogState.value = true
-      }
-    }
-  }
+  val imageResult = viewmodel.mapImageSource.value
   viewmodel.maxScale =
     if (getWindowScreenSize().height / getWindowScreenSize().width > 1.5f) 6f else 2f
   Box(
@@ -538,7 +498,8 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
           mapInfo = mapInfo,
           mapWidgetState = viewmodel.mapWidgetState,
           anchorItemState = viewmodel.anchorItemState,
-          anchorItemStateList = viewmodel.anchorItemStateList
+          anchorItemStateList = viewmodel.anchorItemStateList,
+          onImageDecodeError = { viewmodel.onImageDecodeError() },
         )
       }
     }

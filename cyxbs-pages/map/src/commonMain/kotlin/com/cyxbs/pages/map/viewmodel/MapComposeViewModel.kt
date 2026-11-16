@@ -7,11 +7,16 @@ import androidx.compose.ui.unit.IntSize
 import com.cyxbs.components.account.api.IAccountService
 import com.cyxbs.components.base.ui.BaseViewModel
 import com.cyxbs.components.config.service.impl
+import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import com.cyxbs.pages.map.model.MapDataRepository
+import com.cyxbs.pages.map.model.MapImageLoadRequest
+import com.cyxbs.pages.map.model.MapImageLoadResult
+import com.cyxbs.pages.map.model.MapImageLoader
 import com.cyxbs.pages.map.model.MapRepository
 import com.cyxbs.pages.map.model.bean.ButtonInfoItem
 import com.cyxbs.pages.map.model.bean.MapInfo
 import com.cyxbs.pages.map.model.bean.PlaceItem
+import com.cyxbs.pages.map.model.normalizeMapImageUrl
 import com.cyxbs.pages.map.util.calculateClickBuildingInMap
 import com.cyxbs.pages.map.util.calculateClickTagInMap
 import com.cyxbs.pages.map.util.calculateOriginPosition
@@ -20,6 +25,9 @@ import com.cyxbs.pages.map.widget.AnchorItemState
 import com.cyxbs.pages.map.widget.MapUiEvent
 import com.cyxbs.pages.map.widget.MapWidgetState
 import kotlin.time.Clock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -30,7 +38,6 @@ import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.request.forms.formData
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
-import kotlinx.coroutines.CoroutineStart
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -135,7 +142,15 @@ class MapComposeViewModel : BaseViewModel() {
 
   // 地图更新的dialog
   val updateMapDialogState = mutableStateOf(false)
-  val isUpdateStart = mutableStateOf(false)
+
+  // 当前底图加载数据源与协调器
+  val mapImageSource = mutableStateOf<SubsamplingImageSource?>(null)
+  private val mapImageLoader = MapImageLoader()
+  private var loadedImageKey: Pair<String, Long>? = null
+  private var userCancelledKey: Pair<String, Long>? = null
+  private var imageLoadGeneration = 0L
+  private var imageLoadJob: Job? = null
+  private var hasRetriedCorruptedCache = false
 
   // 当前button选中项
   val currentSelectedItem = mutableStateOf(999)
@@ -209,6 +224,7 @@ class MapComposeViewModel : BaseViewModel() {
       val localMapInfo = MapDataRepository.getMapInfo()
       localMapInfo?.let {
         mapInfo.value = it
+        syncMapImage(it)
       }
       MapRepository.getMapInfo().getOrElse { throwable ->
         toast(NETWORK_ERROR_INFO)
@@ -218,8 +234,112 @@ class MapComposeViewModel : BaseViewModel() {
         if (it != localMapInfo) {
           MapDataRepository.saveMapInfo(it)
         }
+        syncMapImage(it)
       } ?: run {
         downloadFailedDialogState.value = true
+      }
+    }
+  }
+
+  private fun syncMapImage(info: MapInfo) {
+    val targetKey = normalizeMapImageUrl(info.mapUrl) to info.pictureVersion
+    if (targetKey == userCancelledKey) return
+    if (targetKey == loadedImageKey && (imageLoadJob?.isActive == true || mapImageSource.value != null)) {
+      return
+    }
+    loadMapImage(info, forceDownload = false)
+  }
+
+  fun startMapUpdate() {
+    updateMapDialogState.value = false
+    val info = mapInfo.value ?: return
+    userCancelledKey = null
+    loadMapImage(info, forceDownload = true)
+  }
+
+  fun cancelMapDownload() {
+    userCancelledKey = loadedImageKey
+    imageLoadJob?.cancel()
+    imageLoadJob = null
+    progressDialogState.value = false
+  }
+
+  fun onImageDecodeError() {
+    val info = mapInfo.value ?: return
+    if (hasRetriedCorruptedCache) {
+      downloadFailedDialogState.value = true
+      return
+    }
+    hasRetriedCorruptedCache = true
+    userCancelledKey = null
+    loadMapImage(info, forceDownload = true, invalidateBeforeLoad = true)
+  }
+
+  private fun loadMapImage(
+    info: MapInfo,
+    forceDownload: Boolean,
+    invalidateBeforeLoad: Boolean = false,
+  ) {
+    val targetKey = normalizeMapImageUrl(info.mapUrl) to info.pictureVersion
+    val generation = ++imageLoadGeneration
+    loadedImageKey = targetKey
+    imageLoadJob?.cancel()
+    imageLoadJob = launchByViewModelScope {
+      try {
+        if (invalidateBeforeLoad) {
+          mapImageLoader.invalidateCache()
+          if (generation == imageLoadGeneration) {
+            mapImageSource.value = null
+          }
+        }
+        when (val result = mapImageLoader.load(
+          request = MapImageLoadRequest(
+            url = info.mapUrl,
+            version = info.pictureVersion,
+            forceDownload = forceDownload,
+          ),
+          onDownloadStart = {
+            if (generation == imageLoadGeneration) {
+              downloadProgress.value = 0f
+              progressDialogState.value = true
+            }
+          },
+          onProgress = { progress ->
+            if (generation == imageLoadGeneration) {
+              downloadProgress.value = progress
+            }
+          },
+        )) {
+          is MapImageLoadResult.Success -> {
+            if (generation != imageLoadGeneration) return@launchByViewModelScope
+            userCancelledKey = null
+            mapImageSource.value = result.source
+            progressDialogState.value = false
+            if (result.updateAvailable) {
+              updateMapDialogState.value = true
+            }
+          }
+          is MapImageLoadResult.Failure -> {
+            if (generation != imageLoadGeneration) return@launchByViewModelScope
+            progressDialogState.value = false
+            val fallback = result.fallbackSource ?: mapImageSource.value
+            if (fallback != null) {
+              mapImageSource.value = fallback
+              toast("地图更新失败，请稍后重试")
+            } else {
+              loadedImageKey = null
+              downloadFailedDialogState.value = true
+            }
+          }
+        }
+      } catch (ce: CancellationException) {
+        if (generation == imageLoadGeneration) {
+          progressDialogState.value = false
+          if (mapImageSource.value == null) {
+            loadedImageKey = null
+          }
+        }
+        throw ce
       }
     }
   }

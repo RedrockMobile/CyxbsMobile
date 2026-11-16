@@ -29,8 +29,7 @@ fun MapUpdateDialog() {
     positiveBtnText = "立即更新",
     negativeBtnText = "下次再说",
     onClickPositiveBtn = {
-      viewmodel.isUpdateStart.value = true
-      viewmodel.updateMapDialogState.value = false
+      viewmodel.startMapUpdate()
     },
     onClickNegativeBtn = {
       viewmodel.updateMapDialogState.value = false

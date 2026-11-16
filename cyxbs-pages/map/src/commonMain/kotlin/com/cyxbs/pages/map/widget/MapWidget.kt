@@ -34,7 +34,8 @@ fun MapWidgetCompose(
   mapInfo: MapInfo,
   mapWidgetState: MapWidgetState,
   anchorItemState: AnchorItemState,
-  anchorItemStateList: List<AnchorItemState>
+  anchorItemStateList: List<AnchorItemState>,
+  onImageDecodeError: ((Throwable) -> Unit)? = null,
 ) {
   val viewmodel = viewModel(MapComposeViewModel::class)
 
@@ -76,6 +77,7 @@ fun MapWidgetCompose(
         }
       }
     },
+    onError = onImageDecodeError,
     anchorContent = {
       if (anchorItemState.visible) {
         AnchorItem(
