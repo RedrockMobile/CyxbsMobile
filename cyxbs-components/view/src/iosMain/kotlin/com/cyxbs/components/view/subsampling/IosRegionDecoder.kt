@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
 
 package com.cyxbs.components.view.subsampling
 
@@ -9,13 +9,13 @@ import androidx.compose.ui.unit.IntSize
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
-import kotlinx.coroutines.channels.Channel
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -50,11 +50,13 @@ import platform.CoreGraphics.CGImageGetHeight
 import platform.CoreGraphics.CGImageGetWidth
 import platform.CoreGraphics.CGImageRef
 import platform.CoreGraphics.CGImageRelease
+import platform.CoreGraphics.CGImageRetain
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.kCGBitmapByteOrder32Big
 import platform.CoreGraphics.kCGInterpolationLow
 import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSLock
 import platform.Foundation.NSURL
 import platform.ImageIO.CGImageSourceCopyPropertiesAtIndex
 import platform.ImageIO.CGImageSourceCreateImageAtIndex
@@ -62,6 +64,7 @@ import platform.ImageIO.CGImageSourceCreateThumbnailAtIndex
 import platform.ImageIO.CGImageSourceCreateWithData
 import platform.ImageIO.CGImageSourceCreateWithURL
 import platform.ImageIO.CGImageSourceRef
+import platform.ImageIO.CGImageSourceRemoveCacheAtIndex
 import platform.ImageIO.kCGImagePropertyOrientation
 import platform.ImageIO.kCGImagePropertyPixelHeight
 import platform.ImageIO.kCGImagePropertyPixelWidth
@@ -84,44 +87,33 @@ private class IosRegionDecoder private constructor(
   override val imageSize: IntSize,
   private val rawSize: IntSize,
   private val rotationDegrees: Int,
-  private val sources: List<CGImageSourceRef>,
+  private val imgSource: CGImageSourceRef,
 ) : RegionDecoder {
 
-  private val sourcePool = Channel<CGImageSourceRef>(capacity = sources.size).apply {
-    for (src in sources) {
-      trySend(src)
-    }
-  }
+  private val tierLock = NSLock()
+  private var cachedSubsample: Int = -1
+  private var cachedFullCg: CGImageRef? = null
   private val closed = AtomicBoolean(false)
 
   override suspend fun decodeRegion(region: IntRect, sampleSize: Int): ImageBitmap? {
     if (closed.load()) return null
     if (region.width <= 0 || region.height <= 0) return null
 
-    val imgSource = sourcePool.receiveCatching().getOrNull() ?: return null
-    try {
-      if (closed.load()) return null
-      val isFullImage =
-        region.left == 0 &&
-          region.top == 0 &&
-          region.width == imageSize.width &&
-          region.height == imageSize.height
+    val isFullImage =
+      region.left == 0 &&
+        region.top == 0 &&
+        region.width == imageSize.width &&
+        region.height == imageSize.height
 
-      // 全图降采样（如首帧常驻底图）直接走 Apple Media Engine 硬件加速 Thumbnail 管线
-      if (isFullImage && sampleSize > 1) {
-        decodeHardwareThumbnail(imgSource, sampleSize)?.let { return it }
-      }
-
-      return decodeCroppedTile(imgSource, region, sampleSize)
-    } finally {
-      if (!closed.load()) {
-        sourcePool.trySend(imgSource)
-      }
+    // 全图降采样（如首帧常驻底图）直接走 Apple Media Engine 硬件加速 Thumbnail 管线
+    if (isFullImage && sampleSize > 1) {
+      decodeHardwareThumbnail(sampleSize)?.let { return it }
     }
+
+    return decodeCroppedTile(region, sampleSize)
   }
 
   private fun decodeHardwareThumbnail(
-    imgSource: CGImageSourceRef,
     sampleSize: Int,
   ): ImageBitmap? = memScoped {
     val step = sampleSize.coerceAtLeast(1)
@@ -143,7 +135,9 @@ private class IosRegionDecoder private constructor(
       CFDictionarySetValue(options, kCGImageSourceShouldCache, kCFBooleanFalse)
       CFDictionarySetValue(options, kCGImageSourceThumbnailMaxPixelSize, maxPixelNum)
 
-      val thumbnailCg = CGImageSourceCreateThumbnailAtIndex(imgSource, 0u, options) ?: return null
+      val thumbnailCg = synchronizedSource {
+        if (closed.load()) null else CGImageSourceCreateThumbnailAtIndex(imgSource, 0u, options)
+      } ?: return null
       try {
         val outW = CGImageGetWidth(thumbnailCg).toInt().coerceAtLeast(1)
         val outH = CGImageGetHeight(thumbnailCg).toInt().coerceAtLeast(1)
@@ -164,10 +158,9 @@ private class IosRegionDecoder private constructor(
   }
 
   private fun decodeCroppedTile(
-    imgSource: CGImageSourceRef,
     displayRegion: IntRect,
     sampleSize: Int,
-  ): ImageBitmap? = memScoped {
+  ): ImageBitmap? {
     val rawRect = ExifOrientationTransform.displayToRawRect(
       displayRect = displayRegion,
       rawSize = rawSize,
@@ -183,11 +176,66 @@ private class IosRegionDecoder private constructor(
       else -> 1
     }
 
+    // 同一采样率层级复用单份缓存的 CGImageRef，避免 3 路并发各自全量解压且每块瓦片重复解码整图
+    val fullCg = acquireFullCgForSubsample(hardwareSubsample) ?: return null
+    try {
+      val cgW = CGImageGetWidth(fullCg).toDouble()
+      val cgH = CGImageGetHeight(fullCg).toDouble()
+      if (cgW <= 0.0 || cgH <= 0.0) return null
+
+      // 若系统应用了硬件子采样，fullCg 尺寸已按比例缩小，按实际宽高比自适应映射裁剪矩形
+      val scaleX = cgW / rawSize.width.toDouble()
+      val scaleY = cgH / rawSize.height.toDouble()
+      val cropRect = CGRectMake(
+        x = rawRect.left.toDouble() * scaleX,
+        y = rawRect.top.toDouble() * scaleY,
+        width = (rawRect.width.toDouble() * scaleX).coerceAtLeast(1.0),
+        height = (rawRect.height.toDouble() * scaleY).coerceAtLeast(1.0),
+      )
+
+      val croppedCg = CGImageCreateWithImageInRect(fullCg, cropRect) ?: return null
+      try {
+        val outW = ceil(displayRegion.width.toDouble() / step).toInt().coerceAtLeast(1)
+        val outH = ceil(displayRegion.height.toDouble() / step).toInt().coerceAtLeast(1)
+        return rasterizeCgImageToBitmap(
+          cgImage = croppedCg,
+          outW = outW,
+          outH = outH,
+          rotationDegrees = rotationDegrees,
+        )
+      } finally {
+        CGImageRelease(croppedCg)
+      }
+    } finally {
+      CGImageRelease(fullCg)
+    }
+  }
+
+  private fun acquireFullCgForSubsample(hardwareSubsample: Int): CGImageRef? {
+    return synchronizedSource {
+      if (closed.load()) return@synchronizedSource null
+      val existing = cachedFullCg
+      if (existing != null && cachedSubsample == hardwareSubsample) {
+        return@synchronizedSource CGImageRetain(existing)
+      }
+      if (existing != null) {
+        CGImageRelease(existing)
+        cachedFullCg = null
+        cachedSubsample = -1
+        CGImageSourceRemoveCacheAtIndex(imgSource, 0u)
+      }
+      val newCg = createFullCgForSubsample(hardwareSubsample) ?: return@synchronizedSource null
+      cachedFullCg = newCg
+      cachedSubsample = hardwareSubsample
+      CGImageRetain(newCg)
+    }
+  }
+
+  private fun createFullCgForSubsample(hardwareSubsample: Int): CGImageRef? = memScoped {
     var subsampleNum: CFNumberRef? = null
     val options = createMutableDict(2) ?: return null
     try {
-      // 显式关闭 ImageIO 全图像素缓存，防止超大地图全量驻留内存
-      CFDictionarySetValue(options, kCGImageSourceShouldCache, kCFBooleanFalse)
+      CFDictionarySetValue(options, kCGImageSourceShouldCache, kCFBooleanTrue)
       if (hardwareSubsample > 1) {
         val factorVar = alloc<IntVar>().apply { value = hardwareSubsample }
         subsampleNum = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, factorVar.ptr)
@@ -195,39 +243,7 @@ private class IosRegionDecoder private constructor(
           CFDictionarySetValue(options, kCGImageSourceSubsampleFactor, subsampleNum)
         }
       }
-
-      val fullCg = CGImageSourceCreateImageAtIndex(imgSource, 0u, options) ?: return null
-      try {
-        val cgW = CGImageGetWidth(fullCg).toDouble()
-        val cgH = CGImageGetHeight(fullCg).toDouble()
-        if (cgW <= 0.0 || cgH <= 0.0) return null
-
-        // 若系统应用了硬件子采样，fullCg 尺寸已按比例缩小，按实际宽高比自适应映射裁剪矩形
-        val scaleX = cgW / rawSize.width.toDouble()
-        val scaleY = cgH / rawSize.height.toDouble()
-        val cropRect = CGRectMake(
-          x = rawRect.left.toDouble() * scaleX,
-          y = rawRect.top.toDouble() * scaleY,
-          width = (rawRect.width.toDouble() * scaleX).coerceAtLeast(1.0),
-          height = (rawRect.height.toDouble() * scaleY).coerceAtLeast(1.0),
-        )
-
-        val croppedCg = CGImageCreateWithImageInRect(fullCg, cropRect) ?: return null
-        try {
-          val outW = ceil(displayRegion.width.toDouble() / step).toInt().coerceAtLeast(1)
-          val outH = ceil(displayRegion.height.toDouble() / step).toInt().coerceAtLeast(1)
-          return rasterizeCgImageToBitmap(
-            cgImage = croppedCg,
-            outW = outW,
-            outH = outH,
-            rotationDegrees = rotationDegrees,
-          )
-        } finally {
-          CGImageRelease(croppedCg)
-        }
-      } finally {
-        CGImageRelease(fullCg)
-      }
+      CGImageSourceCreateImageAtIndex(imgSource, 0u, options)
     } finally {
       CFRelease(options)
       if (subsampleNum != null) {
@@ -236,52 +252,54 @@ private class IosRegionDecoder private constructor(
     }
   }
 
+  private inline fun <T> synchronizedSource(block: () -> T): T {
+    tierLock.lock()
+    return try {
+      block()
+    } finally {
+      tierLock.unlock()
+    }
+  }
+
   override fun close() {
     if (!closed.compareAndSet(expectedValue = false, newValue = true)) return
-    sourcePool.close()
-    for (src in sources) {
-      CFRelease(src)
+    synchronizedSource {
+      cachedFullCg?.let { CGImageRelease(it) }
+      cachedFullCg = null
+      cachedSubsample = -1
+      CGImageSourceRemoveCacheAtIndex(imgSource, 0u)
+      CFRelease(imgSource)
     }
   }
 
   companion object {
     fun create(
       source: SubsamplingImageSource,
-      config: SubsamplingConfig,
+      @Suppress("UNUSED_PARAMETER") config: SubsamplingConfig,
     ): IosRegionDecoder {
-      val poolCount = when (source) {
-        is SubsamplingImageSource.File -> config.decoderParallelism.coerceIn(1, 3)
-        // Bytes 模式下为避免复制多份编码内存，使用单实例（或小体积共享）
-        is SubsamplingImageSource.Bytes -> 1
-      }
-      val created = ArrayList<CGImageSourceRef>(poolCount)
+      val imgSource = openImageSource(source)
       try {
-        repeat(poolCount) {
-          created.add(openImageSource(source))
-        }
-        val (rawSize, rotationDegrees) = readDimensionsAndRotation(created.first())
+        val (rawSize, rotationDegrees) = readDimensionsAndRotation(imgSource)
         val displaySize = ExifOrientationTransform.rawToDisplaySize(rawSize, rotationDegrees)
         return IosRegionDecoder(
           imageSize = displaySize,
           rawSize = rawSize,
           rotationDegrees = rotationDegrees,
-          sources = created,
+          imgSource = imgSource,
         )
       } catch (t: Throwable) {
-        for (src in created) {
-          CFRelease(src)
-        }
+        CFRelease(imgSource)
         throw t
       }
     }
 
-    private fun openImageSource(source: SubsamplingImageSource): CGImageSourceRef {
+    private fun openImageSource(source: SubsamplingImageSource): CGImageSourceRef = autoreleasepool {
       val noCacheOptions = createMutableDict(1)
       try {
         if (noCacheOptions != null) {
           CFDictionarySetValue(noCacheOptions, kCGImageSourceShouldCache, kCFBooleanFalse)
         }
-        return when (source) {
+        when (source) {
           is SubsamplingImageSource.File -> {
             require(NSFileManager.defaultManager.fileExistsAtPath(source.path)) {
               "Image file does not exist on iOS filesystem"

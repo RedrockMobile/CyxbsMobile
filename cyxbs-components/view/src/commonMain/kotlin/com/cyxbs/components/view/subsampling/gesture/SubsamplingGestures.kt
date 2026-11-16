@@ -49,16 +49,17 @@ suspend fun PointerInputScope.detectSubsamplingGestures(
       var lockedToPanZoom = false
 
       val down = awaitFirstDown(requireUnconsumed = false)
+      // 新手指按下时立即取消上一次单击延迟回调，避免双击后拖动手势中途误触发旧单击
+      singleTapJob?.cancel()
+      singleTapJob = null
       val isDownConsumed = down.isConsumed
       var releaseTime = Clock.System.now().toEpochMilliseconds()
       val downTime = releaseTime
       var releasedEvent: PointerEvent? = null
-      var moveCount = 0
       gestureStart()
       do {
         val event = awaitPointerEvent()
         if (event.type == PointerEventType.Release) releasedEvent = event
-        if (event.type == PointerEventType.Move) moveCount++
         val canceled = event.changes.fastAny { it.isConsumed }
         if (!canceled) {
           val zoomChange = event.calculateZoom()
@@ -94,13 +95,14 @@ suspend fun PointerInputScope.detectSubsamplingGestures(
       val downDuration = releaseTime - downTime
       val sinceLastRelease = releaseTime - lastReleaseTime
 
-      if (moveCount == 0 && !isDownConsumed) {
+      if (!pastTouchSlop && !isDownConsumed) {
         releasedEvent?.let { event ->
           if (event.changes.isEmpty()) return@let
           val position = event.changes.first().position
           if (sinceLastRelease < viewConfiguration.doubleTapTimeoutMillis) {
             releaseTime = 0L
             singleTapJob?.cancel()
+            singleTapJob = null
             onDoubleTap(position)
           } else if (downDuration < viewConfiguration.longPressTimeoutMillis) {
             singleTapJob = launch(Dispatchers.Main) {
@@ -112,7 +114,7 @@ suspend fun PointerInputScope.detectSubsamplingGestures(
         }
       }
 
-      gestureEnd(moveCount != 0)
+      gestureEnd(pastTouchSlop)
     }
   }
 }

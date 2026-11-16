@@ -41,7 +41,7 @@ class MapWidgetState(
       transform.container = value
     }
   val center: Offset get() = transform.center
-  var isLock by mutableStateOf(false)
+  var isLock by mutableStateOf(isLock)
 
   // 暴露给外部的scale
   val scale: Float get() = transform.scale

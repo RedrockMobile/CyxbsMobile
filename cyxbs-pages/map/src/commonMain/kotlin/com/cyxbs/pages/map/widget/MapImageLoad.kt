@@ -40,6 +40,7 @@ fun MapImageLoad(
   onMapContainerChange: (size: IntSize) -> Unit,
   onClick: (offset: Offset) -> Unit,
   onDoubleClick: (offset: Offset) -> Unit,
+  onError: ((Throwable) -> Unit)? = null,
   anchorContent: @Composable () -> Unit
 ) {
   SubsamplingTransformCanvas(
@@ -47,10 +48,10 @@ fun MapImageLoad(
     transform = mapWidgetState.transform,
     config = MapSubsamplingConfig,
     onContentSizeChanged = onMapContainerChange,
+    onError = onError,
     modifier = Modifier
       .fillMaxSize()
       .pointerInput(Unit) {
-        mapWidgetState.stop()
         // 桌面端鼠标滚轮与触控板双指滚动：以指针位置为焦点缩放
         detectSubsamplingScrollGestures { centroid, zoom ->
           if (mapWidgetState.isLock) return@detectSubsamplingScrollGestures false
@@ -59,8 +60,8 @@ fun MapImageLoad(
         }
       }
       .pointerInput(Unit) {
-        mapWidgetState.stop()
         detectSubsamplingGestures(
+          gestureStart = { mapWidgetState.stop() },
           onTap = onClick,
           onDoubleTap = onDoubleClick
         ) { centroid, pan, zoom, _, _ ->

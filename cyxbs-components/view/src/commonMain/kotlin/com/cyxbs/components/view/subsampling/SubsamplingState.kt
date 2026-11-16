@@ -246,11 +246,13 @@ class SubsamplingState internal constructor(
               if (loadedForeground.isNotEmpty() || retainedBackground.isNotEmpty()) {
                 val expanded = expandedVisibleRect(viewport)
                 retainedBackground = buildList {
-                  addAll(loadedForeground.values)
                   addAll(retainedBackground)
+                  addAll(loadedForeground.values)
                 }
                   .filter { it.normalizedRect.overlaps(expanded) }
                   .distinctBy { it.key }
+                  // 降序排列 sampleSize：更粗糙的旧层级先绘制垫底，更清晰的层级后绘制覆盖其上
+                  .sortedByDescending { it.key.sampleSize }
               }
               for (job in activeJobs.values) {
                 job.cancel()

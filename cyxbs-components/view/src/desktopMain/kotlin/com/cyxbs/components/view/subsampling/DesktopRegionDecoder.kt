@@ -140,7 +140,8 @@ private class DesktopRegionDecoder private constructor(
         val readers = ImageIO.getImageReaders(stream)
         require(readers.hasNext()) { "No ImageIO reader found for image source" }
         val reader = readers.next()
-        reader.setInput(stream, true, true)
+        // 允许在同一池化 reader 上乱序向后/向前随机读取瓦片
+        reader.setInput(stream, false, true)
         return ReaderSlot(stream = stream, reader = reader)
       } catch (t: Throwable) {
         try {

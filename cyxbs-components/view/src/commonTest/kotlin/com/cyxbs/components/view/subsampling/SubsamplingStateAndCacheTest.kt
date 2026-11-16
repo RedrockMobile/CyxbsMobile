@@ -227,4 +227,77 @@ class SubsamplingStateAndCacheTest {
     assertIs<SubsamplingLoadState.Error>(brokenState.loadState)
     assertNotNull(capturedError)
   }
+
+  @Test
+  fun backgroundTilesAreOrderedCoarsestFirstAcrossMultiStepZoom() = runTest {
+    val dispatcher = StandardTestDispatcher(testScheduler)
+    val imageSize = IntSize(8192, 8192)
+    val gateTileCol1 = CompletableDeferred<Unit>()
+    val gateSample1 = CompletableDeferred<Unit>()
+
+    val partialDecoder = object : RegionDecoder {
+      override val imageSize: IntSize = imageSize
+      override suspend fun decodeRegion(region: IntRect, sampleSize: Int): ImageBitmap {
+        if (sampleSize == 2 && region.left > 0) {
+          gateTileCol1.await()
+        }
+        if (sampleSize == 1) {
+          gateSample1.await()
+        }
+        return ImageBitmap(16, 16)
+      }
+
+      override fun close() = Unit
+    }
+
+    // thumbnailSampleSize = 8 (8192 / 8 <= 1024)；先切到 sampleSize=4 等待就绪
+    var viewport by mutableStateOf(
+      SubsamplingViewport(
+        scale = 2f,
+        baseContentSize = Size(1024f, 1024f),
+        visibleNormalizedRect = Rect(0f, 0f, 0.25f, 0.25f),
+      )
+    )
+    val state = SubsamplingState(
+      source = SubsamplingImageSource.File("/mock/campus.jpg"),
+      config = SubsamplingConfig(tileSize = 512, preloadMarginFraction = 0f, thumbnailMaxDimension = 1024),
+      viewportProvider = { viewport },
+      decoderFactory = { _, _ -> partialDecoder },
+      decodeDispatcher = dispatcher,
+    )
+    val job = launch(dispatcher) { state.run() }
+    advanceUntilIdle()
+    assertTrue(state.renderSnapshot.foregroundTiles.all { it.key.sampleSize == 4 })
+
+    // 放大到 sampleSize=2 且跨两列：col=0 立即完成，col=1 挂起，因此 sampleSize=4 仍保留在 backgroundTiles
+    Snapshot.withMutableSnapshot {
+      viewport = SubsamplingViewport(
+        scale = 4f,
+        baseContentSize = Size(1024f, 1024f),
+        visibleNormalizedRect = Rect(0.1f, 0f, 0.2f, 0.1f),
+      )
+    }
+    advanceUntilIdle()
+    assertTrue(state.renderSnapshot.foregroundTiles.any { it.key.sampleSize == 2 })
+    assertTrue(state.renderSnapshot.backgroundTiles.any { it.key.sampleSize == 4 })
+
+    // 继续放大到 sampleSize=1（挂起），此时 backgroundTiles 同时保留 sampleSize=4 和 sampleSize=2
+    Snapshot.withMutableSnapshot {
+      viewport = SubsamplingViewport(
+        scale = 8f,
+        baseContentSize = Size(1024f, 1024f),
+        visibleNormalizedRect = Rect(0.1f, 0f, 0.15f, 0.05f),
+      )
+    }
+    advanceUntilIdle()
+
+    val bgSampleSizes = state.renderSnapshot.backgroundTiles.map { it.key.sampleSize }
+    assertTrue(bgSampleSizes.contains(4) && bgSampleSizes.contains(2), "Expected both 4 and 2 in $bgSampleSizes")
+    // 必须按 sampleSize 降序排列（粗瓦片 4 在前先画，清晰瓦片 2 在后覆盖）
+    assertEquals(bgSampleSizes.sortedDescending(), bgSampleSizes)
+
+    gateTileCol1.complete(Unit)
+    gateSample1.complete(Unit)
+    job.cancelAndJoin()
+  }
 }

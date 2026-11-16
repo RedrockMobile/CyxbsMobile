@@ -27,6 +27,7 @@ import com.cyxbs.components.view.subsampling.rememberSubsamplingState
  * @param modifier 作用于最外层容器，通常在这里挂手势
  * @param config 分片解码配置
  * @param onContentSizeChanged 内层图片画布（未缩放尺寸）变化回调
+ * @param onError 解码器初始化失败时的错误回调
  * @param content 叠加在画布之上的内容，例如地图锚点或 marker 图层
  */
 @Composable
@@ -36,12 +37,14 @@ fun SubsamplingTransformCanvas(
   modifier: Modifier = Modifier,
   config: SubsamplingConfig = SubsamplingConfig.Default,
   onContentSizeChanged: (IntSize) -> Unit = {},
+  onError: ((Throwable) -> Unit)? = null,
   content: @Composable () -> Unit = {},
 ) {
   val state = rememberSubsamplingState(
     source = source,
     viewport = { transform.viewport() },
     config = config,
+    onError = onError,
   )
   val imageSize = state.intrinsicSize
   val ratio = if (imageSize.width > 0 && imageSize.height > 0) {
