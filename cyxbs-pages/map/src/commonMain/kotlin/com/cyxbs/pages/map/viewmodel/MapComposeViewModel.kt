@@ -29,8 +29,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.readBytes
@@ -45,6 +48,29 @@ import kotlin.time.Duration.Companion.milliseconds
  * @Author : zzx
  * @Date : 2025/11/18 10:48
  */
+
+sealed interface MapImageUiState {
+  data object Idle : MapImageUiState
+  data class Loading(
+    val progress: Float = 0f,
+    val fallbackSource: SubsamplingImageSource? = null,
+  ) : MapImageUiState
+
+  data class Ready(
+    val source: SubsamplingImageSource,
+    val updateAvailable: Boolean,
+  ) : MapImageUiState
+
+  data class Failed(
+    val cause: Throwable,
+    val fallbackSource: SubsamplingImageSource? = null,
+  ) : MapImageUiState
+}
+
+private data class MapImageKey(
+  val normalizedUrl: String,
+  val version: Long,
+)
 
 class MapComposeViewModel : BaseViewModel() {
 
@@ -143,11 +169,13 @@ class MapComposeViewModel : BaseViewModel() {
   // 地图更新的dialog
   val updateMapDialogState = mutableStateOf(false)
 
-  // 当前底图加载数据源与协调器
+  // 当前底图加载数据源、统一状态流与协调器
   val mapImageSource = mutableStateOf<SubsamplingImageSource?>(null)
+  private val _mapImageState = MutableStateFlow<MapImageUiState>(MapImageUiState.Idle)
+  val mapImageState: StateFlow<MapImageUiState> = _mapImageState.asStateFlow()
   private val mapImageLoader = MapImageLoader()
-  private var loadedImageKey: Pair<String, Long>? = null
-  private var userCancelledKey: Pair<String, Long>? = null
+  private var loadedImageKey: MapImageKey? = null
+  private var userCancelledKey: MapImageKey? = null
   private var imageLoadGeneration = 0L
   private var imageLoadJob: Job? = null
   private var hasRetriedCorruptedCache = false
@@ -242,7 +270,7 @@ class MapComposeViewModel : BaseViewModel() {
   }
 
   private fun syncMapImage(info: MapInfo) {
-    val targetKey = normalizeMapImageUrl(info.mapUrl) to info.pictureVersion
+    val targetKey = MapImageKey(normalizeMapImageUrl(info.mapUrl), info.pictureVersion)
     if (targetKey == userCancelledKey) return
     if (targetKey == loadedImageKey && (imageLoadJob?.isActive == true || mapImageSource.value != null)) {
       return
@@ -262,6 +290,12 @@ class MapComposeViewModel : BaseViewModel() {
     imageLoadJob?.cancel()
     imageLoadJob = null
     progressDialogState.value = false
+    val currentSource = mapImageSource.value
+    _mapImageState.value = if (currentSource != null) {
+      MapImageUiState.Ready(source = currentSource, updateAvailable = false)
+    } else {
+      MapImageUiState.Idle
+    }
   }
 
   fun onImageDecodeError() {
@@ -280,7 +314,7 @@ class MapComposeViewModel : BaseViewModel() {
     forceDownload: Boolean,
     invalidateBeforeLoad: Boolean = false,
   ) {
-    val targetKey = normalizeMapImageUrl(info.mapUrl) to info.pictureVersion
+    val targetKey = MapImageKey(normalizeMapImageUrl(info.mapUrl), info.pictureVersion)
     val generation = ++imageLoadGeneration
     loadedImageKey = targetKey
     imageLoadJob?.cancel()
@@ -290,6 +324,7 @@ class MapComposeViewModel : BaseViewModel() {
           mapImageLoader.invalidateCache()
           if (generation == imageLoadGeneration) {
             mapImageSource.value = null
+            _mapImageState.value = MapImageUiState.Idle
           }
         }
         when (val result = mapImageLoader.load(
@@ -302,11 +337,19 @@ class MapComposeViewModel : BaseViewModel() {
             if (generation == imageLoadGeneration) {
               downloadProgress.value = 0f
               progressDialogState.value = true
+              _mapImageState.value = MapImageUiState.Loading(
+                progress = 0f,
+                fallbackSource = mapImageSource.value,
+              )
             }
           },
           onProgress = { progress ->
             if (generation == imageLoadGeneration) {
               downloadProgress.value = progress
+              _mapImageState.value = MapImageUiState.Loading(
+                progress = progress,
+                fallbackSource = mapImageSource.value,
+              )
             }
           },
         )) {
@@ -315,6 +358,10 @@ class MapComposeViewModel : BaseViewModel() {
             userCancelledKey = null
             mapImageSource.value = result.source
             progressDialogState.value = false
+            _mapImageState.value = MapImageUiState.Ready(
+              source = result.source,
+              updateAvailable = result.updateAvailable,
+            )
             if (result.updateAvailable) {
               updateMapDialogState.value = true
             }
@@ -323,6 +370,10 @@ class MapComposeViewModel : BaseViewModel() {
             if (generation != imageLoadGeneration) return@launchByViewModelScope
             progressDialogState.value = false
             val fallback = result.fallbackSource ?: mapImageSource.value
+            _mapImageState.value = MapImageUiState.Failed(
+              cause = result.cause,
+              fallbackSource = fallback,
+            )
             if (fallback != null) {
               mapImageSource.value = fallback
               toast("地图更新失败，请稍后重试")
@@ -335,8 +386,15 @@ class MapComposeViewModel : BaseViewModel() {
       } catch (ce: CancellationException) {
         if (generation == imageLoadGeneration) {
           progressDialogState.value = false
-          if (mapImageSource.value == null) {
+          val currentSource = mapImageSource.value
+          if (currentSource == null) {
             loadedImageKey = null
+            _mapImageState.value = MapImageUiState.Idle
+          } else {
+            _mapImageState.value = MapImageUiState.Ready(
+              source = currentSource,
+              updateAvailable = false,
+            )
           }
         }
         throw ce

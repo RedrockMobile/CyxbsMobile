@@ -2,10 +2,13 @@ package com.cyxbs.pages.map.model
 
 import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.onDownload
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.HttpStatement
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.isSuccess
 
 internal data class CachedMapImage(
   val source: SubsamplingImageSource,
@@ -54,7 +57,7 @@ internal fun mapImageSourceKey(version: Long, normalizedUrl: String): String =
   "$version|$normalizedUrl"
 
 /**
- * 校验文件前导魔数是否为常见图片格式（JPEG / PNG / WebP / GIF），
+ * 校验文件前导魔数是否为支持的图片格式（JPEG / PNG / WebP），
  * 防止 CDN 返回 HTML 错误页或被截断的数据写入本地缓存。
  */
 internal fun isSupportedImageHeader(header: ByteArray, length: Int = header.size): Boolean {
@@ -95,19 +98,28 @@ internal fun isSupportedImageHeader(header: ByteArray, length: Int = header.size
   ) {
     return true
   }
-  // GIF: "GIF87a" / "GIF89a"
-  if (
-    length >= 6 &&
-    header[0] == 'G'.code.toByte() &&
-    header[1] == 'I'.code.toByte() &&
-    header[2] == 'F'.code.toByte() &&
-    header[3] == '8'.code.toByte() &&
-    (header[4] == '7'.code.toByte() || header[4] == '9'.code.toByte()) &&
-    header[5] == 'a'.code.toByte()
-  ) {
-    return true
-  }
   return false
+}
+
+internal fun ensureSuccessfulImageResponse(status: HttpStatusCode) {
+  check(status.isSuccess()) {
+    "Map image download failed with HTTP ${status.value}: ${status.description}"
+  }
+}
+
+internal fun validateDownloadedMapImage(
+  writtenBytes: Long,
+  contentLength: Long?,
+  headerBytes: ByteArray,
+  headerLength: Int = headerBytes.size,
+) {
+  check(writtenBytes > 0L) { "Map image is empty" }
+  if (contentLength != null && contentLength > 0L && writtenBytes != contentLength) {
+    error("Incomplete map image download: expected=$contentLength, actual=$writtenBytes")
+  }
+  check(isSupportedImageHeader(headerBytes, headerLength)) {
+    "Downloaded map content is not a supported image format"
+  }
 }
 
 internal suspend fun HttpClient.prepareMapImageStatement(
@@ -117,7 +129,7 @@ internal suspend fun HttpClient.prepareMapImageStatement(
   return prepareGet(normalizedUrl) {
     // 地图底图体积较大，局部放宽全局 10s requestTimeout，避免弱网下载必然超时
     timeout {
-      requestTimeoutMillis = 180_000L
+      requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
       socketTimeoutMillis = 30_000L
     }
     onDownload { bytesSentTotal, contentLength ->

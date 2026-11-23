@@ -4,7 +4,6 @@ import com.cyxbs.components.utils.network.HttpClientNoToken
 import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.contentLength
-import io.ktor.http.isSuccess
 
 internal actual fun createPlatformMapImageStore(): MapImageStore = MemoryMapImageStore()
 
@@ -21,18 +20,14 @@ internal class MemoryMapImageStore : MapImageStore {
   ): SubsamplingImageSource {
     val normalizedUrl = normalizeMapImageUrl(url)
     val bytes = HttpClientNoToken.prepareMapImageStatement(normalizedUrl, onProgress).execute { response ->
-      check(response.status.isSuccess()) {
-        "Map image download failed with HTTP ${response.status.value}: ${response.status.description}"
-      }
+      ensureSuccessfulImageResponse(response.status)
       val expectedLength = response.contentLength()
       val rawBytes = response.readRawBytes()
-      check(rawBytes.isNotEmpty()) { "Map image is empty" }
-      if (expectedLength != null && expectedLength > 0L && rawBytes.size.toLong() != expectedLength) {
-        error("Incomplete map image download: expected=$expectedLength, actual=${rawBytes.size}")
-      }
-      check(isSupportedImageHeader(rawBytes)) {
-        "Downloaded map content is not a supported image format"
-      }
+      validateDownloadedMapImage(
+        writtenBytes = rawBytes.size.toLong(),
+        contentLength = expectedLength,
+        headerBytes = rawBytes,
+      )
       rawBytes
     }
     return SubsamplingImageSource.Bytes(

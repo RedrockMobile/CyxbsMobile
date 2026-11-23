@@ -18,6 +18,9 @@ internal interface RegionDecoder {
 
   suspend fun decodeRegion(region: IntRect, sampleSize: Int): ImageBitmap?
 
+  /** 退后台或切回缩略底图时释放平台侧可选的层级解码缓存 */
+  fun trimMemory() = Unit
+
   fun close()
 }
 

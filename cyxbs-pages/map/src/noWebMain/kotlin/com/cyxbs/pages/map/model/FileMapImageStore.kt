@@ -8,7 +8,6 @@ import io.github.vinceglb.filekit.filesDir
 import io.github.vinceglb.filekit.path
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.contentLength
-import io.ktor.http.isSuccess
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -128,7 +127,12 @@ internal class FileMapImageStore(
 
     try {
       val meta = downloader(normalizedUrl, tmpFile, fileSystem, onProgress)
-      validateDownloadedFile(meta)
+      validateDownloadedMapImage(
+        writtenBytes = meta.writtenBytes,
+        contentLength = meta.contentLength,
+        headerBytes = meta.headerBytes,
+        headerLength = meta.headerLength,
+      )
 
       mutex.withLock {
         fileSystem.createDirectories(dir)
@@ -200,17 +204,6 @@ internal class FileMapImageStore(
     return isSupportedImageHeader(header, readCount)
   }
 
-  private fun validateDownloadedFile(meta: StreamDownloadMeta) {
-    check(meta.writtenBytes > 0L) { "Map image is empty" }
-    val expected = meta.contentLength
-    if (expected != null && expected > 0L && meta.writtenBytes != expected) {
-      error("Incomplete map image download: expected=$expected, actual=${meta.writtenBytes}")
-    }
-    check(isSupportedImageHeader(meta.headerBytes, meta.headerLength)) {
-      "Downloaded map content is not a supported image format"
-    }
-  }
-
   private fun atomicReplace(src: Path, dst: Path) {
     try {
       fileSystem.atomicMove(src, dst)
@@ -261,9 +254,7 @@ private suspend fun defaultStreamDownloadToFile(
   onProgress: (Float) -> Unit,
 ): StreamDownloadMeta {
   return HttpClientNoToken.prepareMapImageStatement(normalizedUrl, onProgress).execute { response ->
-    check(response.status.isSuccess()) {
-      "Map image download failed with HTTP ${response.status.value}: ${response.status.description}"
-    }
+    ensureSuccessfulImageResponse(response.status)
     val contentLength = response.contentLength()
     val channel = response.bodyAsChannel()
     val buffer = ByteArray(STREAM_BUFFER_SIZE)

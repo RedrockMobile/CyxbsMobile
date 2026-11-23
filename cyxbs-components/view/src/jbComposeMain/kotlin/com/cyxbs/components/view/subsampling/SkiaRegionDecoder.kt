@@ -88,6 +88,52 @@ internal class SkiaRegionDecoder private constructor(
   }
 
   companion object {
+    private data class ScaledDecodePlan(
+      val rawW: Int,
+      val rawH: Int,
+      val displayW: Int,
+      val displayH: Int,
+      val scale: Float,
+      val targetRawW: Int,
+      val targetRawH: Int,
+      val targetDisplayW: Int,
+      val targetDisplayH: Int,
+      val origin: EncodedOrigin,
+    )
+
+    private fun computeScaledDecodePlan(
+      rawW: Int,
+      rawH: Int,
+      origin: EncodedOrigin,
+      maxBackingDimension: Int,
+    ): ScaledDecodePlan {
+      val swapWH = origin.swapsWidthHeight()
+      val displayW = if (swapWH) rawH else rawW
+      val displayH = if (swapWH) rawW else rawH
+      val maxSide = max(rawW, rawH)
+      val scale = if (maxSide > maxBackingDimension) {
+        maxBackingDimension.toFloat() / maxSide.toFloat()
+      } else {
+        1f
+      }
+      val targetRawW = (rawW * scale).roundToInt().coerceIn(1, maxBackingDimension)
+      val targetRawH = (rawH * scale).roundToInt().coerceIn(1, maxBackingDimension)
+      val targetDisplayW = if (swapWH) targetRawH else targetRawW
+      val targetDisplayH = if (swapWH) targetRawW else targetRawH
+      return ScaledDecodePlan(
+        rawW = rawW,
+        rawH = rawH,
+        displayW = displayW,
+        displayH = displayH,
+        scale = scale,
+        targetRawW = targetRawW,
+        targetRawH = targetRawH,
+        targetDisplayW = targetDisplayW,
+        targetDisplayH = targetDisplayH,
+        origin = origin,
+      )
+    }
+
     fun create(
       source: SubsamplingImageSource,
       maxBackingDimension: Int = SKIA_MAX_BACKING_DIMENSION,
@@ -101,59 +147,33 @@ internal class SkiaRegionDecoder private constructor(
       require(bytes.isNotEmpty()) { "Empty image byte array" }
       require(maxBackingDimension > 0) { "maxBackingDimension must be > 0, got $maxBackingDimension" }
 
-      var rawW = 0
-      var rawH = 0
-      var origin = EncodedOrigin.TOP_LEFT
+      lateinit var plan: ScaledDecodePlan
       var backingImage: Image? = null
 
       val data = Data.makeFromBytes(bytes)
       val codec = Codec.makeFromData(data)
       try {
-        rawW = codec.width
-        rawH = codec.height
+        val rawW = codec.width
+        val rawH = codec.height
         require(rawW > 0 && rawH > 0) { "Invalid image dimensions: ${rawW}x${rawH}" }
 
-        origin = codec.encodedOrigin.let {
+        val origin = codec.encodedOrigin.let {
           if (it == EncodedOrigin.UNUSED) EncodedOrigin.TOP_LEFT else it
         }
-        val swapWH = origin.swapsWidthHeight()
-        val displayW = if (swapWH) rawH else rawW
-        val displayH = if (swapWH) rawW else rawH
-
-        val maxSide = max(rawW, rawH)
-        val scale = if (maxSide > maxBackingDimension) {
-          maxBackingDimension.toFloat() / maxSide.toFloat()
-        } else {
-          1f
-        }
-        val targetRawW = (rawW * scale).roundToInt().coerceIn(1, maxBackingDimension)
-        val targetRawH = (rawH * scale).roundToInt().coerceIn(1, maxBackingDimension)
-        val targetDisplayW = if (swapWH) targetRawH else targetRawW
-        val targetDisplayH = if (swapWH) targetRawW else targetRawH
+        plan = computeScaledDecodePlan(rawW, rawH, origin, maxBackingDimension)
 
         backingImage = when {
-          scale >= 1f && origin == EncodedOrigin.TOP_LEFT -> {
-            decodeDirectWithCodec(codec, rawW, rawH)
+          plan.scale >= 1f && plan.origin == EncodedOrigin.TOP_LEFT -> {
+            decodeDirectWithCodec(codec, plan.rawW, plan.rawH)
           }
-          scale < 1f -> {
-            tryDecodeScaledWithCodec(
-              codec = codec,
-              format = codec.encodedImageFormat,
-              rawW = rawW,
-              rawH = rawH,
-              scale = scale,
-              targetRawW = targetRawW,
-              targetRawH = targetRawH,
-              targetDisplayW = targetDisplayW,
-              targetDisplayH = targetDisplayH,
-              origin = origin,
-            )
+          plan.scale < 1f -> {
+            tryDecodeScaledWithCodec(codec, codec.encodedImageFormat, plan)
           }
           else -> null
         }
 
         if (backingImage != null) {
-          return buildDecoder(displayW, displayH, backingImage)
+          return buildDecoder(plan.displayW, plan.displayH, backingImage)
         }
       } finally {
         codec.close()
@@ -161,20 +181,8 @@ internal class SkiaRegionDecoder private constructor(
       }
 
       // 回退路径（如超大图 PNG 或需 EXIF 变换的无缩放格式）：先释放上面的 Codec/Data，再用惰性 Image 一步缩放到目标尺寸
-      val swapWH = origin.swapsWidthHeight()
-      val displayW = if (swapWH) rawH else rawW
-      val displayH = if (swapWH) rawW else rawH
-      val maxSide = max(displayW, displayH)
-      val scale = if (maxSide > maxBackingDimension) {
-        maxBackingDimension.toFloat() / maxSide.toFloat()
-      } else {
-        1f
-      }
-      val targetDisplayW = (displayW * scale).roundToInt().coerceIn(1, maxBackingDimension)
-      val targetDisplayH = (displayH * scale).roundToInt().coerceIn(1, maxBackingDimension)
-
-      val fallbackImage = decodeScaledViaDeferredImage(bytes, targetDisplayW, targetDisplayH)
-      return buildDecoder(displayW, displayH, fallbackImage)
+      val fallbackImage = decodeScaledViaDeferredImage(bytes, plan.targetDisplayW, plan.targetDisplayH)
+      return buildDecoder(plan.displayW, plan.displayH, fallbackImage)
     }
 
     private fun buildDecoder(
@@ -204,24 +212,17 @@ internal class SkiaRegionDecoder private constructor(
     private fun tryDecodeScaledWithCodec(
       codec: Codec,
       format: EncodedImageFormat,
-      rawW: Int,
-      rawH: Int,
-      scale: Float,
-      targetRawW: Int,
-      targetRawH: Int,
-      targetDisplayW: Int,
-      targetDisplayH: Int,
-      origin: EncodedOrigin,
+      plan: ScaledDecodePlan,
     ): Image? {
       val candidateSizes: List<IntSize> = when (format) {
-        EncodedImageFormat.WEBP -> listOf(IntSize(targetRawW, targetRawH))
-        EncodedImageFormat.JPEG -> buildJpegScaledCandidates(rawW, rawH, scale)
+        EncodedImageFormat.WEBP -> listOf(IntSize(plan.targetRawW, plan.targetRawH))
+        EncodedImageFormat.JPEG -> buildJpegScaledCandidates(plan.rawW, plan.rawH, plan.scale)
         else -> return null
       }
 
       var rawScaledBitmap: Bitmap? = null
       for (candidate in candidateSizes) {
-        if (candidate.width >= rawW && candidate.height >= rawH) continue
+        if (candidate.width >= plan.rawW && candidate.height >= plan.rawH) continue
         val attempt = allocZeroedN32Bitmap(candidate.width, candidate.height)
         val decoded = try {
           codec.readPixels(attempt)
@@ -242,9 +243,9 @@ internal class SkiaRegionDecoder private constructor(
       val decodedBitmap = rawScaledBitmap ?: return null
       try {
         if (
-          decodedBitmap.width == targetRawW &&
-          decodedBitmap.height == targetRawH &&
-          origin == EncodedOrigin.TOP_LEFT
+          decodedBitmap.width == plan.targetRawW &&
+          decodedBitmap.height == plan.targetRawH &&
+          plan.origin == EncodedOrigin.TOP_LEFT
         ) {
           decodedBitmap.setImmutable()
           return Image.makeFromBitmap(decodedBitmap)
@@ -252,17 +253,17 @@ internal class SkiaRegionDecoder private constructor(
 
         decodedBitmap.setImmutable()
         val tempRawImage = Image.makeFromBitmap(decodedBitmap)
-        val dstBitmap = allocZeroedN32Bitmap(targetDisplayW, targetDisplayH)
+        val dstBitmap = allocZeroedN32Bitmap(plan.targetDisplayW, plan.targetDisplayH)
         val canvas = Canvas(dstBitmap)
         val paint = Paint().apply { blendMode = BlendMode.SRC }
         try {
-          if (origin != EncodedOrigin.TOP_LEFT) {
-            canvas.concat(origin.toMatrix(targetDisplayW, targetDisplayH))
+          if (plan.origin != EncodedOrigin.TOP_LEFT) {
+            canvas.concat(plan.origin.toMatrix(plan.targetDisplayW, plan.targetDisplayH))
           }
           canvas.drawImageRect(
             tempRawImage,
             Rect.makeWH(decodedBitmap.width.toFloat(), decodedBitmap.height.toFloat()),
-            Rect.makeWH(targetRawW.toFloat(), targetRawH.toFloat()),
+            Rect.makeWH(plan.targetRawW.toFloat(), plan.targetRawH.toFloat()),
             SamplingMode.LINEAR,
             paint,
             true,

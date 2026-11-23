@@ -78,6 +78,8 @@ import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.max
 
+private const val MAX_CACHEABLE_FULL_PIXELS = 16_000_000L
+
 internal actual suspend fun createPlatformRegionDecoder(
   source: SubsamplingImageSource,
   config: SubsamplingConfig,
@@ -176,8 +178,17 @@ private class IosRegionDecoder private constructor(
       else -> 1
     }
 
-    // 同一采样率层级复用单份缓存的 CGImageRef，避免 3 路并发各自全量解压且每块瓦片重复解码整图
-    val fullCg = acquireFullCgForSubsample(hardwareSubsample) ?: return null
+    val allowTierCache = hardwareSubsample > 1 ||
+      (rawSize.width.toLong() * rawSize.height.toLong() <= MAX_CACHEABLE_FULL_PIXELS)
+
+    // 降采样层级（或中小尺寸图）复用单份 CGImageRef；超大原图在 1:1 层级不常驻缓存，避免全图驻留内存
+    val fullCg = if (allowTierCache) {
+      acquireFullCgForSubsample(hardwareSubsample)
+    } else {
+      synchronizedSource {
+        if (closed.load()) null else createFullCgForSubsample(hardwareSubsample, shouldCache = false)
+      }
+    } ?: return null
     try {
       val cgW = CGImageGetWidth(fullCg).toDouble()
       val cgH = CGImageGetHeight(fullCg).toDouble()
@@ -224,18 +235,26 @@ private class IosRegionDecoder private constructor(
         cachedSubsample = -1
         CGImageSourceRemoveCacheAtIndex(imgSource, 0u)
       }
-      val newCg = createFullCgForSubsample(hardwareSubsample) ?: return@synchronizedSource null
+      val newCg = createFullCgForSubsample(hardwareSubsample, shouldCache = true)
+        ?: return@synchronizedSource null
       cachedFullCg = newCg
       cachedSubsample = hardwareSubsample
       CGImageRetain(newCg)
     }
   }
 
-  private fun createFullCgForSubsample(hardwareSubsample: Int): CGImageRef? = memScoped {
+  private fun createFullCgForSubsample(
+    hardwareSubsample: Int,
+    shouldCache: Boolean,
+  ): CGImageRef? = memScoped {
     var subsampleNum: CFNumberRef? = null
     val options = createMutableDict(2) ?: return null
     try {
-      CFDictionarySetValue(options, kCGImageSourceShouldCache, kCFBooleanTrue)
+      CFDictionarySetValue(
+        options,
+        kCGImageSourceShouldCache,
+        if (shouldCache) kCFBooleanTrue else kCFBooleanFalse,
+      )
       if (hardwareSubsample > 1) {
         val factorVar = alloc<IntVar>().apply { value = hardwareSubsample }
         subsampleNum = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, factorVar.ptr)
@@ -258,6 +277,17 @@ private class IosRegionDecoder private constructor(
       block()
     } finally {
       tierLock.unlock()
+    }
+  }
+
+  override fun trimMemory() {
+    if (closed.load()) return
+    synchronizedSource {
+      if (closed.load()) return@synchronizedSource
+      cachedFullCg?.let { CGImageRelease(it) }
+      cachedFullCg = null
+      cachedSubsample = -1
+      CGImageSourceRemoveCacheAtIndex(imgSource, 0u)
     }
   }
 

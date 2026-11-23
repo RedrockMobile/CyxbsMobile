@@ -24,8 +24,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 private const val LOG_TAG = "SubsamplingCanvas"
 
@@ -198,6 +201,7 @@ class SubsamplingState internal constructor(
           if (clearCache) {
             memoryCache.clear()
           }
+          createdDecoder.trimMemory()
           val baseOnly = RenderSnapshot(imageSize = imageSize, thumbnail = thumbnail)
           if (renderSnapshot != baseOnly) {
             renderSnapshot = baseOnly
@@ -205,6 +209,10 @@ class SubsamplingState internal constructor(
         }
 
         snapshotFlow { isLifecycleActive to latestViewportProvider() }
+          .distinctUntilChanged { old, new ->
+            old.first == new.first && isQuantizedViewportEqual(old.second, new.second)
+          }
+          .conflate()
           .collect { (active, viewport) ->
             latestViewport = viewport
             if (!active) {
@@ -355,6 +363,20 @@ class SubsamplingState internal constructor(
       }
     }
   }
+}
+
+private fun isQuantizedViewportEqual(a: SubsamplingViewport, b: SubsamplingViewport): Boolean {
+  if (a.isEmpty && b.isEmpty) return true
+  if (a.isEmpty != b.isEmpty) return false
+  val ra = a.visibleNormalizedRect
+  val rb = b.visibleNormalizedRect
+  return (a.scale * 200f).roundToInt() == (b.scale * 200f).roundToInt() &&
+    a.baseContentSize.width.roundToInt() == b.baseContentSize.width.roundToInt() &&
+    a.baseContentSize.height.roundToInt() == b.baseContentSize.height.roundToInt() &&
+    (ra.left * 1000f).roundToInt() == (rb.left * 1000f).roundToInt() &&
+    (ra.top * 1000f).roundToInt() == (rb.top * 1000f).roundToInt() &&
+    (ra.right * 1000f).roundToInt() == (rb.right * 1000f).roundToInt() &&
+    (ra.bottom * 1000f).roundToInt() == (rb.bottom * 1000f).roundToInt()
 }
 
 /**
