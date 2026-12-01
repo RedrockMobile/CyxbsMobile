@@ -41,6 +41,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         openNavigationURL(from: URLContexts)
     }
 
+    /// 原生窗口可见后再展示上次运行的异常，崩溃回调中不执行 UI 操作。
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        IOSCrashMonitor.showPendingReport(from: window?.rootViewController)
+    }
+
     /// 仅转交 CMP 能解析的 URL；旧分享 scheme 不在这里被误识别为课程链接。
     private func openNavigationURL(from contexts: Set<UIOpenURLContext>) {
         for context in contexts where context.url.scheme?.lowercased() == "cyxbs" {

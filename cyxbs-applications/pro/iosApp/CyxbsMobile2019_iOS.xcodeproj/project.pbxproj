@@ -59,6 +59,7 @@
 		14E7E4B327F57FC800B67469 /* FeedBackSelectView.m in Sources */ = {isa = PBXBuildFile; fileRef = 14E7E4AF27F57FC800B67469 /* FeedBackSelectView.m */; };
 		14E7E4C127F5800100B67469 /* UICollectionView+ElementKindSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14E7E4C027F5800100B67469 /* UICollectionView+ElementKindSection.swift */; };
 		14F6F4FB2AFB8171007C7CA6 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6F4CE2AFB8171007C7CA6 /* AppDelegate.swift */; };
+		E7A200000000000000000001 /* IOSCrashSourceLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A200000000000000000002 /* IOSCrashSourceLines.swift */; };
 		14F6F4FD2AFB81B9007C7CA6 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 14F6F4FC2AFB81B9007C7CA6 /* LaunchScreen.storyboard */; };
 		14F6F4FF2AFB8C7D007C7CA6 /* 掌上重邮用户协议.md in Resources */ = {isa = PBXBuildFile; fileRef = 14F6F4FE2AFB8C7D007C7CA6 /* 掌上重邮用户协议.md */; };
 		14F6F5462AFB8CDA007C7CA6 /* SearchStudentModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6F5032AFB8CDA007C7CA6 /* SearchStudentModel.swift */; };
@@ -643,6 +644,7 @@
 		14E7E4B127F57FC800B67469 /* FeedBackSelectView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = FeedBackSelectView.h; sourceTree = "<group>"; };
 		14E7E4C027F5800100B67469 /* UICollectionView+ElementKindSection.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "UICollectionView+ElementKindSection.swift"; sourceTree = "<group>"; };
 		14F6F4CE2AFB8171007C7CA6 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		E7A200000000000000000002 /* IOSCrashSourceLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCrashSourceLines.swift; sourceTree = "<group>"; };
 		14F6F4FC2AFB81B9007C7CA6 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		14F6F4FE2AFB8C7D007C7CA6 /* 掌上重邮用户协议.md */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = net.daringfireball.markdown; name = "掌上重邮用户协议.md"; path = "CyxbsMobile2019_iOS/掌上重邮用户协议.md"; sourceTree = "<group>"; };
 		14F6F5032AFB8CDA007C7CA6 /* SearchStudentModel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SearchStudentModel.swift; sourceTree = "<group>"; };
@@ -2930,6 +2932,7 @@
 			isa = PBXGroup;
 			children = (
 				14F6F4CE2AFB8171007C7CA6 /* AppDelegate.swift */,
+				E7A200000000000000000002 /* IOSCrashSourceLines.swift */,
 				E7A100000000000000000002 /* SceneDelegate.swift */,
 				E700D9635952CDA117A0EDEC /* KmpInterfaceImpl.swift */,
 				14F6F5002AFB8CDA007C7CA6 /* Curriculum */,
@@ -5255,6 +5258,7 @@
 				1A9B7665235F50A600725937 /* Resources */,
 				1476CA2E2AFCD1C100635848 /* Embed Foundation Extensions */,
 				4AABE1C961F30E7095829135 /* [CP] Embed Pods Frameworks */,
+				E7A200000000000000000003 /* Generate Crash Source Lines */,
 			);
 			buildRules = (
 			);
@@ -5461,6 +5465,24 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "if [ \"YES\" = \"$OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED\" ]; then\n  echo \"Skipping Gradle build task invocation due to OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED environment variable set to \\\"YES\\\"\"\n  exit 0\nfi\nset -e\ncd \"$SRCROOT/../../..\"\n./gradlew :cyxbs-applications:multiplatform:embedAndSignAppleFrameworkForXcode :cyxbs-applications:multiplatform:syncComposeResourcesForIos";
+		};
+		E7A200000000000000000003 /* Generate Crash Source Lines */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
+				"$(SRCROOT)/../../../build-logic/ios-crash-symbols/generate.py",
+				"$(DWARF_DSYM_FOLDER_PATH)/$(DWARF_DSYM_FILE_NAME)/Contents/Resources/DWARF/$(EXECUTABLE_NAME)",
+			);
+			name = "Generate Crash Source Lines";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/cyxbs-crash-lines.bin",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n[ \"$PLATFORM_NAME\" = iphoneos ] || exit 0\nroot=\"$SRCROOT/../../..\"\ndwarf=\"$DWARF_DSYM_FOLDER_PATH/$DWARF_DSYM_FILE_NAME/Contents/Resources/DWARF/$EXECUTABLE_NAME\"\n# 启用 Debug Dylib 时，静态链接的 Kotlin 代码与 Swift 业务代码都位于该动态库。\nif [ \"${ENABLE_DEBUG_DYLIB:-NO}\" = YES ] && [ -n \"${EXECUTABLE_DEBUG_DYLIB_PATH:-}\" ]; then\n  dwarf=\"${dwarf%/*}/${EXECUTABLE_DEBUG_DYLIB_PATH##*/}\"\nfi\n/usr/bin/python3 \"$root/build-logic/ios-crash-symbols/generate.py\" --dwarf \"$dwarf\" --root \"$root\" --output \"$SCRIPT_OUTPUT_FILE_0\"\n";
 		};
 		BF95850F95C3649A0F1C132D /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -5985,6 +6007,7 @@
 				73AAA1CB26C918250084E44D /* DetailsTaskModel.m in Sources */,
 				B0F71C912ABC71B200F8B1AC /* ExpressDetailModel.m in Sources */,
 				14F6F4FB2AFB8171007C7CA6 /* AppDelegate.swift in Sources */,
+				E7A200000000000000000001 /* IOSCrashSourceLines.swift in Sources */,
 				E7A100000000000000000001 /* SceneDelegate.swift in Sources */,
 				D0101D572433C885004337ED /* NSLayoutConstraint+SDMask.m in Sources */,
 				18CDF4BB257F8DBD006E8E5C /* ResetPwdViewController.m in Sources */,
@@ -6256,6 +6279,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = BBD6D6815FF2D7891EB58CCF /* Pods-CyxbsMobile2019_iOS.debug.xcconfig */;
 			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = "CyxbsMobile2019_iOS/掌上重邮.entitlements";

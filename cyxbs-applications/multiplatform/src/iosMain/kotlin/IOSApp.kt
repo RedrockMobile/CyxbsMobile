@@ -43,9 +43,38 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import platform.UIKit.UIViewController
 import kotlin.time.Instant
+import kotlin.experimental.ExperimentalNativeApi
+import kotlin.native.ReportUnhandledExceptionHook
+import kotlin.native.setUnhandledExceptionHook
+import kotlin.native.terminateWithUnhandledException
 
 /** 系统 URL 可能早于首帧到达；先排队，等 CMP 导航栈完成 Composition 后再消费。 */
 private val externalNavigationRequests = Channel<AppNavArgument>(capacity = 8)
+
+/** 防止同一个进程重复安装后把自己的 hook 串联成递归调用；安装入口只在主线程启动时调用。 */
+private var iosCrashMonitorInstalled = false
+
+/**
+ * 安装 Kotlin/Native 未处理异常记录入口，包括协程最终交给 Native runtime 的异常。
+ *
+ * [onUnhandledException] 在异常所在的线程同步执行，原生侧应只保存日志，不创建 UIKit 界面。
+ * 记录后继续调用旧 hook 并终止进程；不吞掉异常，不承诺恢复 Compose 或原生调用边界。
+ */
+@OptIn(ExperimentalNativeApi::class)
+fun installIOSCrashMonitor(onUnhandledException: (String) -> Unit) {
+  if (iosCrashMonitorInstalled) return
+  iosCrashMonitorInstalled = true
+  var previous: ReportUnhandledExceptionHook? = null
+  previous = setUnhandledExceptionHook { throwable ->
+    try {
+      // 诊断回调自身失败不能取代原始异常，终止函数仍会输出原始 Throwable。
+      runCatching { onUnhandledException(throwable.stackTraceToString()) }
+      previous?.invoke(throwable)
+    } finally {
+      terminateWithUnhandledException(throwable)
+    }
+  }
+}
 
 /**
  * .
