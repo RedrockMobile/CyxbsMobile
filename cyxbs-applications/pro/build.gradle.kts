@@ -1,3 +1,5 @@
+import apk.findOfficialReleaseApk
+import apk.installAndShareApk
 import release.CyxbsReleaseTask
 
 plugins {
@@ -123,44 +125,25 @@ if (secretGradleFile.exists()) {
   }
 }
 
-// 一键打包并安装 release 包的任务 releaseAndInstall
-tasks.register("buildReleaseAndInstall") {
-  group = "com.tencent.vasdolly"
-  dependsOn("channelRelease")
-  doLast {
-    channel.outputDir.listFiles().also {
-      println("buildReleaseAndInstall: ${it?.joinToString("\n")}")
-    }
-    val apkFile = channel.outputDir.listFiles()!!.first {
-      it.name.contains("official") // 找到第一个 official 的渠道包
-    }
-    // Windows 的 platform-tools 中可执行文件名为 adb.exe，macOS/Linux 为 adb
-    val adb = project.localProperties["sdk.dir"].toString() + File.separator + "platform-tools" + File.separator +
-      if (System.getProperty("os.name").lowercase().contains("windows")) "adb.exe" else "adb"
-    val installResult = providers.exec {
-      // adb install 安装
-      commandLine(
-        adb, "install", "-r",
-        apkFile
+// 快速构建 pro 模块的 Release 包并安装
+// ⚠️pro 模块的打包需要密钥等文件，用于发布正式包，日常开发使用 test 模块打包即可
+androidComponents.onVariants(androidComponents.selector().withName("release")) { variant ->
+  val adb = androidComponents.sdkComponents.adb
+  val applicationId = variant.applicationId
+  val processProviders = providers
+
+  tasks.register("buildReleaseAndInstall") {
+    group = "com.tencent.vasdolly"
+    description = "打包 official 渠道的 Release APK，覆盖安装并启动应用。"
+    dependsOn("channelRelease")
+    notCompatibleWithConfigurationCache("安装时需要读取 VasDolly 的渠道产物目录")
+    doLast {
+      processProviders.installAndShareApk(
+        apk = channel.outputDir.findOfficialReleaseApk(),
+        adb = adb.get().asFile,
+        applicationId = applicationId.get(),
+        logger = logger,
       )
-      isIgnoreExitValue = true
-    }.result.get()
-    if (installResult.exitValue == 0) {
-      println("applicationId = " + android.defaultConfig.applicationId)
-      providers.exec {
-        // adb shell am start 打开 app
-        commandLine(
-          adb, "shell", "monkey",
-          "-c", "android.intent.category.LAUNCHER",
-          "-p", android.defaultConfig.applicationId,
-          1
-        )
-        isIgnoreExitValue = true
-      }.result.get()
-    }
-    if (apkFile.name.endsWith(".apk")) {
-      // 改名为 .Apk 后缀，方便发到 QQ
-      apkFile.renameTo(apkFile.parentFile.resolve(apkFile.name.replace(".apk", ".Apk")))
     }
   }
 }

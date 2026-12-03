@@ -24,25 +24,26 @@
 
 ⚠️注:
 
-- Android 中 `cyxbs-applications:pro` 模块只用于打正式包并发版，需要密钥等文件，由每届副站或部长持有
-- iOS 中若需体验完整项目，请使用 XCode
-  运行 [cyxbs-applications/pro/iosApp](cyxbs-applications/pro/iosApp)
-- `CyxbsMobile2019_iOS` 配置需要在 .idea/xcode.xml 中取消注释，指向为 pro/iosApp 才能被 Android Studio 正确识别
+- Android 以 `cyxbs-applications:test` 模块作为日常开发打包模块
+  - `cyxbs-applications:pro` 模块只用于**打正式包**并发版，需要密钥等文件，由每届副站或部长持有
+- iOS 正式项目在 [cyxbs-applications/pro/iosApp](cyxbs-applications/pro/iosApp)，`:cyxbs-applications:multiplatform` 下 `iosApp` 仅临时测试使用。
 
-### Android 命令行编译
+### Android 命令行构建
 
-在仓库根目录执行，支持 Windows、macOS；使用仓库自带 Gradle Wrapper，无需另装 Gradle：
+如果不打算使用 AndroidStudio 的直接打包运行按钮，则可使用如下 Gradle 任务：
 
 ```bash
-make debug
-make install_and_run
+# 只打包
+./gradlew :cyxbs-applications:test:assembleDebug --no-configuration-cache
+
+# 打包、覆盖安装并启动
+./gradlew :cyxbs-applications:test:buildDebugAndInstall --no-configuration-cache
 ```
 
-`make debug` 检查环境、增量编译并输出 APK 绝对路径、大小、包名、版本及安装命令；`make install_and_run` 在此基础上覆盖安装到唯一已授权设备并启动，保留应用数据。多设备使用 `make install_and_run SERIAL=设备编号`。
+Windows PowerShell 将 `./gradlew` 换成 `.\gradlew.bat`。`ANDROID_SERIAL` 是 adb 用来选择设备的环境变量。连接多台设备时，将它设为目标设备编号，编号可用 `adb devices` 查看。
 
-需要 JDK 21、Android SDK 和 Python 3.9+。**GNU Make 是可选的，Windows 默认不带 Make**；要使用上述短命令，请先按 [Windows 安装与配置说明](doce/android-command-line.md#windows) 安装 Make、配置 `Path` 并验证。没有 Make 也可执行 `py -3 scripts/android.py debug` 或 `py -3 scripts/android.py install_and_run`，功能相同；已安装 Make 但 Python 命令不同，可使用 `make debug PYTHON="py -3"`。
+Debug 包由 Gradle 直接生成，路径为 `cyxbs-applications/test/build/outputs/apk/debug/test-debug.Apk`。
 
-首次环境配置、进度说明、Windows PowerShell/CMD 用法及故障排查见 [Android 命令行构建指南](doce/android-command-line.md)。
 
 ## 必看文档
 
