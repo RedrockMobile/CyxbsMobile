@@ -12,7 +12,7 @@ internal expect fun resolveAndroidCrashLine(mapId: String, owner: String, method
 /** 弹窗用的标题和堆栈。复制和上报仍使用调用方持有的报告原文。 */
 internal class CrashReportPreview(val title: String, val stack: String)
 
-/** 取出 iOS 报告头之后的异常消息；仅弹窗触发路径限五帧，异常本身及其 cause 全部保留。 */
+/** 生成弹窗文本，提取 iOS 异常消息并整理 JVM 源码位置；仅弹窗触发路径限五帧。 */
 internal fun crashReportPreview(
   report: String,
   platform: Platform,
@@ -24,17 +24,33 @@ internal fun crashReportPreview(
   val split = body.lastIndexOf(dialogOriginSeparator)
   val exception = if (split < 0) body else body.substring(0, split)
   val stack = buildString {
-    if (platform == Platform.Android) {
-      exception.lineSequence().joinTo(this, separator = "\n") { compactJvmFrame(it, resolveLocation) }
-    } else append(exception)
+    when (platform) {
+      Platform.Android -> exception.lineSequence().joinTo(this, separator = "\n") { compactJvmFrame(it, resolveLocation) }
+      Platform.Desktop -> exception.lineSequence().joinTo(this, separator = "\n") { desktopJvmFrame(it) ?: it }
+      else -> append(exception)
+    }
     if (split >= 0) {
       append(dialogOriginSeparator)
       body.substring(split + dialogOriginSeparator.length).lineSequence()
         .take(5) // 崩溃 dialog 触发来源只保留 5 条
-        .joinTo(this, separator = "\n") { compactJvmFrame(it, resolveLocation) }
+        .joinTo(this, separator = "\n") { line ->
+          val desktopFrame = if (platform == Platform.Desktop) desktopJvmFrame(line, compact = true) else null
+          desktopFrame ?: compactJvmFrame(line, resolveLocation)
+        }
     }
   }
   return CrashReportPreview(exception.lineSequence().first(), stack)
+}
+
+/** 把 Desktop 栈帧自带的文件名和行号移到下一行，缺少源码位置时返回 null。compact 用于简写触发路径。 */
+private fun desktopJvmFrame(line: String, compact: Boolean = false): String? {
+  val frame = jvmFrame.matchEntire(line) ?: return null
+  val (_, owner, method, location) = frame.groupValues
+  val file = location.substringBeforeLast(':')
+  val number = location.substringAfterLast(':', "").toIntOrNull()
+  if (file.isBlank() || file == "SourceFile" || number == null || number <= 0) return null
+  val call = if (compact) "...${owner.substringAfterLast('.')}.$method" else line.removeSuffix("($location)")
+  return "$call\n  ↳ $location"
 }
 
 /** 简写 JVM 帧；命中 R8 映射时把源码位置放在下一行，避免类名过长把行号挤出首屏。 */

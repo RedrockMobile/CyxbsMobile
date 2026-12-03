@@ -47,13 +47,40 @@ class CrashReportDialogTest {
   @Test fun copyAndClose() {
     show(copySuccessful = true)
     val preview = crashReportPreview(text, Platform.Desktop).stack
-    assertEquals("...Dialog.show5(Dialog.kt:5)", preview.lineSequence().last())
+    assertTrue(preview.endsWith("...Dialog.show5\n  ↳ Dialog.kt:5"))
+    assertFalse(preview.contains("Dialog.show6"))
     compose.onNodeWithText(preview, substring = true).assertExists()
     compose.onNodeWithText("复制信息").performClick()
     assertEquals(text, copiedText)
     assertFalse(dismissed)
     compose.onNodeWithText("关闭").performClick()
     assertTrue(dismissed)
+  }
+
+  /** Desktop 栈帧自带的源码位置换行显示，缺少行号的栈帧原样显示。 */
+  @Test fun desktopPreviewShowsSourceLocationsOnNextLine() {
+    val lambda = "com.example.HomeKt.open\$lambda\$0"
+    val report = """
+      java.lang.RuntimeException: 测试异常
+          at $lambda(Home.kt:192)
+      Caused by: java.lang.IllegalArgumentException: 参数错误
+          at com.example.Course.load(Course.kt)
+          at java.base/java.lang.Thread.run(Thread.java:84)
+          at com.example.Native.call(Native Method)
+    """.trimIndent()
+    assertEquals(
+      """
+        java.lang.RuntimeException: 测试异常
+            at $lambda
+          ↳ Home.kt:192
+        Caused by: java.lang.IllegalArgumentException: 参数错误
+            at com.example.Course.load(Course.kt)
+            at java.base/java.lang.Thread.run
+          ↳ Thread.java:84
+            at com.example.Native.call(Native Method)
+      """.trimIndent(),
+      crashReportPreview(report, Platform.Desktop).stack,
+    )
   }
 
   /** 混淆帧隐藏映射 ID，源码帧和 cause 中的行号仍可直接定位。 */
