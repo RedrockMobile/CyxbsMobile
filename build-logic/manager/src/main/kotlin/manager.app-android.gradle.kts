@@ -1,3 +1,5 @@
+import com.android.build.api.artifact.SingleArtifact
+import crash.AndroidCrashLinesTask
 import nav.AppNavReportTask
 import rule.ModuleNamespaceCheckRule
 
@@ -69,6 +71,32 @@ android {
   }
   buildFeatures {
     buildConfig = true
+  }
+  androidResources {
+    // 行号表由生成任务先压缩，原样入包才能用同一个字节数判断 1 MiB 上限。
+    noCompress += "r8lines"
+  }
+}
+
+// 混淆文件提取任务，用于从混淆文件中提取出关键堆栈在崩溃弹窗中进行还原，便于用户直接截图反馈崩溃
+// 因为我们小作坊没有专门的崩溃查看平台，所以采取这种原始的方式
+androidComponents {
+  onVariants(selector().withBuildType("release")) { variant ->
+    if (!variant.isMinifyEnabled) return@onVariants
+    val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
+    val composeSources = rootProject.fileTree(rootProject.projectDir) {
+      include("**/src/*Main/kotlin/**/*.kt", "**/src/main/kotlin/**/*.kt")
+      include("**/src/*Main/java/**/*.kt", "**/src/main/java/**/*.kt")
+      exclude("**/build/**", "**/.gradle/**")
+    }
+    val task = tasks.register<AndroidCrashLinesTask>("generate${variantName}AndroidCrashLineTable") {
+      mappingFile.set(variant.artifacts.get(SingleArtifact.OBFUSCATION_MAPPING_FILE))
+      budgetFile.set(rootProject.layout.projectDirectory.file("build-logic/crash-lines-budget.json"))
+      checkout.set(rootProject.layout.projectDirectory)
+      kotlinSources.from(composeSources)
+    }
+    // 资产合并依赖本任务，本任务再依赖本次 R8 映射，保证打包和签名前写入同一构建的结果。
+    variant.sources.assets?.addGeneratedSourceDirectory(task, AndroidCrashLinesTask::assets)
   }
 }
 

@@ -77,7 +77,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 enum IOSCrashMonitor {
     private static var previousObjectiveCHandler = NSGetUncaughtExceptionHandler()
     private static var installed = false
-    private static var showingReport = false
     private static let reportURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("cyxbs-last-crash.txt")
 
@@ -114,31 +113,11 @@ enum IOSCrashMonitor {
         FileHandle.standardError.write(Data((report + "\n").utf8))
     }
 
-    /// Scene 已激活后展示上次异常；关闭或复制后清除待展示标记，避免每次启动重复弹窗。
-    static func showPendingReport(from root: UIViewController?) {
-        guard !showingReport, let root,
-              let report = try? String(contentsOf: reportURL, encoding: .utf8) else { return }
-        var presenter = root
-        while let presented = presenter.presentedViewController { presenter = presented }
-        guard presenter.view.window != nil else { return }
-        showingReport = true
-        let alert = UIAlertController(
-            title: "上次运行发生异常",
-            message: report,
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: "复制信息", style: .default) { _ in
-            UIPasteboard.general.string = report
-            clearPendingReport()
-        })
-        alert.addAction(UIAlertAction(title: "关闭", style: .cancel) { _ in clearPendingReport() })
-        presenter.present(alert, animated: true)
-    }
-
-    /// 仅清除本诊断入口的报告，不触碰 Bugly 或用户业务数据。
-    private static func clearPendingReport() {
+    /// 导航队列接收上次报告后立即删除本地文件；入队失败则留到下次启动重试。
+    static func showPendingReport() {
+        guard let report = try? String(contentsOf: reportURL, encoding: .utf8) else { return }
+        guard IOSAppKt.showIOSCrashReport(report: report) else { return }
         try? FileManager.default.removeItem(at: reportURL)
-        showingReport = false
     }
 }
 

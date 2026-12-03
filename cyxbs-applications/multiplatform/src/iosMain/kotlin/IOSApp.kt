@@ -3,6 +3,7 @@ import androidx.compose.ui.window.ComposeUIViewController
 import com.cyxbs.components.account.api.AccountState
 import com.cyxbs.components.account.api.IAccountEditService
 import com.cyxbs.components.account.api.IAccountService
+import com.cyxbs.components.base.crash.CrashDialog
 import com.cyxbs.components.config.ConfigApplicationInfo
 import com.cyxbs.components.config.compose.theme.AppTheme
 import com.cyxbs.components.config.compose.theme.IOSNavigationBarInsets
@@ -48,8 +49,13 @@ import kotlin.native.ReportUnhandledExceptionHook
 import kotlin.native.setUnhandledExceptionHook
 import kotlin.native.terminateWithUnhandledException
 
-/** 系统 URL 可能早于首帧到达；先排队，等 CMP 导航栈完成 Composition 后再消费。 */
-private val externalNavigationRequests = Channel<AppNavArgument>(capacity = 8)
+/** 原生转入的 URL 和上次崩溃报告可能早于首帧，等 AppNavDisplay 建立导航栈后依次打开。 */
+private val externalNavigationRequests = Channel<() -> Unit>(capacity = 8)
+
+/** 将上次报告交给导航队列；返回 true 后，Swift 即可删除已读入内存的报告文件。 */
+fun showIOSCrashReport(report: String): Boolean {
+  return externalNavigationRequests.trySend { CrashDialog.show(report) }.isSuccess
+}
 
 /** 防止同一个进程重复安装后把自己的 hook 串联成递归调用；安装入口只在主线程启动时调用。 */
 private var iosCrashMonitorInstalled = false
@@ -118,8 +124,8 @@ fun MainViewController(): UIViewController {
       AppTheme {
         AppNavDisplay()
         LaunchedEffect(Unit) {
-          for (argument in externalNavigationRequests) {
-            argument.navigate()
+          for (navigate in externalNavigationRequests) {
+            navigate()
           }
         }
         AppSnackbarCompose()
@@ -134,11 +140,11 @@ fun MainViewController(): UIViewController {
 /**
  * iOS SceneDelegate 收到系统 URL 时调用；返回 false 表示协议不属于已注册 CMP 页面。
  *
- * 只排队导航参数，不直接操作尚未创建的 Compose 导航栈；各页面自行处理重复打开语义。
+ * 只排队导航操作，不直接操作尚未创建的 Compose 导航栈；各页面自行处理重复打开语义。
  */
 fun openExternalAppUrl(url: String): Boolean {
   val argument = AppNavArgument.decodeFromUrl(url) ?: return false
-  return externalNavigationRequests.trySend(argument).isSuccess
+  return externalNavigationRequests.trySend(argument::navigate).isSuccess
 }
 
 fun onLogout() {

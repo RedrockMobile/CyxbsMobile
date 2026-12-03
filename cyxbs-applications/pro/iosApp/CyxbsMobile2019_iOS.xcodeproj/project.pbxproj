@@ -5472,6 +5472,7 @@
 			inputPaths = (
 				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
 				"$(SRCROOT)/../../../build-logic/ios-crash-symbols/generate.py",
+				"$(SRCROOT)/../../../build-logic/crash-lines-budget.json",
 				"$(DWARF_DSYM_FOLDER_PATH)/$(DWARF_DSYM_FILE_NAME)/Contents/Resources/DWARF/$(EXECUTABLE_NAME)",
 			);
 			name = "Generate Crash Source Lines";

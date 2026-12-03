@@ -34,16 +34,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         // 冷启动的 URL 会随 Scene 创建参数到达，CMP 首帧尚未建立时由 Kotlin 入口排队处理。
         openNavigationURL(from: connectionOptions.urlContexts)
+        // 先处理冷启动链接，再把上次报告弹到目标页面上；从 QQ 返回时不会重复入栈。
+        IOSCrashMonitor.showPendingReport()
     }
 
     /// 已运行的应用由 Scene 接收小组件链接，和冷启动共用同一条 CMP 导航入口。
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         openNavigationURL(from: URLContexts)
-    }
-
-    /// 原生窗口可见后再展示上次运行的异常，崩溃回调中不执行 UI 操作。
-    func sceneDidBecomeActive(_ scene: UIScene) {
-        IOSCrashMonitor.showPendingReport(from: window?.rootViewController)
     }
 
     /// 仅转交 CMP 能解析的 URL；旧分享 scheme 不在这里被误识别为课程链接。

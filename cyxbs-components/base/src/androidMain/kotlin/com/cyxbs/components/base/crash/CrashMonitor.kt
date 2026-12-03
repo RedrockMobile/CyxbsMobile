@@ -1,24 +1,30 @@
 package com.cyxbs.components.base.crash
 
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.Window
+import androidx.activity.ComponentDialog
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.platform.AndroidUiDispatcher
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.WindowRecomposerPolicy
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import com.cyxbs.components.base.crash.CrashActivity.Companion.NetworkApiResult
 import com.cyxbs.components.base.pages.SecretActivity
+import com.cyxbs.components.config.compose.theme.AppTheme
 import com.cyxbs.components.config.isDebug
 import com.cyxbs.components.init.appTopActivity
 import com.cyxbs.components.utils.extensions.toast
 import com.cyxbs.components.utils.extensions.toastLong
 import com.g985892345.provider.api.annotation.ImplProvider
 import io.reactivex.rxjava3.plugins.RxJavaPlugins
+import kotlinx.coroutines.CoroutineExceptionHandler
 import java.lang.Thread.UncaughtExceptionHandler
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.CoroutineExceptionHandler
 
 /**
  * 统一处理线程崩溃与 Compose 协程异常；effects 异常独立展示，不进入 Looper 恢复循环。
@@ -72,8 +78,7 @@ object CrashMonitor : UncaughtExceptionHandler {
    */
   private fun handleComposeException(throwable: Throwable) {
     Log.e("crash", "Compose 协程执行失败", throwable)
-    runCatching { crashReport?.invoke(throwable) }
-      .onFailure { Log.e("crash", "Compose 异常上报失败", it) }
+    reportCrash(throwable)
     if (!composeDialogPending.compareAndSet(false, true)) return
     mainHandler.post {
       try {
@@ -81,9 +86,7 @@ object CrashMonitor : UncaughtExceptionHandler {
         if (activity != null && !activity.isFinishing && !activity.isDestroyed
           && activity.window.decorView.isShown
         ) {
-          CrashDialog.Builder(
-            RuntimeException("Compose 协程执行失败，已终止本次任务，其他界面任务将尝试继续运行", throwable)
-          ).show()
+          showUncaughtCrashWindow(throwable)
         }
       } catch (error: Throwable) {
         // 错误展示不能再次把主线程带入异常恢复循环。
@@ -92,6 +95,12 @@ object CrashMonitor : UncaughtExceptionHandler {
         composeDialogPending.set(false)
       }
     }
+  }
+
+  /** 上报原始异常，避免 SDK 回调自身失败打断弹窗或主循环恢复。 */
+  private fun reportCrash(throwable: Throwable) {
+    runCatching { crashReport?.invoke(throwable) }
+      .onFailure { Log.e("crash", "异常上报失败", it) }
   }
 
   private fun installThreadHandler() {
@@ -120,15 +129,16 @@ object CrashMonitor : UncaughtExceptionHandler {
     }
   }
 
+  /** 主循环尚在处理消息时把弹窗排到下一条消息，退出时才恢复消息分发。 */
   private fun handleMainThread(throwable: Throwable) {
-    CrashDialog.Builder(
-      RuntimeException(
-        "触发了一次来自主线程的异常, ${throwable.message}",
-        throwable
-      )
-    ).show()
-    lastThrowableTime = SystemClock.elapsedRealtime()
-    tryLoop(throwable)
+    // 协程库可以直接调用异常处理器。只有当前调用栈能区分这种情况和已退出 Looper 的崩溃。
+    if (mainThread.stackTrace.any { it.className == Looper::class.java.name && it.methodName == "loop" }) {
+      mainHandler.post { showUncaughtCrashWindow(throwable) }
+    } else {
+      showUncaughtCrashWindow(throwable)
+      lastThrowableTime = SystemClock.elapsedRealtime()
+      tryLoop(throwable)
+    }
   }
 
   private fun tryLoop(originThrowable: Throwable) {
@@ -141,7 +151,7 @@ object CrashMonitor : UncaughtExceptionHandler {
         // 短时间内再次崩溃，则直接打开 CrashActivity
         startCrashActivity(originThrowable)
       } else {
-        CrashDialog.Builder(RuntimeException("触发了一次来自主线程的异常, ${e.message}", e)).show()
+        showUncaughtCrashWindow(e)
         lastThrowableTime = SystemClock.elapsedRealtime()
         tryLoop(e)
       }
@@ -154,8 +164,8 @@ object CrashMonitor : UncaughtExceptionHandler {
         Log.d("crash", e.stackTraceToString())
         toastLong("触发异常，日志筛选 tag:crash 查看")
       }
-      handleMainThread(e)
-      crashReport?.invoke(e)
+      reportCrash(e)
+      handleMainThread(e) // 内部可能会 tryLoop，需要保证在最后一步
     } else {
       handleOtherThread(e)
     }
@@ -172,5 +182,19 @@ object CrashMonitor : UncaughtExceptionHandler {
         }
       } else null
     )
+  }
+
+  /** 未处理的主线程异常可能已终止根组合，由独立窗口兜底；调用方须处于主线程。 */
+  fun showUncaughtCrashWindow(throwable: Throwable) {
+    val activity = appTopActivity.get() ?: return
+    if (activity.isFinishing || activity.isDestroyed) return
+    val report = CrashDialog.Builder(throwable).report
+    val dialog = ComponentDialog(activity)
+    dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+    dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+    dialog.setContentView(ComposeView(dialog.context).apply {
+      setContent { AppTheme { CrashReportContent(report, onDismiss = dialog::dismiss) } }
+    })
+    dialog.show()
   }
 }

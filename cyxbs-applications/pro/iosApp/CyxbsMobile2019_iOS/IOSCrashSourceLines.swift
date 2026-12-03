@@ -42,31 +42,30 @@ enum IOSCrashSourceLines {
 
     /// 同一镜像的地址区间互不重叠，字典中的文件名只存一次。
     struct Table {
-        /// 表头绑定本次构建的 UUID，并提供后续记录使用的文件名索引。
+        /// 表头绑定构建 UUID，并描述后续块索引和各列在解压缓冲区内的布局。
         private struct Header: Decodable {
+            let version: Int
             let uuid: String
             let files: [String]
+            let unit: UInt64
+            let blockCount: Int
+            let rowCount: Int
+            let columnWidths: [Int]
         }
 
-        /// 使用相对于镜像加载地址的半开区间，区间之间的空隙没有业务行号。
-        private struct Entry {
-            let start: UInt32
-            let end: UInt32
-            let file: UInt16
-            let line: UInt16
-        }
-
-        private let files: [String]
-        private let entries: [Entry]
+        private let header: Header
+        private let raw: Data
+        private let blocksOffset: Int
+        private let columns: [Int]
         private static let frame = try! NSRegularExpression(
             pattern: #"^\s*(?:at\s+)?\d+\s+.+?\s+(0x[0-9a-fA-F]+)\s+.*$"#
         )
 
-        /// 校验镜像 UUID，解压并还原差值地址；任何无效数据都回退到原始堆栈。
+        /// 校验镜像 UUID 和列布局，直接保留解压缓冲区用于查找。
         init?(packed: Data, uuid: String) {
             guard packed.count > 4 else { return nil }
             let length = packed.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self))) }
-            guard length > 0, length <= 32 * 1024 * 1024 else { return nil }
+            guard length > 0 else { return nil }
             var raw = Data(count: length)
             var actualLength = uLongf(length)
             let status = raw.withUnsafeMutableBytes { destination in
@@ -77,54 +76,81 @@ enum IOSCrashSourceLines {
             }
             guard status == Z_OK, actualLength == length, let newline = raw.firstIndex(of: 10),
                   let header = try? JSONDecoder().decode(Header.self, from: raw.prefix(newline)),
-                  header.uuid == uuid else { return nil }
+                  header.version == 2, header.uuid == uuid, header.unit == 1 || header.unit == 4,
+                  header.columnWidths.count == 4, header.columnWidths.allSatisfy({ (1...4).contains($0) })
+            else { return nil }
             let first = newline + 1
-            guard first < length, (length - first).isMultiple(of: 12) else { return nil }
-            // 逐条读取小端定长数据；JSON 头长度不固定，因此记录起点不保证内存对齐。
-            let decoded: [Entry]? = raw.withUnsafeBytes { bytes in
-                var result: [Entry] = []
-                result.reserveCapacity((length - first) / 12)
-                var previousEnd: UInt64 = 0
-                for offset in stride(from: first, to: length, by: 12) {
-                    let gap = UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
-                    let size = UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset + 4, as: UInt32.self))
-                    let file = UInt16(littleEndian: bytes.loadUnaligned(fromByteOffset: offset + 8, as: UInt16.self))
-                    let line = UInt16(littleEndian: bytes.loadUnaligned(fromByteOffset: offset + 10, as: UInt16.self))
-                    let start = previousEnd + UInt64(gap)
-                    previousEnd = start + UInt64(size)
-                    guard size > 0, line > 0, Int(file) < header.files.count,
-                          previousEnd <= UInt32.max else { return nil }
-                    result.append(Entry(start: UInt32(start), end: UInt32(previousEnd), file: file, line: line))
-                }
-                return result
+            guard header.blockCount >= 0, header.blockCount <= (length - first) / 8,
+                  header.rowCount >= header.blockCount, header.rowCount <= length - first,
+                  (header.rowCount == 0) == (header.blockCount == 0) else { return nil }
+            var offset = first + 8 * header.blockCount
+            let columns = header.columnWidths.map { width in
+                let start = offset
+                offset += header.rowCount * width
+                return start
             }
-            guard let decoded else { return nil }
-            files = header.files
-            entries = decoded
+            guard offset == length else { return nil }
+            self.header = header
+            self.raw = raw
+            self.blocksOffset = first
+            self.columns = columns
         }
 
         /// 解析 Kotlin/Native 和 NSException 的原始地址；命中时只追加文件名和行号。
         func annotate(_ stack: String, loadAddress: UInt64) -> String {
-            stack.components(separatedBy: "\n").map { frame in
-                let range = NSRange(frame.startIndex..<frame.endIndex, in: frame)
-                guard let match = Self.frame.firstMatch(in: frame, range: range),
-                      let addressRange = Range(match.range(at: 1), in: frame),
-                      let address = UInt64(frame[addressRange].dropFirst(2), radix: 16), address >= loadAddress,
-                      let entry = find(address - loadAddress) else { return frame }
-                return frame + "\n    ↳ \(files[Int(entry.file)]):\(entry.line)"
-            }.joined(separator: "\n")
+            raw.withUnsafeBytes { bytes in
+                stack.components(separatedBy: "\n").map { frame in
+                    let range = NSRange(frame.startIndex..<frame.endIndex, in: frame)
+                    guard let match = Self.frame.firstMatch(in: frame, range: range),
+                          let addressRange = Range(match.range(at: 1), in: frame),
+                          let address = UInt64(frame[addressRange].dropFirst(2), radix: 16), address >= loadAddress,
+                          let (file, line) = find((address - loadAddress) / header.unit, in: bytes)
+                    else { return frame }
+                    return frame + "\n    ↳ \(header.files[file]):\(line)"
+                }.joined(separator: "\n")
+            }
         }
 
-        /// 找最后一个起点不大于指令地址的区间，再校验终点，避免把空隙算在前一行。
-        private func find(_ offset: UInt64) -> Entry? {
+        /// 同一列相邻字节平面相隔一整列的记录数，按小端顺序取出指定行的值。
+        private func value(_ column: Int, _ row: Int, in bytes: UnsafeRawBufferPointer) -> Int {
+            var result = 0
+            for byteIndex in 0..<header.columnWidths[column] {
+                let offset = columns[column] + byteIndex * header.rowCount + row
+                result |= Int(bytes[offset]) << (8 * byteIndex)
+            }
+            return result
+        }
+
+        /// 先二分找包含地址的块，再二分找块内区间。区间间的空隙保留原始栈帧。
+        private func find(_ address: UInt64, in bytes: UnsafeRawBufferPointer) -> (file: Int, line: Int)? {
+            func word(_ offset: Int) -> Int {
+                Int(UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
+            }
             var low = 0
-            var high = entries.count
+            var high = header.blockCount
             while low < high {
                 let mid = (low + high) / 2
-                if entries[mid].start <= offset { low = mid + 1 } else { high = mid }
+                if UInt64(word(blocksOffset + mid * 8)) <= address { low = mid + 1 } else { high = mid }
             }
-            guard low > 0, offset < entries[low - 1].end else { return nil }
-            return entries[low - 1]
+            guard low > 0 else { return nil }
+            let blockOffset = blocksOffset + (low - 1) * 8
+            let relative = address - UInt64(word(blockOffset))
+            let first = word(blockOffset + 4)
+            let end = low < header.blockCount ? word(blockOffset + 12) : header.rowCount
+            guard first < end, end <= header.rowCount else { return nil }
+            low = first
+            high = end
+            while low < high {
+                let mid = (low + high) / 2
+                if UInt64(value(0, mid, in: bytes)) <= relative { low = mid + 1 } else { high = mid }
+            }
+            let row = low - 1
+            guard row >= first,
+                  relative < UInt64(value(0, row, in: bytes) + value(1, row, in: bytes)) else { return nil }
+            let file = value(2, row, in: bytes)
+            let line = value(3, row, in: bytes)
+            guard file < header.files.count, line > 0 else { return nil }
+            return (file, line)
         }
     }
 }
