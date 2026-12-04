@@ -50,7 +50,7 @@ import com.cyxbs.components.utils.extensions.toast
 import com.cyxbs.components.utils.utils.Clipboard
 import com.cyxbs.components.utils.utils.Jump2QQHelper
 
-/** 复用旧 Android 双按钮弹窗的布局尺寸，显示精简堆栈，复制完整报告。 */
+/** 复用旧 Android 双按钮弹窗的布局尺寸，显示版本和精简堆栈，复制带版本的完整报告。 */
 @Composable
 internal fun CrashReportContent(
   report: String,
@@ -66,7 +66,7 @@ internal fun CrashReportContent(
       SelectionContainer(Modifier.padding(start = 10.dp)) {
         BasicText(preview.title, style = TextStyle(color = colors.tvDefault, fontSize = 12.sp))
       }
-      CrashStackTrace(preview.stack, background, Modifier.fillMaxWidth().weight(1f).padding(top = 10.dp))
+      CrashStackTrace(preview, background, Modifier.fillMaxWidth().weight(1f).padding(top = 10.dp))
     }
     Row(
       Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 30.dp),
@@ -74,7 +74,7 @@ internal fun CrashReportContent(
     ) {
       CrashButton("关闭", colors.negative, 15, onDismiss)
       CrashButton("复制信息", colors.positive, 14) {
-        copyText(report) { copied ->
+        copyText(preview.reportForCopy(report)) { copied ->
           toast(if (copied) "已复制异常信息" else "复制失败，可长按报告选择文字")
         }
       }
@@ -106,16 +106,18 @@ private fun CrashButton(label: String, color: Color, fontSize: Int, onClick: () 
 private val sourceLocation = Regex("""[^\s()/:\\]+\.kt:\d+""")
 private const val stackHint = "异常信息（双指支持放大缩小）\n截图请尽量包含红色的源码行号\n"
 
-/** 手指可以在整个日志区域拖动或缩放；行号只跟随纵向移动。滚轮和无障碍滚动沿用 Compose 的滚动容器。 */
+/** 在黄字说明下显示版本和堆栈。日志区域支持拖动或缩放，行号只跟随纵向移动。 */
 @Composable
-private fun CrashStackTrace(report: String, background: Color, modifier: Modifier) {
+private fun CrashStackTrace(preview: CrashReportPreview, background: Color, modifier: Modifier) {
   val colors = LocalAppColors.current
-  val annotated = remember(report) {
+  val annotated = remember(preview) {
     buildAnnotatedString {
       withStyle(SpanStyle(color = Color(0xFFFF8800))) { append(stackHint) }
-      append(report)
-      sourceLocation.findAll(report).forEach {
-        addStyle(SpanStyle(color = Color.Red), stackHint.length + it.range.first, stackHint.length + it.range.last + 1)
+      appendLine(preview.versionLine)
+      val stackStart = length
+      append(preview.stack)
+      sourceLocation.findAll(preview.stack).forEach {
+        addStyle(SpanStyle(color = Color.Red), stackStart + it.range.first, stackStart + it.range.last + 1)
       }
     }
   }

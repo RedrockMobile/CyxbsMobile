@@ -16,6 +16,8 @@ import com.cyxbs.components.navigation.AppNavDisplay
 import com.cyxbs.components.navigation.AppSnackbarCompose
 import com.cyxbs.components.utils.extensions.IOSToast
 import com.cyxbs.components.utils.extensions.PlatformToastCompose
+import com.cyxbs.components.utils.utils.get.getAppVersionCode
+import com.cyxbs.components.utils.utils.get.getAppVersionName
 import com.cyxbs.pages.course.service.CourseIosPlatform
 import com.cyxbs.pages.discover.home.DiscoverIosPlatform
 import com.cyxbs.pages.discover.home.functions.DiscoverFunctionsIosPlatform
@@ -51,6 +53,9 @@ import kotlin.native.terminateWithUnhandledException
 
 /** 原生转入的 URL 和上次崩溃报告可能早于首帧，等 AppNavDisplay 建立导航栈后依次打开。 */
 private val externalNavigationRequests = Channel<() -> Unit>(capacity = 8)
+
+/** 返回崩溃报告用的版本和共用 VERSION_CODE，供原生侧在安装异常回调前读取。 */
+fun getIOSCrashReportVersion(): String = "${getAppVersionName()} (${getAppVersionCode()})"
 
 /** 将上次报告交给导航队列；返回 true 后，Swift 即可删除已读入内存的报告文件。 */
 fun showIOSCrashReport(report: String): Boolean {

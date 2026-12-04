@@ -13,6 +13,14 @@ kotlin {
   }
   if (Multiplatform.enableDesktop(project)) {
     jvm("desktop")
+    if (project.name == "api") {
+      // 多个 api 模块可能产出内容相同的空 JAR。Compose 按文件名和内容生成 ProGuard 输出名，
+      // 所以 Desktop 的 api JAR 文件名要包含模块路径，避免写到同一个目标。
+      val desktopArchiveBaseName = project.path.removePrefix(":").replace(':', '-')
+      tasks.named<Jar>("desktopJar") {
+        archiveBaseName.set(desktopArchiveBaseName)
+      }
+    }
   }
   if (Multiplatform.enableIOS(project)) {
     iosArm64()

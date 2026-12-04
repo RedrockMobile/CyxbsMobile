@@ -1,16 +1,29 @@
 package com.cyxbs.components.base.crash
 
 import com.cyxbs.components.config.Platform
+import com.cyxbs.components.utils.utils.get.getAppVersionCode
+import com.cyxbs.components.utils.utils.get.getAppVersionName
 
 internal const val dialogOriginSeparator = "\n\nDialog 触发来源：\n"
 private val jvmFrame = Regex("""\s*at\s+([^\s()]+)\.([^.\s()]+)\(([^()]*)\)""")
 private const val R8_MAP_PREFIX = "r8-map-id-"
+private const val versionPrefix = "版本："
 
 /** 按报告自带的 R8 构建 ID 和混淆帧查找当前安装包的原始源码位置。 */
 internal expect fun resolveAndroidCrashLine(mapId: String, owner: String, method: String, line: Int): String?
 
-/** 弹窗用的标题和堆栈。复制和上报仍使用调用方持有的报告原文。 */
-internal class CrashReportPreview(val title: String, val stack: String)
+/** 弹窗用的标题、堆栈和版本。上次崩溃的版本来自报告头，避免误用重启后的应用版本。 */
+internal class CrashReportPreview(
+  val title: String,
+  val stack: String,
+  private val recordedVersionLine: String?,
+) {
+  val versionLine: String = recordedVersionLine ?: "$versionPrefix${getAppVersionName()} (${getAppVersionCode()})"
+
+  /** 把版本补在复制文本开头。原报告已有版本时直接返回原文，保留全部堆栈。 */
+  fun reportForCopy(report: String): String =
+    if (recordedVersionLine == null) "$versionLine\n\n$report" else report
+}
 
 /** 生成弹窗文本，提取 iOS 异常消息并整理 JVM 源码位置；仅弹窗触发路径限五帧。 */
 internal fun crashReportPreview(
@@ -18,54 +31,49 @@ internal fun crashReportPreview(
   platform: Platform,
   resolveLocation: (String, String, String, Int) -> String? = ::resolveAndroidCrashLine,
 ): CrashReportPreview {
-  val body = if (platform == Platform.IOS && report.startsWith("类型：")) {
-    report.substringAfter("\n\n", report).ifBlank { report }
-  } else report
+  val header = if (platform == Platform.IOS && report.startsWith("类型：")) report.substringBefore("\n\n", "") else ""
+  val recordedVersionLine = header.lineSequence().firstOrNull { it.startsWith(versionPrefix) }
+  val body = if (header.isEmpty()) report else report.substringAfter("\n\n").ifBlank { report }
   val split = body.lastIndexOf(dialogOriginSeparator)
   val exception = if (split < 0) body else body.substring(0, split)
+  val formatFrame: (String) -> String = { line ->
+    compactJvmFrame(line, resolveLocation, sourceOnNextLine = platform == Platform.Desktop)
+  }
   val stack = buildString {
-    when (platform) {
-      Platform.Android -> exception.lineSequence().joinTo(this, separator = "\n") { compactJvmFrame(it, resolveLocation) }
-      Platform.Desktop -> exception.lineSequence().joinTo(this, separator = "\n") { desktopJvmFrame(it) ?: it }
-      else -> append(exception)
-    }
+    if (platform == Platform.Android || platform == Platform.Desktop) {
+      exception.lineSequence().joinTo(this, separator = "\n", transform = formatFrame)
+    } else append(exception)
     if (split >= 0) {
       append(dialogOriginSeparator)
       body.substring(split + dialogOriginSeparator.length).lineSequence()
         .take(5) // 崩溃 dialog 触发来源只保留 5 条
-        .joinTo(this, separator = "\n") { line ->
-          val desktopFrame = if (platform == Platform.Desktop) desktopJvmFrame(line, compact = true) else null
-          desktopFrame ?: compactJvmFrame(line, resolveLocation)
-        }
+        .joinTo(this, separator = "\n", transform = formatFrame)
     }
   }
-  return CrashReportPreview(exception.lineSequence().first(), stack)
+  return CrashReportPreview(exception.lineSequence().first(), stack, recordedVersionLine)
 }
 
-/** 把 Desktop 栈帧自带的文件名和行号移到下一行，缺少源码位置时返回 null。compact 用于简写触发路径。 */
-private fun desktopJvmFrame(line: String, compact: Boolean = false): String? {
-  val frame = jvmFrame.matchEntire(line) ?: return null
-  val (_, owner, method, location) = frame.groupValues
-  val file = location.substringBeforeLast(':')
-  val number = location.substringAfterLast(':', "").toIntOrNull()
-  if (file.isBlank() || file == "SourceFile" || number == null || number <= 0) return null
-  val call = if (compact) "...${owner.substringAfterLast('.')}.$method" else line.removeSuffix("($location)")
-  return "$call\n  ↳ $location"
-}
-
-/** 简写 JVM 帧；命中 R8 映射时把源码位置放在下一行，避免类名过长把行号挤出首屏。 */
-private fun compactJvmFrame(line: String, resolveLocation: (String, String, String, Int) -> String?): String {
+/** 简写 JVM 帧的类和方法名。R8 还原的位置换行显示，Desktop 的原始位置也通过 [sourceOnNextLine] 换行。 */
+private fun compactJvmFrame(
+  line: String,
+  resolveLocation: (String, String, String, Int) -> String?,
+  sourceOnNextLine: Boolean,
+): String {
   val frame = jvmFrame.matchEntire(line) ?: return line
   val (_, owner, method, location) = frame.groupValues
-  val file = location.substringBefore(':')
+  val file = location.substringBeforeLast(':')
+  val call = "...${owner.substringAfterLast('/').substringAfterLast('.')}.$method"
+  val hasR8Map = file.startsWith(R8_MAP_PREFIX)
   val position = when {
-    file.startsWith(R8_MAP_PREFIX) || file.startsWith("R8\$\$") || file.startsWith("D8\$\$") -> "..."
+    hasR8Map || file.startsWith("R8\$\$") || file.startsWith("D8\$\$") -> "..."
     file == "SourceFile" || file == "Unknown Source" -> "..."
     else -> location
   }
-  val compact = "...${owner.substringAfterLast('.')}.$method($position)"
-  if (!file.startsWith(R8_MAP_PREFIX)) return compact
-  val number = location.substringAfter(':', "").toIntOrNull() ?: return compact
-  val original = resolveLocation(file.removePrefix(R8_MAP_PREFIX), owner, method, number) ?: return compact
-  return "$compact\n  ↳ $original"
+  val compact = "$call($position)"
+  val number = location.substringAfterLast(':', "").toIntOrNull() ?: return compact
+  if (hasR8Map) {
+    val original = resolveLocation(file.removePrefix(R8_MAP_PREFIX), owner, method, number) ?: return compact
+    return "$compact\n  ↳ $original"
+  }
+  return if (sourceOnNextLine && position != "..." && file.isNotBlank() && number > 0) "$call\n  ↳ $location" else compact
 }

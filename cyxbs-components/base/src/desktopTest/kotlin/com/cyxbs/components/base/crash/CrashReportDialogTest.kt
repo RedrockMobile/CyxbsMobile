@@ -9,6 +9,8 @@ import com.cyxbs.components.config.compose.theme.AppColor
 import com.cyxbs.components.config.compose.theme.LocalAppColors
 import com.cyxbs.components.navigation.AppNavArgument
 import com.cyxbs.components.navigation.encodeToUrl
+import com.cyxbs.components.utils.utils.get.getAppVersionCode
+import com.cyxbs.components.utils.utils.get.getAppVersionName
 import com.g985892345.provider.cyxbsmobile.cyxbscomponents.base.BaseKtProviderInitializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -43,26 +45,27 @@ class CrashReportDialogTest {
     }
   }
 
-  /** 复制原文后可以继续阅读，也可以手动关闭弹窗。 */
+  /** 版本显示在黄字和堆栈之间，复制时带上版本和完整报告，弹窗仍可手动关闭。 */
   @Test fun copyAndClose() {
     show(copySuccessful = true)
     val preview = crashReportPreview(text, Platform.Desktop).stack
     assertTrue(preview.endsWith("...Dialog.show5\n  ↳ Dialog.kt:5"))
     assertFalse(preview.contains("Dialog.show6"))
-    compose.onNodeWithText(preview, substring = true).assertExists()
+    val version = "版本：${getAppVersionName()} (${getAppVersionCode()})"
+    compose.onNodeWithText("截图请尽量包含红色的源码行号\n$version\n$preview", substring = true).assertExists()
     compose.onNodeWithText("复制信息").performClick()
-    assertEquals(text, copiedText)
+    assertEquals("$version\n\n$text", copiedText)
     assertFalse(dismissed)
     compose.onNodeWithText("关闭").performClick()
     assertTrue(dismissed)
   }
 
-  /** Desktop 栈帧自带的源码位置换行显示，缺少行号的栈帧原样显示。 */
-  @Test fun desktopPreviewShowsSourceLocationsOnNextLine() {
-    val lambda = "com.example.HomeKt.open\$lambda\$0"
+  /** Desktop 栈帧简写包名和模块名，只在有源码位置时换行展示。 */
+  @Test fun desktopPreviewShortensCallsAndShowsSourceOnNextLine() {
+    val lambda = "HomeKt.open\$lambda\$0"
     val report = """
       java.lang.RuntimeException: 测试异常
-          at $lambda(Home.kt:192)
+          at com.example.$lambda(Home.kt:192)
       Caused by: java.lang.IllegalArgumentException: 参数错误
           at com.example.Course.load(Course.kt)
           at java.base/java.lang.Thread.run(Thread.java:84)
@@ -71,13 +74,13 @@ class CrashReportDialogTest {
     assertEquals(
       """
         java.lang.RuntimeException: 测试异常
-            at $lambda
+        ...$lambda
           ↳ Home.kt:192
         Caused by: java.lang.IllegalArgumentException: 参数错误
-            at com.example.Course.load(Course.kt)
-            at java.base/java.lang.Thread.run
+        ...Course.load(Course.kt)
+        ...Thread.run
           ↳ Thread.java:84
-            at com.example.Native.call(Native Method)
+        ...Native.call(Native Method)
       """.trimIndent(),
       crashReportPreview(report, Platform.Desktop).stack,
     )
@@ -123,14 +126,16 @@ class CrashReportDialogTest {
     )
   }
 
-  /** iPhone 的旧报告也从正文提取标题；原生栈帧和追加的源码行保持对应。 */
+  /** iPhone 的旧报告保留崩溃时的版本，复制时直接使用已有版本的报告原文。 */
   @Test fun iosPreviewStartsWithExceptionMessage() {
     val message = "kotlin.IllegalArgumentException: an occurrence can be completed only when its parent belongs to todo"
     val stack = "$message\n    at 4   掌上重邮.debug.dylib   0x103765de3   kfun:example#expand() + 12\n    ↳ RecurrenceEngine.kt:62"
-    val report = "类型：Kotlin/Native\n版本：7.0.0 (3)\n时间：2026-12-02\n主程序UUID：FBDE880B\n主程序加载地址：0x102b0c000\n\n$stack"
+    val report = "类型：Kotlin/Native\n版本：7.0.0 (94)\n时间：2026-12-02\n主程序UUID：FBDE880B\n主程序加载地址：0x102b0c000\n\n$stack"
     val preview = crashReportPreview(report, Platform.IOS)
     assertEquals(message, preview.title)
     assertEquals(stack, preview.stack)
+    assertEquals("版本：7.0.0 (94)", preview.versionLine)
+    assertEquals(report, preview.reportForCopy(report))
   }
 
   /** 浏览器拒绝写入时保留报告供用户重试。 */

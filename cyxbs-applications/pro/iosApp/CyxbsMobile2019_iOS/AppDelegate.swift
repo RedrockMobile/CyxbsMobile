@@ -23,10 +23,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // 网络环境必须先于 CMP 初始化，避免恢复登录态时旧原生模块读取不到 baseURL。
         setupAlicloudSDK() // 设置网络环境和阿里云SDK
         IOSCrashSourceLines.prepare() // 在异常回调前读取与当前镜像匹配的 Kotlin 业务行号表
-        // 先安装 Kotlin 异常入口，初始化期间发生的未处理异常也能记录。
-        IOSAppKt.installIOSCrashMonitor { report in
-            IOSCrashMonitor.saveReport(kind: "Kotlin/Native", stack: report)
-        }
+        IOSCrashMonitor.installKotlinHandler() // 初始化期间发生的未处理异常也能记录
         IOSAppKt.doInitApp(impl: KmpInterfaceImpl()) // Kotlin Multiplatform 工程初始化
         XBSBugly.buglyInit() // 设置bugly
         // Bugly 先安装原生 handler，再由诊断入口记录并转交，避免覆盖已有崩溃上报。
@@ -77,8 +74,17 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 enum IOSCrashMonitor {
     private static var previousObjectiveCHandler = NSGetUncaughtExceptionHandler()
     private static var installed = false
+    private static let reportVersion = IOSAppKt.getIOSCrashReportVersion()
     private static let reportURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("cyxbs-last-crash.txt")
+
+    /// 启动时读取共用版本信息并安装 Kotlin 异常回调，避免记录崩溃时再调用 Kotlin 获取版本。
+    static func installKotlinHandler() {
+        _ = reportVersion
+        IOSAppKt.installIOSCrashMonitor { report in
+            saveReport(kind: "Kotlin/Native", stack: report)
+        }
+    }
 
     /// 在 Bugly 初始化后安装一次；保留已有 NSException handler 的调用链。
     static func installObjectiveCHandler() {
@@ -97,12 +103,9 @@ enum IOSCrashMonitor {
 
     /// 异常线程中只同步写入文件和 stderr；文件记录不依赖崩溃后的事件循环继续执行。
     static func saveReport(kind: String, stack: String) {
-        let info = Bundle.main.infoDictionary ?? [:]
-        let version = info["CFBundleShortVersionString"] as? String ?? "?"
-        let build = info["CFBundleVersion"] as? String ?? "?"
         // 记录承载 Kotlin 代码的镜像加载地址，便于使用同 UUID 的 dSYM 离线还原。
         let loadAddress = String(IOSCrashSourceLines.loadAddress, radix: 16)
-        let report = "类型：\(kind)\n版本：\(version) (\(build))\n时间：\(Date())\n"
+        let report = "类型：\(kind)\n版本：\(reportVersion)\n时间：\(Date())\n"
             + "主程序UUID：\(IOSCrashSourceLines.imageUUID)\n"
             + "主程序加载地址：0x\(loadAddress)\n\n\(IOSCrashSourceLines.annotate(stack))"
         do {
