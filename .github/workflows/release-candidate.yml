@@ -27,8 +27,8 @@ jobs:
             echo '::error::发版候选 PR 必须来自本仓库。'
             exit 1
           fi
-          if [ "$HEAD_REF" != develop ] && [ "$HEAD_REF" != codex/release-test ]; then
-            echo '::error::发版候选 PR 必须来自 develop 或 codex/release-test。'
+          if [ "$HEAD_REF" != develop ] && [ "$HEAD_REF" != release-test ]; then
+            echo '::error::发版候选 PR 必须来自 develop 或 release-test。'
             exit 1
           fi
           if [ "$IS_DRAFT" != false ]; then
@@ -51,8 +51,8 @@ jobs:
             echo '::error::来源检查未通过，请查看 check_candidate_source 日志。'
             exit 1
           fi
-          if [ "$HEAD_REF" = codex/release-test ]; then
-            echo '::error::codex/release-test 仅用于联调，可以运行候选检查和 TestFlight 分发，禁止合入 release。'
+          if [ "$HEAD_REF" = release-test ]; then
+            echo '::error::release-test 仅用于联调，可以运行候选检查和 TestFlight 分发，禁止合入 release。'
             exit 1
           fi
 

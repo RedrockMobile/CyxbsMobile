@@ -54,7 +54,7 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
   };
   const lines = [marker, '## 发版候选确认', ''];
   // 联调 PR 的测试结果用于确认候选包，正式合入仍由 check_source 拦截。
-  if (eventPr.head.ref === 'codex/release-test') {
+  if (eventPr.head.ref === 'release-test') {
     lines.push('**此 PR 用于联调。iOS 流程到 TestFlight 为止，禁止合入 release。**', '');
   }
   if (plan) {

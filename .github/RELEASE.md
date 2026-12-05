@@ -21,7 +21,7 @@
 
 ### 发版联调
 
-从本仓库的 `codex/release-test` 向 `release` 发起 PR。使用无平台后缀的标题可同时运行 Android 和 iOS 候选检查，iOS 跑到 TestFlight 分发。远端必需检查 `check_source` 会拦住测试 PR 的合入。正式发版仍从本仓库的 `develop` 发起，联调结束后关闭测试 PR。
+从本仓库的 `release-test` 向 `release` 发起 PR。使用无平台后缀的标题可同时运行 Android 和 iOS 候选检查，iOS 跑到 TestFlight 分发。远端必需检查 `check_source` 会拦住测试 PR 的合入。正式发版仍从本仓库的 `develop` 发起，联调结束后关闭测试 PR。
 
 > 版本号 `X.Y.Z` 规则：
 > `X` 是大版本，仅在涉及较大功能性或 UI 改动时加 1  
@@ -71,7 +71,7 @@ PR 检查失败时不会提交版本文件。合并后的核心步骤失败会�
 
 | Job | 调用与通过条件 |
 | --- | --- |
-| `check_candidate_source` | 允许本仓库的 `develop` 和 `codex/release-test` 运行候选检查，要求 PR 已就绪。 |
+| `check_candidate_source` | 允许本仓库的 `develop` 和 `release-test` 运行候选检查，要求 PR 已就绪。 |
 | `check_source` | release 的必需检查。只有来源检查通过的 `develop` PR 可以合入。 |
 | `check_title` | 接受 `vX.Y.Z`、`vX.Y.Z-android` 或 `vX.Y.Z-ios`，版本的三个位置均为数字。 |
 | `check_notes` | 拆出所选平台的更新文案，各自去掉首尾空白后为 30～4000 个字符。 |
