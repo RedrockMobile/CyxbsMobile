@@ -14,21 +14,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check_source:
+  check_candidate_source:
     runs-on: ubuntu-latest
     steps:
-      - name: Check source branch
+      - name: Check whether the PR can run candidate tests
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           IS_DRAFT: ${{ github.event.pull_request.draft }}
         run: |
-          if [ "$HEAD_REF" != develop ]; then
-            echo '::error::发版 PR 的来源分支必须是 develop，请从 develop 向 release 发起 PR。'
+          if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
+            echo '::error::发版候选 PR 必须来自本仓库。'
             exit 1
           fi
-          if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
-            echo '::error::发版 PR 必须来自本仓库的 develop 分支，不接受 fork 仓库。'
+          if [ "$HEAD_REF" != develop ] && [ "$HEAD_REF" != codex/release-test ]; then
+            echo '::error::发版候选 PR 必须来自 develop 或 codex/release-test。'
             exit 1
           fi
           if [ "$IS_DRAFT" != false ]; then
@@ -36,8 +36,28 @@ jobs:
             exit 1
           fi
 
+  check_source:
+    # release 的远端规则已要求这个检查。联调可继续跑，必需检查仍须明确失败。
+    if: always()
+    needs: check_candidate_source
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require develop for merging
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          SOURCE_RESULT: ${{ needs.check_candidate_source.result }}
+        run: |
+          if [ "$SOURCE_RESULT" != success ]; then
+            echo '::error::来源检查未通过，请查看 check_candidate_source 日志。'
+            exit 1
+          fi
+          if [ "$HEAD_REF" = codex/release-test ]; then
+            echo '::error::codex/release-test 仅用于联调，可以运行候选检查和 TestFlight 分发，禁止合入 release。'
+            exit 1
+          fi
+
   check_title:
-    needs: check_source
+    needs: check_candidate_source
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -543,9 +563,9 @@ jobs:
           overwrite: true
 
   comment_artifacts:
-    # 评论单独运行，仅检出来源检查已通过的本仓库 develop 提交中的评论脚本。
-    needs: [check_source, check_notes, check_version, build_release_result, check_artifact, check_update_dialog, check_ios_test, distribute_ios_testflight]
-    if: ${{ always() && !cancelled() && needs.check_source.result == 'success' }}
+    # 评论允许来自本仓库的两个候选分支。联调分支的合入门禁不会影响评论。
+    needs: [check_candidate_source, check_notes, check_version, build_release_result, check_artifact, check_update_dialog, check_ios_test, distribute_ios_testflight]
+    if: ${{ always() && !cancelled() && needs.check_candidate_source.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

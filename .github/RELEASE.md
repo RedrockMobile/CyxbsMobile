@@ -19,6 +19,10 @@
 
 模板随默认分支上的 [release.md](PULL_REQUEST_TEMPLATE/release.md) 生效。从 GitHub 的发版链接进入时才会选择这个专用模板。
 
+### 发版联调
+
+从本仓库的 `codex/release-test` 向 `release` 发起 PR。使用无平台后缀的标题可同时运行 Android 和 iOS 候选检查，iOS 跑到 TestFlight 分发。远端必需检查 `check_source` 会拦住测试 PR 的合入。正式发版仍从本仓库的 `develop` 发起，联调结束后关闭测试 PR。
+
 > 版本号 `X.Y.Z` 规则：
 > `X` 是大版本，仅在涉及较大功能性或 UI 改动时加 1  
 > `Y` 在中需求合入后的一般性发版时加 1  
@@ -67,7 +71,8 @@ PR 检查失败时不会提交版本文件。合并后的核心步骤失败会�
 
 | Job | 调用与通过条件 |
 | --- | --- |
-| `check_source` | 来源必须是本仓库的 `develop`，不能来自 fork，也不能是草稿 PR。 |
+| `check_candidate_source` | 允许本仓库的 `develop` 和 `codex/release-test` 运行候选检查，要求 PR 已就绪。 |
+| `check_source` | release 的必需检查。只有来源检查通过的 `develop` PR 可以合入。 |
 | `check_title` | 接受 `vX.Y.Z`、`vX.Y.Z-android` 或 `vX.Y.Z-ios`，版本的三个位置均为数字。 |
 | `check_notes` | 拆出所选平台的更新文案，各自去掉首尾空白后为 30～4000 个字符。 |
 | `check_version` | `prepare_release_candidate.sh` 调用 `release_version.py online` 无令牌读取 `https://app.redrock.team/cyxbsAppUpdate.json`，再调用 `prepare`。线上 `version_code` 必须是正整数；候选 `versionCode = 线上 code + 1`，且不能达到 Android 版本号上限。若线上 `version_name` 是合法 `X.Y.Z`，PR 标题版本必须严格更高；若线上名字非法，发出警告并允许以 PR 标题覆盖。`gradle.properties` 中两个版本键必须各出现一次，但**不比较 develop 当前的数值**。最后运行 `tests/` 中的 Python 回归测试，并输出线上快照、候选元数据和 release 基线供两个构建 job 共用。 |
@@ -89,7 +94,7 @@ CI 完成后，PR 下的 **发版候选确认** 评论显示发版 PR 标题、�
 
 GitHub Actions 会把每个下载项分别包装成 ZIP，下载后解压即可获得文件。GitHub Release 的 APK 与 mapping 则是可以分别下载的原始附件。
 
-`comment_artifacts` 仅接受来源检查通过的本仓库 `develop` PR，通过 sparse checkout 只取同一来源提交的 `.github/scripts/comment_release_artifacts.cjs`，关闭凭据持久化，再由 `github-script` 调用。脚本使用工作流自带的 `GITHUB_TOKEN` 读取本次运行的产物并更新评论，无需新增 Secret；评论 Runner 单独授予 `contents: read`、`actions: read` 和 `pull-requests: write` 权限。七项合并门禁保持原有检查名。
+`comment_artifacts` 仅接受候选来源检查通过的 PR，通过 sparse checkout 只取同一来源提交的 `.github/scripts/comment_release_artifacts.cjs`，关闭凭据持久化，再由 `github-script` 调用。脚本使用工作流自带的 `GITHUB_TOKEN` 读取本次运行的产物并更新评论，无需新增 Secret。七项合并门禁保持原有检查名。
 
 ### 更新弹窗与下载检查
 

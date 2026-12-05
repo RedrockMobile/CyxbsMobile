@@ -53,6 +53,10 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
     success: '✅ 通过', failure: '❌ 失败', cancelled: '⏹️ 已取消', skipped: '⏭️ 已跳过',
   };
   const lines = [marker, '## 发版候选确认', ''];
+  // 联调 PR 的测试结果用于确认候选包，正式合入仍由 check_source 拦截。
+  if (eventPr.head.ref === 'codex/release-test') {
+    lines.push('**此 PR 用于联调。iOS 流程到 TestFlight 为止，禁止合入 release。**', '');
+  }
   if (plan) {
     lines.push(checks.every(([, result]) => result === 'success')
       ? '**所选平台的自动检查已通过。**'
