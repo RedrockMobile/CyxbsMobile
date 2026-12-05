@@ -24,8 +24,8 @@ kotlinJvmTarget = "17"
 #                                            Android
 ####################################################################################################
 # https://developer.android.com/build/releases/gradle-plugin?hl=zh-cn
-# Kotlin 2.5 的元数据需要使用兼容的 R8。
-agp = "9.5.3"
+# Kotlin 2.5 的元数据需要新版 R8，AGP 9.4.1 自带兼容版本。
+agp = "9.4.1"
 android-compileSdk = "37"
 # Compose Multiplatform 1.13 起要求使用 Android 37.1 SDK 编译。
 android-compileSdkMinor = "1"
