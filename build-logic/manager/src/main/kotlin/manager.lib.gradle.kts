@@ -11,7 +11,12 @@ ProjectChecker.config(project) // 项目检查工具
 kotlin {
   android {
     namespace = ModuleNamespaceCheckRule.getCorrectNamespace(project)
-    compileSdk = libsEx.versions.`android-compileSdk`.toInt()
+    // KMP 的 Android 库也需要用 37.1 编译，才能消费新版 Compose 的 Android 产物。
+    compileSdk {
+      version = release(libsEx.versions.`android-compileSdk`.toInt()) {
+        minorApiLevel = libsEx.versions.`android-compileSdkMinor`.toInt()
+      }
+    }
     minSdk = libsEx.versions.`android-minSdk`.toInt()
     // AGP 新 KMP Android 插件固定创建 androidDeviceTest 源集；通用依赖由 kmp.base 统一注入。
     withDeviceTest {
