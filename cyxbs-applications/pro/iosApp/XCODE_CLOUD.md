@@ -17,7 +17,7 @@
 
 `ci_scripts` 位于正式 workspace 同级，Xcode Cloud 会自动发现：
 
-1. `ci_post_clone.sh` 安装 JDK 21，必要时安装 CocoaPods，以 `IS_SIMULATOR=0 pod install --deployment` 安装真机依赖，并检查 Gradle Wrapper。
+1. `ci_post_clone.sh` 安装 JDK 21，必要时安装 CocoaPods，按 scheme 安装相应的依赖，并检查 Gradle Wrapper。正式归档用真机依赖，`CyxbsMockTests` 用模拟器依赖。
 2. Kotlin 的 Xcode Build Phase 在 Cloud 中重新 source `xcode_cloud_environment.sh`，使 `JAVA_HOME` 在实际 Gradle 进程生效。脚本之间的环境变量不会自动继承。
 3. 保留现有的 `embedAndSignAppleFrameworkForXcode` 与 `syncComposeResourcesForIos`，不跳过 Kotlin 编译。
 4. 提交 `Podfile.lock`，升级依赖时在本地执行 `IS_SIMULATOR=0 pod install` 并一起提交锁文件；云端不运行 `pod update`。安装失败最多重试 3 次，每次间隔 10 秒，以处理 GitHub clone 的临时 502 等下载失败；持续失败仍会终止构建。
@@ -35,19 +35,9 @@ CocoaPods 公共 Specs 使用 CDN，避免在每次全新 Cloud 环境克隆整�
 
 Xcode Cloud 的工作流保存在 Apple 服务端；仓库里的 shell 脚本不会自动创建、启用工作流，也不会自动上传构建。
 
-## 推荐工作流
+## 发版候选工作流
 
-| 设置 | TestFlight | App Store |
-| --- | --- | --- |
-| 名称 | CyxbsMobile TestFlight | CyxbsMobile App Store |
-| 启动条件 | `develop` 分支代码变化，或手动启动 | `ios-v*` 标签，或手动选择发布提交 |
-| 构建入口 | 正式 workspace / `CyxbsMobile2019_iOS` | 同左 |
-| Action | Archive / iOS / Release | Archive / iOS / Release |
-| Archive Distribution | TestFlight and App Store | TestFlight and App Store |
-| 签名 | 自动签名，使用现有 App 所属团队 | 同左 |
-| Post-action | TestFlight Internal Testing，选择实际测试组 | 可选内部测试组；构建上传后进入 App Store Connect 提审 |
-
-初次配置时先使用手动启动验证，再启用分支/标签自动触发。Cloud 上选择与项目依赖兼容的正式版 Xcode/macOS，首次成功后固定版本。不要选择 **TestFlight Internal Only**，否则该构建不能提交 App Store 审核。
+按 [iOS 发版候选与 TestFlight](../../../.github/IOS_RELEASE_CANDIDATE.md) 配置由 GitHub 触发的独立 Cloud workflow。它使用现有 App 所属团队自动签名，归档选择 **TestFlight and App Store**。等双端检查通过后，GitHub 把同一个 Build 分发到内部测试组。
 
 Xcode Cloud 管理递增构建号。在产品 Settings 设置 **Next Build Number** 大于 App Store Connect 已使用的构建号，App 与 Widget 保持同一版本号。`MARKETING_VERSION` 由源码维护，新版本同时更新两个 target。
 
@@ -55,7 +45,7 @@ Xcode Cloud 管理递增构建号。在产品 Settings 设置 **Next Build Numbe
 
 ## 发布到 TestFlight 与 App Store
 
-1. Cloud Archive 成功，并完成 App Store Connect 处理后，在 TestFlight 核对版本、构建号和测试组。外部测试组可能需要 Beta App Review。
+1. Cloud Archive 成功，并完成 App Store Connect 处理后，GitHub 自动分发给内部测试组。在 Actions 摘要可看到版本和构建号。
 2. 正式上架时在 App Store Connect 创建新的 iOS 版本，选择同一个已测试的构建。
 3. 填写此次更新说明，核对截图、隐私信息和审核账号，提交 App Review；按版本设置在审核通过后发布。Cloud 上传成功不等于 App Store 已发布。
 4. 下载保留该次构建的 archive 和 dSYM，供崩溃符号化和追踪版本使用。

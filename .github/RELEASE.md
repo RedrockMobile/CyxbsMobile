@@ -3,7 +3,7 @@
 ## 发版者先看
 
 1. 将 `develop` 分支向 `release` 分支发起 PR，标题必须为 `vX.Y.Z`，正文填写新版本的更新文案。
-2. 等待 Android 候选包检查和 [iOS Release UI 测试](IOS_RELEASE_TEST.md)。Android APK 可从 PR 评论下载，两端结果在 PR 检查中查看。
+2. 等待 Android 候选包检查和 [iOS 测试、归档及 TestFlight 分发](IOS_RELEASE_CANDIDATE.md)。Android APK 可从 PR 评论下载，两端结果在 PR 检查中查看。
 3. 自动检查通过后审批并合入 PR。Android CI 会自动修改版本、发布 GitHub Release，并将下一版版本号同步回 `develop`。
 4. 将 GitHub Release 上传的 `.Apk` 发到**掌上重邮交流群**，并删除群文件中的旧版本。
 
@@ -19,13 +19,13 @@ flowchart TD
     A["1. develop 向 release 发起 PR<br/>标题 vX.Y.Z，正文为更新文案"]
     B["CI 检查 PR 来源、标题和文案"]
     V["检查 Android 线上版本"]
-    I["Xcode Cloud 构建并运行 iOS Release UI 测试"]
+    I["Xcode Cloud 并行运行 iOS Release UI 测试与正式归档"]
     C["build_release 并行构建 arm64 正式 .Apk 与混淆文件"]
     C2["build_release 并行构建 x86_64 release 测试包<br/>上传临时产物"]
     C4["两种 ABI 均构建成功"]
     C3["校验 arm64 正式产物"]
     C5["独立 Runner 下载 x86_64 测试包<br/>检查更新弹窗、下载、登录和课表"]
-    D["2. Android 通过后核对同一提交的 iOS 测试结果"]
+    D["2. 双端通过后将本次 iOS 归档分发到 TestFlight"]
     E["3. 审批并合入 PR"]
     F["release 提交发布版本号与更新文案<br/>复用已测试的 .Apk 上传掌邮官网并发布 GitHub Release"]
     G["release 再提交下一版 -alpha 和递增的 versionCode<br/>同步回 develop"]
@@ -45,9 +45,9 @@ PR 检查失败时不会提交版本文件。合并后的核心步骤失败会�
 
 ## PR 阶段：候选包与自动检查
 
-入口是 [Release Candidate 工作流](workflows/release-candidate.yml)。PR 来源、标题和文案依次通过后，Android 版本检查和 iOS 测试并行开始。Android 版本检查通过后，`build_release` 在两个独立 Runner 并行构建 arm64 和 x86_64 release 包。两种 ABI 都成功后，`check_artifact` 与 `check_update_dialog` 分别下载正式包和测试包进行检查。现有七项 Android 必需检查保留原有名称。任一 ABI 构建失败或跳过，`build_release` 汇总检查就会失败。
+入口是 [Release Candidate 工作流](workflows/release-candidate.yml)。PR 来源、标题和文案依次通过后，Android 版本检查和 iOS 测试及归档并行开始。Android 版本检查通过后，`build_release` 在两个独立 Runner 并行构建 arm64 和 x86_64 release 包。两种 ABI 都成功后，`check_artifact` 与 `check_update_dialog` 分别下载正式包和测试包进行检查。现有七项 Android 必需检查保留原有名称。任一 ABI 构建失败或跳过，`build_release` 汇总检查就会失败。
 
-两个构建 Runner 各自安装 `requests`，再生成签名文件。模拟器运行在 `check_update_dialog` Runner 内。由 `comment_artifacts` 在 PR 下更新 Android 下载提示与检查结果。`check_ios_test` 在 Android 检查通过后核对 Cloud 结果。合并后的 `publish` 使用另一台 Runner 顺序执行发布与同步。
+两个构建 Runner 各自安装 `requests`，再生成签名文件。模拟器运行在 `check_update_dialog` Runner 内。由 `comment_artifacts` 在 PR 下更新 Android 下载提示与检查结果。`check_ios_test` 在 Android 通过后核对 Cloud 测试和归档结果，接着 `distribute_ios_testflight` 分发同一次 Cloud 运行的 Build。合并后的 Android `publish` 使用另一台 Runner 顺序执行发布与同步。
 
 | Job | 调用与通过条件 |
 | --- | --- |

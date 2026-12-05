@@ -78,9 +78,9 @@ jobs:
               raise SystemExit(1) from None
           PY
 
-  start_ios_test:
+  start_ios_candidate:
     needs: check_notes
-    if: vars.CYXBS_XCODE_CLOUD_TEST_WORKFLOW_ID != ''
+    if: vars.CYXBS_XCODE_CLOUD_CANDIDATE_WORKFLOW_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -90,16 +90,17 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - name: Start Xcode Cloud Release UI tests
+      - name: Start Xcode Cloud Release tests and archive
         id: start
         env:
-          XCODE_CLOUD_WORKFLOW_ID: ${{ vars.CYXBS_XCODE_CLOUD_TEST_WORKFLOW_ID }}
+          XCODE_CLOUD_WORKFLOW_ID: ${{ vars.CYXBS_XCODE_CLOUD_CANDIDATE_WORKFLOW_ID }}
           XCODE_CLOUD_KEY_ID: ${{ secrets.XCODE_CLOUD_KEY_ID }}
           XCODE_CLOUD_ISSUER_ID: ${{ secrets.XCODE_CLOUD_ISSUER_ID }}
           XCODE_CLOUD_PRIVATE_KEY: ${{ secrets.XCODE_CLOUD_PRIVATE_KEY }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node .github/scripts/xcode_cloud_test.cjs start
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node .github/scripts/xcode_cloud_candidate.cjs start
 
   check_version:
     needs: check_notes
@@ -446,33 +447,65 @@ jobs:
         run: echo '::error::Android 模拟器检查失败：请查看上方日志，区分真实更新检查与 Mock 课表测试的失败步骤。'
 
   check_ios_test:
-    needs: [start_ios_test, check_artifact, check_update_dialog]
-    # Android 失败时直接丢弃该 Cloud 构建结果。Cloud workflow 只测试，不会上传。
+    needs: [start_ios_candidate, check_artifact, check_update_dialog]
+    # Android 失败就跳过结果检查及 TestFlight 分发，已上传的归档留在 App Store Connect。
     if: ${{ always() && !cancelled() && needs.check_artifact.result == 'success' && needs.check_update_dialog.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 95
     steps:
       - name: Check Cloud build was started
         env:
-          CLOUD_START_RESULT: ${{ needs.start_ios_test.result }}
-          CLOUD_RUN_ID: ${{ needs.start_ios_test.outputs.run_id }}
+          CLOUD_START_RESULT: ${{ needs.start_ios_candidate.result }}
+          CLOUD_RUN_ID: ${{ needs.start_ios_candidate.outputs.run_id }}
         run: |
           if [ "$CLOUD_START_RESULT" != success ] || [ -z "$CLOUD_RUN_ID" ]; then
-            echo '::error::本次 PR 没有可用的 iOS 测试构建，请确认 workflow ID 已配置并查看 start_ios_test。'
+            echo '::error::本次 PR 没有可用的 iOS 候选构建，请确认 workflow ID 已配置并查看 start_ios_candidate。'
             exit 1
           fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - name: Wait for this PR commit's Xcode Cloud test result
+      - name: Wait for this PR commit's Xcode Cloud test and archive results
         env:
-          XCODE_CLOUD_RUN_ID: ${{ needs.start_ios_test.outputs.run_id }}
+          XCODE_CLOUD_RUN_ID: ${{ needs.start_ios_candidate.outputs.run_id }}
           XCODE_CLOUD_KEY_ID: ${{ secrets.XCODE_CLOUD_KEY_ID }}
           XCODE_CLOUD_ISSUER_ID: ${{ secrets.XCODE_CLOUD_ISSUER_ID }}
           XCODE_CLOUD_PRIVATE_KEY: ${{ secrets.XCODE_CLOUD_PRIVATE_KEY }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node .github/scripts/xcode_cloud_test.cjs wait
+        run: node .github/scripts/xcode_cloud_candidate.cjs wait
+
+  distribute_ios_testflight:
+    # check_ios_test 已等待 Android 和 iOS 全部成功。这里只分发现有归档。
+    needs: [start_ios_candidate, check_ios_test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Distribute this PR build to the TestFlight internal group
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTFLIGHT_BETA_GROUP_ID: ${{ vars.CYXBS_TESTFLIGHT_BETA_GROUP_ID }}
+          XCODE_CLOUD_RUN_ID: ${{ needs.start_ios_candidate.outputs.run_id }}
+          XCODE_CLOUD_KEY_ID: ${{ secrets.XCODE_CLOUD_KEY_ID }}
+          XCODE_CLOUD_ISSUER_ID: ${{ secrets.XCODE_CLOUD_ISSUER_ID }}
+          XCODE_CLOUD_PRIVATE_KEY: ${{ secrets.XCODE_CLOUD_PRIVATE_KEY }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node .github/scripts/xcode_cloud_candidate.cjs distribute
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-release-candidate
+          path: ${{ runner.temp }}/testflight-build.json
+          if-no-files-found: error
+          overwrite: true
 
   comment_artifacts:
     # 评论单独运行，仅检出来源检查已通过的本仓库 develop 提交中的评论脚本。
