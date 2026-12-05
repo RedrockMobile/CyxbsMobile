@@ -20,11 +20,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - run: python -m pip install requests
@@ -316,7 +316,7 @@ jobs:
       # 最后才补传 Bugly，不让工具准备或上传失败影响前面已完成的发版和 develop 同步。
       - name: 准备 Bugly 上传 Java 环境（可选）
         id: bugly_java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         continue-on-error: true
         timeout-minutes: 5
         with:
