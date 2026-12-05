@@ -40,47 +40,75 @@ jobs:
     needs: check_source
     runs-on: ubuntu-latest
     steps:
-      - name: Check version title
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          python - <<'PY'
-          import os
-          import re
-          if not re.fullmatch(r'v\d+\.\d+\.\d+', os.environ['PR_TITLE']):
-              print('::error::PR 标题必须严格为 vX.Y.Z，例如 v7.0.1。')
-              raise SystemExit(1)
-          PY
-
-  check_notes:
-    needs: check_title
-    runs-on: ubuntu-latest
-    steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          sparse-checkout: .github/scripts/release_version.py
+          sparse-checkout: |
+            .github/scripts/release_pr.py
+            .github/scripts/release_version.py
           sparse-checkout-cone-mode: false
-      - name: Check user-visible release notes
+      - name: Check version title
         env:
-          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
           PYTHONPATH: .github/scripts
         run: |
           python - <<'PY'
           import os
-          from release_version import validate_release_notes
+          from release_pr import parse_release_title
 
           try:
-              validate_release_notes(os.environ['PR_BODY'])
+              parse_release_title(os.environ['PR_TITLE'])
           except ValueError as error:
               print(f'::error::{error}')
               raise SystemExit(1) from None
           PY
 
+  check_notes:
+    needs: check_title
+    runs-on: ubuntu-latest
+    outputs:
+      android: ${{ steps.notes.outputs.android }}
+      ios: ${{ steps.notes.outputs.ios }}
+      plan: ${{ steps.notes.outputs.plan }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/release_pr.py
+            .github/scripts/release_version.py
+          sparse-checkout-cone-mode: false
+      - name: Check user-visible release notes
+        id: notes
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PYTHONPATH: .github/scripts
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from release_pr import parse_release_pr
+
+          try:
+              plan = parse_release_pr(os.environ['PR_TITLE'], os.environ['PR_BODY'])
+          except ValueError as error:
+              print(f'::error::{error}')
+              raise SystemExit(1) from None
+          # 单行 JSON 保留文案换行，两个标志用于按平台跳过整个 job。
+          targets = [label for key, label in (('android', 'Android'), ('ios', 'iOS')) if plan[key] is not None]
+          print(f"发版版本 v{plan['version']}，平台 {'、'.join(targets)}")
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write(f"android={json.dumps(plan['android'] is not None)}\n")
+              output.write(f"ios={json.dumps(plan['ios'] is not None)}\n")
+              output.write(f"plan={json.dumps(plan, ensure_ascii=False)}\n")
+          PY
+
   start_ios_candidate:
     needs: check_notes
-    if: vars.CYXBS_XCODE_CLOUD_CANDIDATE_WORKFLOW_ID != ''
+    if: needs.check_notes.outputs.ios == 'true' && vars.CYXBS_XCODE_CLOUD_CANDIDATE_WORKFLOW_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -99,11 +127,12 @@ jobs:
           XCODE_CLOUD_PRIVATE_KEY: ${{ secrets.XCODE_CLOUD_PRIVATE_KEY }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
+          RELEASE_VERSION: ${{ fromJSON(needs.check_notes.outputs.plan).version }}
         run: node .github/scripts/xcode_cloud_candidate.cjs start
 
   check_version:
     needs: check_notes
+    if: needs.check_notes.outputs.android == 'true'
     runs-on: ubuntu-latest
     outputs:
       online_release: ${{ steps.candidate.outputs.online_release }}
@@ -124,8 +153,8 @@ jobs:
       - name: Check online version and derive candidate version
         id: candidate
         env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_TITLE: v${{ fromJSON(needs.check_notes.outputs.plan).version }}
+          PR_BODY: ${{ fromJSON(needs.check_notes.outputs.plan).android }}
         run: |
           bash .github/scripts/prepare_release_candidate.sh
           PYTHONPATH=.github/scripts python -m unittest discover -s .github/scripts/tests -p 'test_*.py'
@@ -153,7 +182,7 @@ jobs:
 
   build_release:
     name: build_release (${{ matrix.abi }})
-    needs: check_version
+    needs: [check_notes, check_version]
     runs-on: ubuntu-latest
     timeout-minutes: 240
     # 矩阵在独立 Runner 同时构建两种 ABI，不共享 Gradle 输出目录。
@@ -179,8 +208,8 @@ jobs:
         run: python -m pip install requests
       - name: Prepare candidate release metadata
         env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_TITLE: v${{ fromJSON(needs.check_notes.outputs.plan).version }}
+          PR_BODY: ${{ fromJSON(needs.check_notes.outputs.plan).android }}
           CHECKED_ONLINE_RELEASE: ${{ needs.check_version.outputs.online_release }}
           CHECKED_RELEASE_METADATA: ${{ needs.check_version.outputs.release_metadata }}
           CHECKED_RELEASE_BASE: ${{ needs.check_version.outputs.release_base }}
@@ -314,10 +343,10 @@ jobs:
         run: echo "::error::$BUILD_ABI release 包构建失败：请检查 Python 依赖安装、签名配置、Gradle 报错和产物路径；具体原因见上方日志。"
 
   build_release_result:
-    # 保留分支保护要求的 build_release 检查名；任一矩阵构建失败或跳过都不能放行。
+    # 保留分支保护的检查名。发 Android 时两个 ABI 都必须成功。
     name: build_release
-    if: always()
-    needs: build_release
+    if: ${{ always() && needs.check_notes.outputs.android == 'true' }}
+    needs: [check_notes, build_release]
     runs-on: ubuntu-latest
     steps:
       - name: Check both ABI builds completed
@@ -352,7 +381,7 @@ jobs:
 
   check_update_dialog:
     # 测试 Runner 只消费 x86_64 临时产物，不重新构建或创建签名文件。
-    needs: [build_release_result, check_version]
+    needs: [check_notes, build_release_result, check_version]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -372,7 +401,7 @@ jobs:
           path: ui-test-artifacts
       - name: Verify downloaded x86_64 test artifact
         env:
-          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_BODY: ${{ fromJSON(needs.check_notes.outputs.plan).android }}
           CHECKED_RELEASE_METADATA: ${{ needs.check_version.outputs.release_metadata }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -447,9 +476,12 @@ jobs:
         run: echo '::error::Android 模拟器检查失败：请查看上方日志，区分真实更新检查与 Mock 课表测试的失败步骤。'
 
   check_ios_test:
-    needs: [start_ios_candidate, check_artifact, check_update_dialog]
-    # Android 失败就跳过结果检查及 TestFlight 分发，已上传的归档留在 App Store Connect。
-    if: ${{ always() && !cancelled() && needs.check_artifact.result == 'success' && needs.check_update_dialog.result == 'success' }}
+    needs: [check_notes, start_ios_candidate, check_artifact, check_update_dialog]
+    # 双端发版要等 Android 通过。只发 iOS 时，直接检查 Cloud 结果。
+    if: >-
+      ${{ always() && !cancelled() && needs.check_notes.outputs.ios == 'true' &&
+          (needs.check_notes.outputs.android == 'false' ||
+           (needs.check_artifact.result == 'success' && needs.check_update_dialog.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 95
     steps:
@@ -476,8 +508,8 @@ jobs:
         run: node .github/scripts/xcode_cloud_candidate.cjs wait
 
   distribute_ios_testflight:
-    # check_ios_test 已等待 Android 和 iOS 全部成功。这里只分发现有归档。
-    needs: [start_ios_candidate, check_ios_test]
+    # check_ios_test 已核对本次所选平台的检查结果。这里只分发现有归档。
+    needs: [check_notes, start_ios_candidate, check_ios_test]
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
@@ -500,6 +532,8 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          RELEASE_VERSION: ${{ fromJSON(needs.check_notes.outputs.plan).version }}
+          RELEASE_NOTES: ${{ fromJSON(needs.check_notes.outputs.plan).ios }}
         run: node .github/scripts/xcode_cloud_candidate.cjs distribute
       - uses: actions/upload-artifact@v4
         with:
@@ -510,7 +544,7 @@ jobs:
 
   comment_artifacts:
     # 评论单独运行，仅检出来源检查已通过的本仓库 develop 提交中的评论脚本。
-    needs: [check_source, check_version, build_release_result, check_artifact, check_update_dialog]
+    needs: [check_source, check_notes, check_version, build_release_result, check_artifact, check_update_dialog, check_ios_test, distribute_ios_testflight]
     if: ${{ always() && !cancelled() && needs.check_source.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -524,7 +558,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/scripts/comment_release_artifacts.cjs
           sparse-checkout-cone-mode: false
-      - name: 更新 PR 产物下载提示
+      - name: 更新 PR 发版候选确认
         uses: actions/github-script@v9
         env:
           APK_ARTIFACT_NAME: ${{ needs.check_version.outputs.apk_artifact_name }}
@@ -534,6 +568,9 @@ jobs:
           BUILD_RESULT: ${{ needs.build_release_result.result }}
           ARTIFACT_RESULT: ${{ needs.check_artifact.result }}
           UI_TEST_RESULT: ${{ needs.check_update_dialog.result }}
+          IOS_TEST_RESULT: ${{ needs.check_ios_test.result }}
+          TESTFLIGHT_RESULT: ${{ needs.distribute_ios_testflight.result }}
+          RELEASE_PLAN: ${{ needs.check_notes.outputs.plan }}
         with:
           script: |
             const commentReleaseArtifacts = require('./.github/scripts/comment_release_artifacts.cjs');

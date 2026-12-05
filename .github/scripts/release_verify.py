@@ -10,6 +10,7 @@ import subprocess
 import zipfile
 from pathlib import Path
 
+from release_pr import parse_release_pr
 from release_version import parse_online_version_name, read_online_version, read_versions
 
 
@@ -65,11 +66,12 @@ def verify_merged_release(root: Path, pr: dict, artifacts: Path,
     head = pr["head"]["sha"]
     metadata = check_artifact(artifacts, head)
     notes = (artifacts / "release-notes.txt").read_text(encoding="utf-8").strip()
+    plan = parse_release_pr(pr["title"], pr.get("body"))
     if (not pr.get("merged_at") or pr.get("merge_commit_sha") != merge_sha
             or pr["base"]["ref"] != "release" or pr["head"]["ref"] != "develop"
             or pr["head"]["repo"]["full_name"] != repository
-            or pr["title"] != f"v{metadata['versionName']}"
-            or (pr.get("body") or "").strip() != notes):
+            or plan["version"] != metadata["versionName"]
+            or plan["android"] != notes):
         raise ValueError("合并 PR 与候选版本信息不一致")
     parents = subprocess.check_output(
         ["git", "rev-list", "--parents", "-n", "1", merge_sha], cwd=root, text=True,

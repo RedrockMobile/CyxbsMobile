@@ -14,9 +14,57 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  select_release:
     # 专用 App 的正式版本与下一版本提交不重复触发发布；普通合并提交始终接受检查。
     if: "${{ github.actor != 'redrockmobile-android-release[bot]' || (!startsWith(github.event.head_commit.message, ':bookmark: 发布') && !startsWith(github.event.head_commit.message, ':bookmark: 预备')) }}"
+    runs-on: ubuntu-latest
+    outputs:
+      android: ${{ steps.release.outputs.android }}
+      version: ${{ steps.release.outputs.version }}
+      pr: ${{ steps.release.outputs.pr }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/release_pr.py
+            .github/scripts/release_version.py
+          sparse-checkout-cone-mode: false
+      - name: Check whether the merged PR releases Android
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: .github/scripts
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > "$RUNNER_TEMP/pulls.json"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from release_pr import parse_release_pr
+          temp = Path(os.environ['RUNNER_TEMP'])
+          matches = [pr for pr in json.loads((temp / 'pulls.json').read_text())
+                     if pr.get('merge_commit_sha') == os.environ['GITHUB_SHA']
+                     and pr['base']['ref'] == 'release'
+                     and pr['head']['ref'] == 'develop'
+                     and (pr['head'].get('repo') or {}).get('full_name') == os.environ['GITHUB_REPOSITORY']
+                     and pr.get('merged_at')]
+          if len(matches) != 1:
+              raise SystemExit('release push 必须对应唯一的 develop 合并 PR')
+          pr = matches[0]
+          plan = parse_release_pr(pr['title'], pr.get('body'))
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write(f"android={json.dumps(plan['android'] is not None)}\n")
+              if plan['android'] is not None:
+                  output.write(f"version={plan['version']}\n")
+                  output.write(f"pr={json.dumps(pr, ensure_ascii=False)}\n")
+          if plan['android'] is None:
+              print('本次 PR 只发 iOS，跳过 Android 发布。')
+          PY
+
+  publish:
+    needs: select_release
+    if: needs.select_release.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -28,31 +76,16 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install requests
-      # 只接受由 develop PR 产生的合并提交；通过其源 SHA 找回原 CI 正式包。
-      - name: Locate merged PR
+      - name: Restore the merged release PR
         env:
-          GH_TOKEN: ${{ github.token }}
+          MERGED_PR: ${{ needs.select_release.outputs.pr }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > "$RUNNER_TEMP/pulls.json"
-          python - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          temp = Path(os.environ['RUNNER_TEMP'])
-          matches = [pr for pr in json.loads((temp / 'pulls.json').read_text())
-                     if pr.get('merge_commit_sha') == os.environ['GITHUB_SHA']
-                     and pr['base']['ref'] == 'release'
-                     and pr['head']['ref'] == 'develop'
-                     and pr.get('merged_at')]
-          if len(matches) != 1:
-              raise SystemExit('release push 必须对应唯一的 develop 合并 PR')
-          pr = matches[0]
-          (temp / 'pr.json').write_text(json.dumps(pr, ensure_ascii=False))
-          (temp / 'head.sha').write_text(pr['head']['sha'])
-          PY
+          printf '%s\n' "$MERGED_PR" > "$RUNNER_TEMP/pr.json"
+          jq -rj '.head.sha' "$RUNNER_TEMP/pr.json" > "$RUNNER_TEMP/head.sha"
       - name: Locate successful candidate artifact
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.select_release.outputs.version }}
           # 允许读取改名前已生成的候选产物，两种路径按同一提交取最新运行。
           CANDIDATE_WORKFLOW_PATHS: >-
             .github/workflows/release-candidate.yml
@@ -103,8 +136,8 @@ jobs:
                   json.loads((temp / 'candidate-jobs.json').read_text())['jobs']}
           if any(jobs.get(name) != 'success' for name in required):
               raise SystemExit('候选产物所在 CI 的必需检查或两个 ABI 构建未全部成功')
-          title = json.loads((temp / 'pr.json').read_text())['title'].strip()
-          pattern = re.compile(re.escape(f'CyxbsMobile-{title}-') + r'\d+\.Apk\Z')
+          version = os.environ['RELEASE_VERSION']
+          pattern = re.compile(re.escape(f'CyxbsMobile-v{version}-') + r'\d+\.Apk\Z')
           artifacts = json.loads((temp / 'artifacts.json').read_text())['artifacts']
           matches = [artifact for artifact in artifacts if pattern.fullmatch(artifact['name'])
                      and not artifact['expired']]
@@ -159,7 +192,7 @@ jobs:
             git add -- gradle.properties build-logic/release-notes.txt
             git commit -m ":bookmark: 发布${TITLE#v}版本（versionCode $VERSION_CODE）" \
               -m '- 将经 PR 审批与候选 CI 校验的版本号提交到 release。' \
-              -m '- 将 PR 正文记录为正式更新文案，与候选 APK 的构建输入一致。' \
+              -m '- 将 PR 的 Android 文案记录为正式更新文案，与候选 APK 的构建输入一致。' \
               -m '- 正式 arm64 APK、mapping 和模拟器检查已通过；发布任务继续复用同一候选产物。'
             git push origin HEAD:release
             RELEASE_COMMIT=$(git rev-parse HEAD)

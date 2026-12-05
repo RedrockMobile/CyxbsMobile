@@ -37,7 +37,7 @@ Xcode Cloud 的工作流保存在 Apple 服务端；仓库里的 shell 脚本不
 
 ## 发版候选工作流
 
-按 [iOS 发版候选与 TestFlight](../../../.github/IOS_RELEASE_CANDIDATE.md) 配置由 GitHub 触发的独立 Cloud workflow。它使用现有 App 所属团队自动签名，归档选择 **TestFlight and App Store**。等双端检查通过后，GitHub 把同一个 Build 分发到内部测试组。
+按 [iOS 发版候选与 TestFlight](../../../.github/IOS_RELEASE_CANDIDATE.md) 配置由 GitHub 触发的独立 Cloud workflow。它使用现有 App 所属团队自动签名，归档选择 **TestFlight and App Store**。等本次发版所选平台的检查通过后，GitHub 把同一个 Build 分发到内部测试组。
 
 Xcode Cloud 管理递增构建号。在产品 Settings 设置 **Next Build Number** 大于 App Store Connect 已使用的构建号，App 与 Widget 保持同一版本号。`MARKETING_VERSION` 由源码维护，新版本同时更新两个 target。
 

@@ -30,7 +30,7 @@ async function findBranch(repositoryId, branch) {
 
 /** 归档沿用工程中的 App 和 Widget 版本，在消耗 Cloud 构建额度前核对 PR 标题。 */
 function verifyArchiveVersion() {
-  const version = required('PR_TITLE').slice(1);
+  const version = required('RELEASE_VERSION');
   const project = readFileSync(
     'cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOS.xcodeproj/project.pbxproj', 'utf8',
   );
@@ -147,7 +147,7 @@ async function waitForUploadedBuild(runId, version) {
   throw new Error(`Apple 未在 30 分钟内处理好 Cloud 运行 ${runId} 的 iOS Build。`);
 }
 
-/** 等待处理期间 PR 可能更新，向测试组分发前重新核对提交和文案。 */
+/** 等待处理期间 PR 可能更新，向测试组分发前重新核对原始标题和正文。 */
 async function verifyCurrentPullRequest(expectedSha) {
   const repo = required('GITHUB_REPOSITORY');
   const number = encodeURIComponent(required('PR_NUMBER'));
@@ -158,18 +158,18 @@ async function verifyCurrentPullRequest(expectedSha) {
   });
   if (!response.ok) throw new Error(`读取发版 PR #${number} 失败，HTTP ${response.status}。`);
   const pr = await response.json();
-  const notes = (pr.body || '').trim();
   if (pr.state !== 'open' || pr.draft || pr.head.sha !== expectedSha || pr.title !== required('PR_TITLE')
-      || notes !== required('PR_BODY').trim()) {
+      || (pr.body || '') !== required('PR_BODY')) {
     throw new Error(`发版 PR #${number} 已更新或关闭，请使用当前 PR 的检查结果。`);
   }
-  return { number: pr.number, notes };
+  return pr.number;
 }
 
-/** 将通过双端检查的同一 Build 分发到指定内部组，并记录上线时需要的 Build ID。 */
+/** 将通过所选平台检查的同一 Build 分发到指定内部组，并记录上线时需要的 Build ID。 */
 async function distributeToTestFlight(expectedSha) {
   const runId = required('XCODE_CLOUD_RUN_ID');
-  const version = required('PR_TITLE').slice(1);
+  const version = required('RELEASE_VERSION');
+  const notes = required('RELEASE_NOTES');
   const groupId = required('TESTFLIGHT_BETA_GROUP_ID');
   const path = `/v1/betaGroups/${encodeURIComponent(groupId)}`;
   const { data: group, included } = await request(`${path}?include=app`);
@@ -188,7 +188,7 @@ async function distributeToTestFlight(expectedSha) {
     assigned = result.data.some(item => item.id === build.id);
     page = result.links?.next;
   }
-  const { number, notes } = await verifyCurrentPullRequest(expectedSha);
+  const number = await verifyCurrentPullRequest(expectedSha);
   if (!assigned) {
     await request(link, { data: [{ type: 'builds', id: build.id }] });
   }

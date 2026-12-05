@@ -8,29 +8,33 @@ const automaticRelease = 'AFTER_APPROVAL';
 const candidateWorkflow = '.github/workflows/release-candidate.yml';
 const candidateArtifact = 'ios-release-candidate';
 
-/** 仅从正式合并事件取 PR，并核对合并后的源码树就是 Cloud 构建使用的源码树。 */
-function readMergedPullRequest() {
+/** 读取合入 PR 的发版范围；选中 iOS 时核对源码树与 Cloud 所测提交一致。 */
+function readMergedRelease() {
   const event = JSON.parse(readFileSync(required('GITHUB_EVENT_PATH'), 'utf8'));
   const pr = event.pull_request;
   const source = pr?.head?.sha;
   const merge = pr?.merge_commit_sha;
   if (!pr?.merged || pr.base.ref !== 'release' || pr.head.ref !== 'develop'
       || pr.head.repo?.full_name !== required('GITHUB_REPOSITORY')
-      || !/^[0-9a-f]{40}$/.test(source) || !/^[0-9a-f]{40}$/.test(merge)
-      || !/^v\d+\.\d+\.\d+$/.test(pr.title)) {
+      || !/^[0-9a-f]{40}$/.test(source) || !/^[0-9a-f]{40}$/.test(merge)) {
     throw new Error('iOS 正式提审要求本仓库 develop 到 release 的发版 PR 已合入。');
   }
+  const plan = JSON.parse(execFileSync('python3', [join(__dirname, 'release_pr.py')], {
+    input: JSON.stringify(pr),
+    encoding: 'utf8',
+  }));
+  if (plan.ios === null) return { pr, plan };
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   const parents = git('rev-list', '--parents', '-n', '1', merge).split(' ');
   if (git('rev-parse', 'HEAD') !== merge || parents.length !== 3 || parents[2] !== source
       || git('rev-parse', `${merge}^{tree}`) !== git('rev-parse', `${source}^{tree}`)) {
     throw new Error('合入内容与已测试的 PR 提交不一致，请为合入内容重新生成候选包。');
   }
-  return pr;
+  return { pr, plan };
 }
 
-/** 从同一提交的最新候选 CI 下载提审清单，拒绝跳过双端检查或试图沿用旧运行。 */
-function readCandidate(pr) {
+/** 从同一提交的最新候选 CI 下载提审清单，要求所选平台的检查均已通过。 */
+function readCandidate(pr, plan) {
   const repo = required('GITHUB_REPOSITORY');
   const source = pr.head.sha;
   const api = path => JSON.parse(execFileSync('gh', ['api', `repos/${repo}/${path}`], {
@@ -46,18 +50,19 @@ function readCandidate(pr) {
   }
   const { jobs } = api(`actions/runs/${latest.id}/jobs?per_page=100`);
   const successes = new Set(jobs.filter(job => job.conclusion === 'success').map(job => job.name));
-  if (!['check_notes', 'check_artifact', 'check_update_dialog', 'check_ios_test', 'distribute_ios_testflight']
-    .every(job => successes.has(job))) {
-    throw new Error('候选 CI 必须通过发版文案、Android、iOS 和 TestFlight 分发检查。');
+  const checks = ['check_notes', 'check_ios_test', 'distribute_ios_testflight'];
+  if (plan.android !== null) checks.push('check_artifact', 'check_update_dialog');
+  if (!checks.every(job => successes.has(job))) {
+    throw new Error('候选 CI 必须通过文案、所选平台和 TestFlight 分发检查。');
   }
   const directory = mkdtempSync(join(required('RUNNER_TEMP'), 'ios-release-'));
   try {
     execFileSync('gh', ['run', 'download', String(latest.id), '--repo', repo,
       '--name', candidateArtifact, '--dir', directory]);
     const candidate = JSON.parse(readFileSync(join(directory, 'testflight-build.json'), 'utf8'));
-    const notesHash = createHash('sha256').update((pr.body || '').trim()).digest('hex');
+    const notesHash = createHash('sha256').update(plan.ios).digest('hex');
     if (candidate.pullRequestNumber !== pr.number || candidate.sourceSha !== source
-        || candidate.version !== pr.title.slice(1) || candidate.releaseNotesSha256 !== notesHash
+        || candidate.version !== plan.version || candidate.releaseNotesSha256 !== notesHash
         || !candidate.buildId || !candidate.cloudRunId || !candidate.buildNumber) {
       throw new Error('TestFlight 候选包与合并 PR 的编号、提交、版本或文案不一致。');
     }
@@ -199,8 +204,12 @@ async function submitVersion(appId, versionId) {
 
 /** 核对来源后自动提审。Apple 已在审核或已发布的同一 Build 可安全重跑。 */
 async function main() {
-  const pr = readMergedPullRequest();
-  const candidate = readCandidate(pr);
+  const { pr, plan } = readMergedRelease();
+  if (plan.ios === null) {
+    console.log('本次 PR 只发 Android，跳过 App Store 提审。');
+    return;
+  }
+  const candidate = readCandidate(pr, plan);
   const app = await readVerifiedApp(candidate);
   const version = await getAppStoreVersion(app, candidate.version);
   const buildId = version.relationships?.build?.data?.id;
@@ -215,7 +224,7 @@ async function main() {
     throw new Error(`App Store ${candidate.version} 已选用了其他 Build，请核对版本。`);
   }
   if (editable) {
-    await prepareVersion(version, app, (pr.body || '').trim(), candidate);
+    await prepareVersion(version, app, plan.ios, candidate);
     await submitVersion(app.id, version.id);
   } else if (!submitted || buildId !== candidate.buildId || version.attributes.releaseType !== automaticRelease) {
     throw new Error(`App Store ${candidate.version} 的当前状态 ${state} 需要处理后再提审。`);
