@@ -24,8 +24,11 @@ kotlinJvmTarget = "17"
 #                                            Android
 ####################################################################################################
 # https://developer.android.com/build/releases/gradle-plugin?hl=zh-cn
-agp = "9.3.1"
+# Kotlin 2.5 的元数据需要新版 R8，AGP 9.4.1 自带兼容版本。
+agp = "9.4.1"
 android-compileSdk = "37"
+# Compose Multiplatform 1.13 起要求使用 Android 37.1 SDK 编译。
+android-compileSdkMinor = "1"
 android-minSdk = "26"
 android-targetSdk = "37"
 # https://developer.android.com/jetpack/androidx/releases/appcompat
@@ -103,7 +106,7 @@ wheelView = "4.1.15"
 #                                              Kotlin
 ####################################################################################################
 # https://github.com/JetBrains/kotlin/releases
-kotlin = "2.4.10"
+kotlin = "2.5.0"
 # https://github.com/google/ksp/releases
 ksp = "2.3.10" # KSP 2.3 起版本不再与 Kotlin 编译器版本绑定，但升级工具链时仍需验证兼容性
 # https://github.com/Kotlin/kotlinx.coroutines
@@ -135,9 +138,10 @@ multiweb = "0.2.12"
 #                                              Compose
 ####################################################################################################
 # https://github.com/JetBrains/compose-multiplatform/releases
-compose-multiplatform = "1.11.1"
+compose-multiplatform = "1.13.0"
 # 官网文档可能更新不及时，版本请看 compose 发布时给出的版本
-compose-navigation3 = "1.1.1"
+compose-navigation3 = "1.2.0"
+compose-navigationevent = "1.1.0"
 # https://www.jetbrains.com/help/kotlin-multiplatform-dev/compose-lifecycle.html
 # 看 compose 发布时给出的版本
 compose-lifecycle = "2.11.0"
@@ -199,7 +203,7 @@ kotlinpoet = "2.3.0"
 # kmp大图浏览 https://github.com/jvziyaoyao/scale
 scale = "1.1.1-beta.3"
 # coil kmp网络图片加载框架 https://github.com/coil-kt/coil
-coil = "3.5.0"
+coil = "3.6.3" # 包含 Compose Multiplatform 1.13 在 JS/Wasm 上的链接修复。
 # filekit 跨平台的文件操作三方库 https://github.com/vinceglb/FileKit
 filekit = "0.14.2"
 # 文件操作库 https://github.com/square/okio
@@ -332,6 +336,7 @@ compose-preview = { module = "org.jetbrains.compose.ui:ui-tooling-preview", vers
 compose-material-icons = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "compose-material-icons" }
 compose-activity = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
 compose-navigation3 = { module = "org.jetbrains.androidx.navigation3:navigation3-ui", version.ref = "compose-navigation3" }
+compose-navigationevent = { module = "org.jetbrains.androidx.navigationevent:navigationevent-compose", version.ref = "compose-navigationevent" }
 compose-adaptive = { module = "org.jetbrains.compose.material3.adaptive:adaptive", version.ref = "compose-adaptive" }
 compose-adaptive-layout = { module = "org.jetbrains.compose.material3.adaptive:adaptive-layout", version.ref = "compose-adaptive" }
 compose-adaptive-navigation3 = { module = "org.jetbrains.compose.material3.adaptive:adaptive-navigation3", version.ref = "compose-adaptive" }

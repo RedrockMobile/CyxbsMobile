@@ -11,7 +11,12 @@ ProjectChecker.config(project) // 项目检查工具
 
 android {
   namespace = ModuleNamespaceCheckRule.getCorrectNamespace(project)
-  compileSdk = libsEx.versions.`android-compileSdk`.toInt()
+  // 通过 AGP 的次版本配置选择 Compose 依赖所需的 37.1 SDK。
+  compileSdk {
+    version = release(libsEx.versions.`android-compileSdk`.toInt()) {
+      minorApiLevel = libsEx.versions.`android-compileSdkMinor`.toInt()
+    }
+  }
   defaultConfig {
     applicationId = Config.getApplicationId(project)
     minSdk = libsEx.versions.`android-minSdk`.toInt()
