@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       android: ${{ steps.release.outputs.android }}
-      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
       pr: ${{ steps.release.outputs.pr }}
     steps:
       - uses: actions/checkout@v4
@@ -56,7 +56,7 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write(f"android={json.dumps(plan['android'] is not None)}\n")
               if plan['android'] is not None:
-                  output.write(f"version={plan['version']}\n")
+                  output.write(f"tag={plan['tag']}\n")
                   output.write(f"pr={json.dumps(pr, ensure_ascii=False)}\n")
           if plan['android'] is None:
               print('本次 PR 只发 iOS，跳过 Android 发布。')
@@ -85,7 +85,7 @@ jobs:
       - name: Locate successful candidate artifact
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ needs.select_release.outputs.version }}
+          RELEASE_TAG: ${{ needs.select_release.outputs.tag }}
           # 允许读取改名前已生成的候选产物，两种路径按同一提交取最新运行。
           CANDIDATE_WORKFLOW_PATHS: >-
             .github/workflows/release-candidate.yml
@@ -117,7 +117,6 @@ jobs:
           python - <<'PY'
           import json
           import os
-          import re
           from pathlib import Path
           temp = Path(os.environ['RUNNER_TEMP'])
           run = json.loads((temp / 'candidate-run.json').read_text())
@@ -136,14 +135,13 @@ jobs:
                   json.loads((temp / 'candidate-jobs.json').read_text())['jobs']}
           if any(jobs.get(name) != 'success' for name in required):
               raise SystemExit('候选产物所在 CI 的必需检查或两个 ABI 构建未全部成功')
-          version = os.environ['RELEASE_VERSION']
-          pattern = re.compile(re.escape(f'CyxbsMobile-v{version}-') + r'\d+\.Apk\Z')
+          # 标题已包含构建号，只匹配这次发版所选的正式 APK。
+          apk_name = f"CyxbsMobile-{os.environ['RELEASE_TAG']}.Apk"
           artifacts = json.loads((temp / 'artifacts.json').read_text())['artifacts']
-          matches = [artifact for artifact in artifacts if pattern.fullmatch(artifact['name'])
+          matches = [artifact for artifact in artifacts if artifact['name'] == apk_name
                      and not artifact['expired']]
           if len(matches) != 1:
               raise SystemExit('对应发版检查必须保存唯一且未过期的 ARM64 APK 产物')
-          apk_name = matches[0]['name']
           mapping_name = apk_name.replace('CyxbsMobile-', 'proguardMapping-', 1).removesuffix('.Apk') + '.txt'
           mappings = [artifact for artifact in artifacts if artifact['name'] == mapping_name
                       and not artifact['expired']]
@@ -237,7 +235,6 @@ jobs:
           GH_TOKEN: ${{ steps.finalize_app_token.outputs.token }}
         run: |
           TAG=$(python -c 'import json; print(json.load(open("release-artifacts/release-metadata.json"))["tag"])')
-          TITLE=$(python -c 'import json; print("v" + json.load(open("release-artifacts/release-metadata.json"))["versionName"])')
           RELEASE_COMMIT=$(cat release-artifacts/release-commit.sha)
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/existing-release.json"
@@ -245,8 +242,9 @@ jobs:
               --release "$RUNNER_TEMP/existing-release.json" --artifacts release-artifacts \
               --target "$RELEASE_COMMIT"
           else
+            # 标题沿用已有 Release 的版本号和构建号格式，与候选 tag 一致。
             gh release create "$TAG" release-artifacts/*.Apk release-artifacts/proguardMapping-*.txt \
-              --repo "$GITHUB_REPOSITORY" --title "$TITLE" \
+              --repo "$GITHUB_REPOSITORY" --title "$TAG" \
               --notes-file release-artifacts/release-notes.txt --target "$RELEASE_COMMIT"
           fi
       # GitHub Release 始终指向正式版本提交；随后在 release 单独提交下一版开发版本。

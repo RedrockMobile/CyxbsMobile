@@ -62,7 +62,8 @@ function readCandidate(pr, plan) {
     const candidate = JSON.parse(readFileSync(join(directory, 'testflight-build.json'), 'utf8'));
     const notesHash = createHash('sha256').update(plan.ios).digest('hex');
     if (candidate.pullRequestNumber !== pr.number || candidate.sourceSha !== source
-        || candidate.version !== plan.version || candidate.releaseNotesSha256 !== notesHash
+        || candidate.version !== plan.version || candidate.releaseTag !== plan.tag
+        || candidate.releaseNotesSha256 !== notesHash
         || !candidate.buildId || !candidate.cloudRunId || !candidate.buildNumber) {
       throw new Error('TestFlight 候选包与合并 PR 的编号、提交、版本或文案不一致。');
     }

@@ -10,7 +10,7 @@ import sys
 from release_version import validate_release_notes
 
 
-TITLE = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)(?:-(android|ios))?")
+TITLE = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)-([1-9][0-9]*)(?:-(android|ios))?")
 TITLE_GUIDE = "<!-- release-title-guide -->"
 TEMPLATE_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 SECTION = re.compile(
@@ -20,21 +20,22 @@ SECTION = re.compile(
 )
 
 
-def parse_release_title(title: str) -> tuple[str, tuple[str, ...]]:
-    """返回版本号和目标平台；无后缀标题继续用于双端发版。"""
+def parse_release_title(title: str) -> tuple[str, str, tuple[str, ...]]:
+    """返回版本号、带构建号的 tag 和目标平台；省略平台后缀时发双端。"""
     match = TITLE.fullmatch(title)
     if not match:
-        raise ValueError("PR 标题必须为 vX.Y.Z、vX.Y.Z-android 或 vX.Y.Z-ios")
-    version, suffix = match.groups()
+        raise ValueError("PR 标题必须为 vX.Y.Z-N、vX.Y.Z-N-android 或 vX.Y.Z-N-ios，N 为构建号")
+    version, build_number, suffix = match.groups()
+    tag = f"v{version}-{build_number}"
     if suffix is None:
-        return version, ("Android", "iOS")
+        return version, tag, ("Android", "iOS")
     platform = {"android": "Android", "ios": "iOS"}[suffix]
-    return version, (platform,)
+    return version, tag, (platform,)
 
 
 def parse_release_pr(title: str, body: str | None) -> dict[str, str | None]:
     """只解析所选平台的文案，优先使用专属文案，其次使用全端文案。"""
-    version, platforms = parse_release_title(title)
+    version, tag, platforms = parse_release_title(title)
     # 模板末尾的标题示例在 PR 上可见。先截掉说明，再清除编辑器里的 HTML 提示。
     body_before_guide = (body or "").partition(TITLE_GUIDE)[0]
     text = TEMPLATE_COMMENT.sub("", body_before_guide).strip()
@@ -66,7 +67,7 @@ def parse_release_pr(title: str, body: str | None) -> dict[str, str | None]:
             checked[platform] = validate_release_notes(value)
         except ValueError as error:
             raise ValueError(f"{platform} 文案不符合要求：{error}") from error
-    return {"version": version, "android": checked["Android"], "ios": checked["iOS"]}
+    return {"version": version, "tag": tag, "android": checked["Android"], "ios": checked["iOS"]}
 
 
 def main() -> None:

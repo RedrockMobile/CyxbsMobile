@@ -12,7 +12,9 @@
 
 <!-- release-title-guide -->
 ---
-> PR 标题中的版本号遵循如下规则：
-> - `v7.1.0` 发 Android 和 iOS
-> - `v7.1.0-android` 只发 Android
-> - `v7.1.0-ios` 只发 iOS
+> PR 标题使用「版本号-构建号」，末尾可加平台后缀。
+> - `v7.0.0-94` 发 Android 和 iOS
+> - `v7.0.0-94-android` 只发 Android
+> - `v7.0.0-94-ios` 只发 iOS
+>
+> 发 Android 时，标题中的构建号须等于官网当前 `versionCode` 加 1。iOS 在 TestFlight 的实际构建号由 Xcode Cloud 分配，可在发版候选确认评论查看。

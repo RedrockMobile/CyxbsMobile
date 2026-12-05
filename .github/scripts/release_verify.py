@@ -70,7 +70,7 @@ def verify_merged_release(root: Path, pr: dict, artifacts: Path,
     if (not pr.get("merged_at") or pr.get("merge_commit_sha") != merge_sha
             or pr["base"]["ref"] != "release" or pr["head"]["ref"] != "develop"
             or pr["head"]["repo"]["full_name"] != repository
-            or plan["version"] != metadata["versionName"]
+            or plan["tag"] != metadata["tag"]
             or plan["android"] != notes):
         raise ValueError("合并 PR 与候选版本信息不一致")
     parents = subprocess.check_output(
@@ -167,9 +167,9 @@ def verify_github_release(release: dict, artifacts: Path, target: str) -> None:
     notes = (artifacts / "release-notes.txt").read_text(encoding="utf-8").strip()
     if (release.get("tag_name") != metadata["tag"]
             or release.get("target_commitish") != target
-            or release.get("name") != f"v{metadata['versionName']}"
+            or release.get("name") != metadata["tag"]
             or (release.get("body") or "").strip() != notes):
-        raise ValueError("已有 GitHub Release 的版本、目标提交或更新内容不匹配")
+        raise ValueError("已有 GitHub Release 的标题、版本、目标提交或更新内容不匹配")
     expected = {
         f"CyxbsMobile-{metadata['tag']}.Apk",
         f"proguardMapping-{metadata['tag']}.txt",

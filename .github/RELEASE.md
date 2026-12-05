@@ -2,16 +2,18 @@
 
 ## 发版者先看
 
-1. 从 [创建发版 PR](https://github.com/RedrockMobile/CyxbsMobile/compare/release...develop?quick_pull=1&template=release.md&title=vX.Y.Z) 进入，GitHub 会预选 `develop → release` 和发版模板。填写实际版本号和更新文案。
+1. 从 [创建发版 PR](https://github.com/RedrockMobile/CyxbsMobile/compare/release...develop?quick_pull=1&template=release.md&title=vX.Y.Z-N) 进入，GitHub 会预选 `develop → release` 和发版模板。填写实际版本号、构建号和更新文案。
 2. 等待所选平台的检查。Android APK 可从 PR 评论下载，iOS 测试与归档通过后分发到 TestFlight。两端结果都在 PR 检查中查看。[iOS 候选流程](IOS_RELEASE_CANDIDATE.md)
 3. 检查通过后审批并合入 PR。Android 发布 GitHub Release 并同步下一版版本号。iOS 用 TestFlight 的同一 Build 提交 App Store 审核，审核通过后自动发布。
 4. 如果本次发 Android，将 GitHub Release 上传的 `.Apk` 发到**掌上重邮交流群**，并删除群文件中的旧版本。
 
 | PR 标题 | 发版平台 |
 | --- | --- |
-| `v7.1.0` | Android 和 iOS |
-| `v7.1.0-android` | 仅 Android |
-| `v7.1.0-ios` | 仅 iOS |
+| `v7.0.0-94` | Android 和 iOS |
+| `v7.0.0-94-android` | 仅 Android |
+| `v7.0.0-94-ios` | 仅 iOS |
+
+PR 标题填写版本号、构建号和可选的平台后缀。发 Android 时，标题中的构建号须等于官网当前 `versionCode` 加 1，GitHub Release 标题和 tag 例如 `v7.0.1-95`。iOS 使用 PR 标题中的基础版本号，实际构建号由 Xcode Cloud 分配，例如 TestFlight 显示 `7.0.1 (42)`。可在 PR 的发版候选确认评论核对实际构建号。
 
 模板依次包含全端发版文案、Android 单独发版文案、iOS 单独发版文档及标题说明。CI 只检查标题选中的平台。每个选中的平台优先使用专属文案，留空时使用全端文案，两处都为空则检查失败。未选中的平台文案会被忽略。
 
@@ -32,33 +34,35 @@
 
 ```mermaid
 flowchart TD
-    A["1. develop 向 release 发起 PR<br/>标题选平台，正文写更新文案"]
-    B["CI 检查 PR 来源、标题和文案"]
-    V["检查 Android 线上版本"]
-    I["Xcode Cloud 并行运行 iOS Release UI 测试与正式归档"]
-    C["build_release 并行构建 arm64 正式 .Apk 与混淆文件"]
-    C2["build_release 并行构建 x86_64 release 测试包<br/>上传临时产物"]
-    C4["两种 ABI 均构建成功"]
-    C3["校验 arm64 正式产物"]
-    C5["独立 Runner 下载 x86_64 测试包<br/>检查更新弹窗、下载、登录和课表"]
-    D["2. 所选平台自动检查通过"]
-    T["将本次 iOS 归档分发到 TestFlight"]
-    E["3. 审批并合入 PR"]
-    F["release 提交发布版本号与更新文案<br/>复用已测试的 .Apk 上传掌邮官网并发布 GitHub Release"]
-    G["release 再提交下一版 -alpha 和递增的 versionCode<br/>同步回 develop"]
-    G2["最后补传正式版 mapping 到 Bugly<br/>失败仅警告，不影响发版"]
-    H["4. 将 GitHub Release 的 .Apk 发掌上重邮交流群<br/>删除群文件中的旧版本"]
-    A --> B
-    B -->|发 Android| V
-    B -->|发 iOS| I --> D
-    V --> C --> C4
-    V --> C2 --> C4
-    C4 --> C3 --> D
-    C4 --> C5 --> D
-    D -->|发 iOS| T --> E
-    D -->|仅发 Android| E
-    E -->|发 Android| F --> G --> G2 --> H
-    E -->|发 iOS| J["iOS 复用同一 Build 自动提审<br/>Apple 审核通过后发布"]
+    PR["向 release 发起 PR"] --> CHECK["GitHub 依次检查候选来源、标题、文案"]
+
+    subgraph CANDIDATE["合入前 · 所选平台并行"]
+        direction TB
+        A["Android · 核对线上版本和构建号"] --> AB["并行打包<br/>arm64 正式包 + x86_64 模拟器包"]
+        AB --> AT["并行检查<br/>正式产物校验 + 模拟器自动测试"]
+        I["iOS · GitHub 启动 Xcode Cloud"] --> IB["Cloud 并行执行<br/>模拟器自动测试 + 正式归档上传到 App Store Connect"]
+        IB --> IW["GitHub 轮询并核对 Cloud 结果"]
+        AT -. 双端发版时必须通过 .-> IW
+        IW --> TF["分发同一 Build 到 TestFlight 内部组"]
+    end
+
+    CHECK -->|选了 Android| A
+    CHECK -->|选了 iOS| I
+    AT --> DONE["所选平台的候选流程结束"]
+    TF --> DONE
+    DONE --> REPORT["PR 评论汇总检查结果、文案和 Android 下载链接"]
+    DONE -->|release-test| STOP["联调结束 · check_source 阻止合入"]
+    DONE -->|develop · 必需检查和审批通过| MERGE["合入 release"]
+
+    subgraph PUBLISH["合入后 · 所选平台并行发布"]
+        direction TB
+        AP["Android · 复用 arm64 APK<br/>发布到掌邮官网和 GitHub Release"]
+        IP["iOS · 复用同一 Build<br/>自动提交 Apple 审核"]
+        IP --> STORE["审核通过后自动上架 App Store"]
+    end
+
+    MERGE -->|发 Android| AP
+    MERGE -->|发 iOS| IP
 ```
 
 PR 检查失败时不会提交版本文件。合并后的核心步骤失败会停止后续步骤，并保留已经成功的提交或外部发布结果；按下文的重跑规则处理。最后的 Bugly mapping 补传属于可选步骤，失败只警告，发布结果保持成功。
@@ -73,7 +77,7 @@ PR 检查失败时不会提交版本文件。合并后的核心步骤失败会�
 | --- | --- |
 | `check_candidate_source` | 允许本仓库的 `develop` 和 `release-test` 运行候选检查，要求 PR 已就绪。 |
 | `check_source` | release 的必需检查。只有来源检查通过的 `develop` PR 可以合入。 |
-| `check_title` | 接受 `vX.Y.Z`、`vX.Y.Z-android` 或 `vX.Y.Z-ios`，版本的三个位置均为数字。 |
+| `check_title` | 接受 `vX.Y.Z-N`、`vX.Y.Z-N-android` 或 `vX.Y.Z-N-ios`，`N` 是正整数构建号。 |
 | `check_notes` | 拆出所选平台的更新文案，各自去掉首尾空白后为 30～4000 个字符。 |
 | `check_version` | `prepare_release_candidate.sh` 调用 `release_version.py online` 无令牌读取 `https://app.redrock.team/cyxbsAppUpdate.json`，再调用 `prepare`。线上 `version_code` 必须是正整数；候选 `versionCode = 线上 code + 1`，且不能达到 Android 版本号上限。若线上 `version_name` 是合法 `X.Y.Z`，PR 标题版本必须严格更高；若线上名字非法，发出警告并允许以 PR 标题覆盖。`gradle.properties` 中两个版本键必须各出现一次，但**不比较 develop 当前的数值**。最后运行 `tests/` 中的 Python 回归测试，并输出线上快照、候选元数据和 release 基线供两个构建 job 共用。 |
 | `build_release` | 矩阵并行运行 `arm64-v8a` 和 `x86_64`，共用 `prepare_release_candidate.sh --reuse-checked` 注入的版本快照和 PR 文案；只允许 CI 工作区中的版本号、文案因注入而变化。两个 Runner 分别生成签名文件。arm64 执行 `:cyxbs-applications:pro:channelRelease`，要求唯一 official APK 和非空 mapping，分别上传 `CyxbsMobile-vX.Y.Z-code.Apk` 与 `proguardMapping-vX.Y.Z-code.txt` 两个 artifact；版本元数据、基线、来源 SHA、文案及 SHA256 随 mapping 保存。x86_64 执行 `:cyxbs-applications:pro:assembleRelease -Pcyxbs.ciReleaseX86_64=true`，再用同一签名构建 `ci/mock-test/android` 的独立课表测试 APK。第三个 artifact `CyxbsMobile-vX.Y.Z-code-x86_64.Apk` 保留一天，包含模拟器 App、课表测试 APK、版本、文案、来源 SHA 和两份 APK 的 SHA256，不进入 GitHub Release。构建命令均加 `--no-configuration-cache`。`build_release_result` 汇总两种 ABI 的结果，显示为分支保护要求的 `build_release` 检查。重跑构建会替换同一运行中的同名 artifact。 |
@@ -84,7 +88,7 @@ PR 检查失败时不会提交版本文件。合并后的核心步骤失败会�
 
 ### 在哪里核对发版文案和下载产物
 
-CI 完成后，PR 下的 **发版候选确认** 评论显示发版 PR 标题、各端实际使用的版本和完整更新文案，以及所选平台的检查结果。选中 Android 时，评论同时提供三个产物的独立下载入口。后续重跑更新同一条评论，旧提交或旧 PR 文案的运行不会覆盖当前结果。
+CI 完成后，PR 下的 **发版候选确认** 评论显示发版 PR 标题、各端实际使用的版本和完整更新文案，以及所选平台的检查结果。Android 发布标题包含候选包的 `versionCode`，iOS 显示 TestFlight 实际接收的构建号。选中 Android 时，评论同时提供三个产物的独立下载入口。后续重跑更新同一条评论，旧提交或旧 PR 文案的运行不会覆盖当前结果。
 
 也可以打开候选 CI 运行页，在 **Summary → 正式 ARM64 产物** 点击 APK 或 mapping 的独立下载入口，或在底部 **Artifacts** 选择以下三个下载项：
 
@@ -116,7 +120,7 @@ GitHub Actions 会把每个下载项分别包装成 ZIP，下载后解压即可�
 1. **找回并复核候选产物。**按合并提交找到唯一的 `develop → release` PR，再按 PR head SHA 定位最新候选工作流，在该次运行中分别找回唯一、版本标题匹配且尚未过期的 ARM64 APK 和同版本 mapping 两个 artifact，并恢复到同一个目录。其来源必须是 PR 工作流，七项必需检查及两个 ABI 构建全部成功；发布不读取 x86_64 临时产物。产物展示名不再携带 SHA，包内的来源 SHA 仍由 `release_verify.py merge` 核对，同时继续核对 APK、mapping、PR 标题和正文、仓库与分支、合并提交的两个父节点，以及候选版本相对线上快照的递进关系。
 2. **第一次提交：正式发布版本。**`release_version.py prepare` 用保存的快照和 PR 文案回写 `gradle.properties`、`build-logic/release-notes.txt`，结果必须与候选元数据一致。由专用 App 提交到 `release`，例如 `:bookmark: 发布7.1.1版本（versionCode 95）`。重跑时 `release_verify.py commit` 核对父提交、标题、版本与文案后复用，不再生成另一份正式版本提交。
 3. **发布掌邮官网。**`publish_update_service.py publish` 读取候选 artifact 里的**同一份 arm64 `.Apk`**；为兼容既有官网上传接口，multipart 文件名仍使用小写 `.apk`，文件内容不变，也不会另建一份 APK。上传前，公开版本 JSON 必须仍与候选检查时保存的线上 code/name 一致，且本次 code 恰好连续；上传后重新下载校验 SHA256，再写入 `apk_url`、`update_content`、`version_code`、`version_name`。`RELEASE_TOKEN` 只用于上传和写入。若失败重跑时线上已是同一 code，只有版本名、文案和 APK 内容也完全一致才视为已完成。
-4. **创建 GitHub Release。**tag 为 `vX.Y.Z-versionCode`，目标固定为**第一次正式版本提交**，正文取 PR 的 Android 文案，附件为同一份 arm64 `.Apk` 和 mapping。若同名 Release 已存在，`release_verify.py github-release` 会核对 tag、目标提交、标题、正文、附件名称和 SHA256；全部一致才复用。应用内的 GitHub Release 更新兜底也识别 `.Apk` 附件。
+4. **创建 GitHub Release。**标题和 tag 都为 `vX.Y.Z-versionCode`，目标固定为**第一次正式版本提交**，正文取 PR 的 Android 文案，附件为同一份 arm64 `.Apk` 和 mapping。若同名 Release 已存在，`release_verify.py github-release` 会核对 tag、目标提交、标题、正文、附件名称和 SHA256；全部一致才复用。应用内的 GitHub Release 更新兜底也识别 `.Apk` 附件。
 5. **第二次提交：下一开发版本。**官网和 GitHub Release 均成功后，`release_version.py bump` 要求当前仍是本次正式版，再将 code 加 1、版本名的 z 位加 1 并追加 `-alpha`，仅提交 `gradle.properties`，更新文案保持已发布内容。例如 `:bookmark: 预备7.1.2-alpha版本（versionCode 96）`。重跑时 `release_verify.py next` 核对它是正式版提交的直接子节点、标题和版本值正确、没有夹带其他配置修改。
 6. **同步 develop。**先确认 `release` 仍在第二次提交。若 `develop` 已经包含该提交，检查下一版号后结束；若它仍是 `release` 的祖先，直接快进，不产生第三次 CI 提交；若已有新开发提交，尝试正常合并并核对下一版号，遇到冲突或版本不一致即停止。同步使用专用 GitHub App，`develop` 已允许该 App 绕过普通 PR 要求。
 7. **最后补传 Bugly mapping（可选）。**前六步全部成功后，`publish_bugly_mapping.py` 从 [Bugly 官网](https://bugly.qq.com/v2/sdk?id=d796e9d7-0423-422f-9eb9-63b6e16ef4f9) 下载 3.3.5 上传工具，校验固定 SHA256。再次核对候选产物的来源和哈希，将 GitHub Release 中的同一份 ARM64 mapping 上传到 `com.mredrock.cyxbs`，版本名取候选元数据中的正式版，例如 `7.1.1`，不读取此时工作区内的 `7.1.2-alpha`。SDK 未设置构建号，因此上传不传 `buildNo`。Java 环境准备和上传均设置 `continue-on-error: true`；缺少密钥、工具下载或哈希异常、上传失败、超时均只产生中文警告，不影响官网、GitHub Release、版本提交和 develop 同步。工具退出码为 0 时还必须含最终成功提示，才能判定上传成功；日志中的 App ID、App Key 会脱敏。

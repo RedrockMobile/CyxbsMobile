@@ -119,7 +119,7 @@ jobs:
               raise SystemExit(1) from None
           # 单行 JSON 保留文案换行，两个标志用于按平台跳过整个 job。
           targets = [label for key, label in (('android', 'Android'), ('ios', 'iOS')) if plan[key] is not None]
-          print(f"发版版本 v{plan['version']}，平台 {'、'.join(targets)}")
+          print(f"发版版本 {plan['tag']}，平台 {'、'.join(targets)}")
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write(f"android={json.dumps(plan['android'] is not None)}\n")
               output.write(f"ios={json.dumps(plan['ios'] is not None)}\n")
@@ -158,6 +158,7 @@ jobs:
       online_release: ${{ steps.candidate.outputs.online_release }}
       release_metadata: ${{ steps.candidate.outputs.release_metadata }}
       release_base: ${{ steps.candidate.outputs.release_base }}
+      github_release_title: ${{ steps.candidate.outputs.github_release_title }}
       apk_artifact_name: ${{ steps.candidate.outputs.apk_artifact_name }}
       mapping_artifact_name: ${{ steps.candidate.outputs.mapping_artifact_name }}
       ui_test_artifact_name: ${{ steps.candidate.outputs.ui_test_artifact_name }}
@@ -175,6 +176,7 @@ jobs:
         env:
           PR_TITLE: v${{ fromJSON(needs.check_notes.outputs.plan).version }}
           PR_BODY: ${{ fromJSON(needs.check_notes.outputs.plan).android }}
+          RELEASE_TAG: ${{ fromJSON(needs.check_notes.outputs.plan).tag }}
         run: |
           bash .github/scripts/prepare_release_candidate.sh
           PYTHONPATH=.github/scripts python -m unittest discover -s .github/scripts/tests -p 'test_*.py'
@@ -183,6 +185,10 @@ jobs:
           import os
           from pathlib import Path
           temp = Path(os.environ['RUNNER_TEMP'])
+          metadata = json.loads((temp / 'release-metadata.json').read_text())
+          # Android 仍从官网计算下一构建号，校验标题避免候选包与 PR 不一致。
+          if metadata['tag'] != os.environ['RELEASE_TAG']:
+              raise SystemExit(f"标题中的 Android 构建号须为官网当前 versionCode 加一，请填写 {metadata['versionCode']}")
           # 两个 ABI 共用本次检查的线上快照和基线，避免并行时各自读取到不同版本。
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               for key, filename in (('online_release', 'online-release.json'),
@@ -190,8 +196,8 @@ jobs:
                   value = json.loads((temp / filename).read_text(encoding='utf-8'))
                   output.write(f'{key}={json.dumps(value)}\n')
               output.write('release_base=' + (temp / 'release-base.sha').read_text().strip() + '\n')
-              metadata = json.loads((temp / 'release-metadata.json').read_text())
               # 产物名面向发版者展示版本和用途；来源 SHA 仍写入包内并在消费时核对。
+              output.write(f"github_release_title={metadata['tag']}\n")
               output.write(f"apk_artifact_name=CyxbsMobile-{metadata['tag']}.Apk\n")
               output.write(f"mapping_artifact_name=proguardMapping-{metadata['tag']}.txt\n")
               output.write(f"ui_test_artifact_name=CyxbsMobile-{metadata['tag']}-x86_64.Apk\n")
@@ -532,6 +538,8 @@ jobs:
     needs: [check_notes, start_ios_candidate, check_ios_test]
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    outputs:
+      build_number: ${{ steps.distribute.outputs.build_number }}
     permissions:
       contents: read
       pull-requests: read
@@ -541,6 +549,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - name: Distribute this PR build to the TestFlight internal group
+        id: distribute
         env:
           GH_TOKEN: ${{ github.token }}
           TESTFLIGHT_BETA_GROUP_ID: ${{ vars.CYXBS_TESTFLIGHT_BETA_GROUP_ID }}
@@ -553,8 +562,13 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BODY: ${{ github.event.pull_request.body }}
           RELEASE_VERSION: ${{ fromJSON(needs.check_notes.outputs.plan).version }}
+          RELEASE_TAG: ${{ fromJSON(needs.check_notes.outputs.plan).tag }}
           RELEASE_NOTES: ${{ fromJSON(needs.check_notes.outputs.plan).ios }}
-        run: node .github/scripts/xcode_cloud_candidate.cjs distribute
+        run: |
+          node .github/scripts/xcode_cloud_candidate.cjs distribute
+          # 显示 Apple 接收的实际构建号，与用于提审的候选记录一致。
+          jq -er '.buildNumber | strings | select(length > 0) | "build_number=\(.)"' \
+            "$RUNNER_TEMP/testflight-build.json" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: ios-release-candidate
@@ -581,6 +595,7 @@ jobs:
       - name: 更新 PR 发版候选确认
         uses: actions/github-script@v9
         env:
+          ANDROID_RELEASE_TITLE: ${{ needs.check_version.outputs.github_release_title }}
           APK_ARTIFACT_NAME: ${{ needs.check_version.outputs.apk_artifact_name }}
           MAPPING_ARTIFACT_NAME: ${{ needs.check_version.outputs.mapping_artifact_name }}
           UI_TEST_ARTIFACT_NAME: ${{ needs.check_version.outputs.ui_test_artifact_name }}
@@ -590,6 +605,7 @@ jobs:
           UI_TEST_RESULT: ${{ needs.check_update_dialog.result }}
           IOS_TEST_RESULT: ${{ needs.check_ios_test.result }}
           TESTFLIGHT_RESULT: ${{ needs.distribute_ios_testflight.result }}
+          IOS_BUILD_NUMBER: ${{ needs.distribute_ios_testflight.outputs.build_number }}
           RELEASE_PLAN: ${{ needs.check_notes.outputs.plan }}
         with:
           script: |

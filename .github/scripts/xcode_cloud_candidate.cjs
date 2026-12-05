@@ -197,6 +197,8 @@ async function distributeToTestFlight(expectedSha) {
     sourceSha: expectedSha,
     releaseNotesSha256: createHash('sha256').update(notes).digest('hex'),
     version,
+    // PR 发版编号用于绑定候选，Apple 分配的实际构建号单独记录。
+    releaseTag: required('RELEASE_TAG'),
     buildNumber: build.attributes.version,
     buildId: build.id,
     cloudRunId: runId,

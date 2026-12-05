@@ -63,10 +63,14 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
       : '**所选平台的自动检查尚未全部通过，请查看 CI 日志。**');
     lines.push('', `**发版 PR 标题** \`${eventPr.title}\``);
 
-    const platformNotes = [
-      [`Android GitHub Release 标题 \`v${plan.version}\``, plan.android],
-      [`iOS App Store 版本 \`${plan.version}\``, plan.ios],
-    ];
+    // Android 标题与发布 tag 共用候选元数据，iOS 构建号取自实际分发的 Build。
+    const androidTitle = process.env.ANDROID_RELEASE_TITLE
+      ? `Android GitHub Release 标题 \`${process.env.ANDROID_RELEASE_TITLE}\``
+      : `Android 版本 \`${plan.version}\``;
+    const iosVersion = process.env.IOS_BUILD_NUMBER
+      ? `${plan.version} (${process.env.IOS_BUILD_NUMBER})`
+      : plan.version;
+    const platformNotes = [[androidTitle, plan.android], [`iOS App Store 版本 \`${iosVersion}\``, plan.ios]];
     for (const [title, notes] of platformNotes) {
       if (!notes) continue;
       // 原样复述文案。用 Markdown 缩进代码块避免其中的 @ 和 Markdown 改变评论显示。

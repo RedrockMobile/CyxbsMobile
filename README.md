@@ -56,7 +56,7 @@ Debug 包由 Gradle 直接生成，路径为 `cyxbs-applications/test/build/outp
 
 ## 发版相关
 
-发布新版本使用发版流水线: [创建发版 PR](https://github.com/RedrockMobile/CyxbsMobile/compare/release...develop?quick_pull=1&template=release.md&title=vX.Y.Z)
+发布新版本使用发版流水线: [创建发版 PR](https://github.com/RedrockMobile/CyxbsMobile/compare/release...develop?quick_pull=1&template=release.md&title=vX.Y.Z-N)
 
 相关文档可看: [发版模板和平台选择说明](.github/RELEASE.md)
 

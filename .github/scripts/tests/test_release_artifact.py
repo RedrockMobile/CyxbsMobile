@@ -57,12 +57,14 @@ class ReleaseArtifactTest(unittest.TestCase):
         """发布工作流重跑只能接受附件内容完全一致的 Release。"""
         release = {
             "tag_name": self.metadata["tag"], "target_commitish": "merge-sha",
-            "name": "v7.0.0", "body": "更新内容",
+            "name": self.metadata["tag"], "body": "更新内容",
             "assets": [{"name": path.name,
                         "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()}
                        for path in (self.apk, self.mapping)],
         }
         verify(release, self.root, "merge-sha")
+        with self.assertRaisesRegex(ValueError, "标题"):
+            verify(dict(release, name="v7.0.0"), self.root, "merge-sha")
         release["assets"][0]["digest"] = "sha256:" + "0" * 64
         with self.assertRaisesRegex(ValueError, "哈希不匹配"):
             verify(release, self.root, "merge-sha")
