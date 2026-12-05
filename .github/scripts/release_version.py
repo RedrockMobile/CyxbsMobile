@@ -64,16 +64,20 @@ def fetch_online_version(output: Path) -> None:
     output.write_text(json.dumps({"versionCode": code, "versionName": name}) + "\n", encoding="utf-8")
 
 
+def validate_release_notes(body: str) -> str:
+    """校验发版 PR 正文并返回去掉首尾空白的文案，上限与 App Store 一致。"""
+    notes = body.strip()
+    if not 30 <= len(notes) <= 4000:
+        raise ValueError("PR 正文必须填写 30 至 4000 字符的用户可见更新文案")
+    return notes
+
+
 def prepare(root: Path, online_code: int, online_name: object, title: str, body: str) -> dict:
     """按线上 code 加一及 PR 标题生成候选版本，写入当前 CI 工作区。"""
     match = VERSION_PATTERN.fullmatch(title.strip())
     if not match:
         raise ValueError("PR 标题必须严格为 vX.Y.Z")
-    notes = body.strip()
-    if len(notes) < 30:
-        raise ValueError("PR 正文必须填写至少 30 字的更新内容")
-    if len(notes) > 20000:
-        raise ValueError("PR 正文过长，请控制在 20000 字符以内")
+    notes = validate_release_notes(body)
     if type(online_code) is not int or online_code <= 0:
         raise ValueError("线上 versionCode 非法")
     new_name = title.strip()[1:]

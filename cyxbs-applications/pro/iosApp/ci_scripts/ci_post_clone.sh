@@ -15,9 +15,13 @@ command -v pod >/dev/null 2>&1 || brew install cocoapods
 java -version
 pod --version
 cd "$IOS_APP_DIR"
-# Never patch Bugly into a simulator binary in a distribution build.
+# 课表 Test action 使用模拟器版 Pods，归档和现有构建继续使用真机版。
+IS_SIMULATOR=0
+if [ "${CI_XCODE_SCHEME:-}" = "CyxbsMockTests" ]; then
+  IS_SIMULATOR=1
+fi
 pod_attempt=1
-until IS_SIMULATOR=0 pod install --deployment; do
+until IS_SIMULATOR="$IS_SIMULATOR" pod install --deployment; do
   if [ "$pod_attempt" -ge 3 ]; then
     echo 'error: CocoaPods installation failed after 3 attempts.' >&2
     exit 1

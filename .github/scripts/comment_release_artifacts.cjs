@@ -35,7 +35,7 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
     ['版本检查', process.env.VERSION_RESULT],
     ['两个 ABI 构建', process.env.BUILD_RESULT],
     ['ARM64 产物检查', process.env.ARTIFACT_RESULT],
-    ['更新弹窗与下载检测', process.env.UI_TEST_RESULT],
+    ['更新弹窗、下载与课表检测', process.env.UI_TEST_RESULT],
   ];
   const statusLabels = {
     success: '✅ 通过', failure: '❌ 失败', cancelled: '⏹️ 已取消', skipped: '⏭️ 已跳过',
@@ -46,8 +46,8 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
     '## Android 发版产物下载',
     '',
     passed
-      ? '**CI 检查已通过。请下载 ARM64 正式 APK 发到内部群，重点确认登录和课表正常，再审批合入。**'
-      : '**CI 检查尚未全部通过，请查看失败日志，修复后重跑再合入。**',
+      ? '**Android 自动检查已通过。**'
+      : '**Android 自动检查尚未全部通过，请查看失败日志。**',
     '',
     '| 产物 | 下载地址 |',
     '| --- | --- |',

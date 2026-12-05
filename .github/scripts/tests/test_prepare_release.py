@@ -50,11 +50,15 @@ class PrepareReleaseTests(unittest.TestCase):
             prepare(self.root, 94, "7.0.0", "v7.0.1", "   ")
 
     def test_notes_length_boundary(self) -> None:
-        """正文按去除首尾空白后的字符数计，30 字可通过，29 字会拒绝。"""
+        """正文按去掉首尾空白后的字符数计，接受 30 至 4000 字符。"""
         notes = "更新" * 15
         self.assertEqual(prepare(self.root, 94, "7.0.0", "v7.0.1", notes)["versionCode"], 95)
-        with self.assertRaisesRegex(ValueError, "至少 30 字"):
+        with self.assertRaisesRegex(ValueError, "30 至 4000 字符"):
             prepare(self.root, 94, "7.0.0", "v7.0.1", notes[:-1])
+        notes = "更新" * 2000
+        self.assertEqual(prepare(self.root, 94, "7.0.0", "v7.0.1", f"  {notes}\n")["versionCode"], 95)
+        with self.assertRaisesRegex(ValueError, "30 至 4000 字符"):
+            prepare(self.root, 94, "7.0.0", "v7.0.1", notes + "。")
 
     def test_bumps_release_code_and_patch_before_develop_sync(self) -> None:
         """发布 7.1.1/95 后，release 先预留 7.1.2-alpha/96 再合入 develop。"""

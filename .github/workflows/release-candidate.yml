@@ -1,4 +1,4 @@
-name: Android Release Candidate
+name: Release Candidate
 
 on:
   pull_request:
@@ -9,6 +9,7 @@ permissions:
   contents: read
 
 concurrency:
+  # 沿用改名前的分组，避免同一 PR 的新旧运行同时更新产物和评论。
   group: android-release-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
@@ -55,17 +56,50 @@ jobs:
     needs: check_title
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/release_version.py
+          sparse-checkout-cone-mode: false
       - name: Check user-visible release notes
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+          PYTHONPATH: .github/scripts
         run: |
           python - <<'PY'
           import os
-          notes = os.environ.get('PR_BODY', '').strip()
-          if not 30 <= len(notes) <= 20000:
-              print('::error::PR 正文必须填写至少 30 字、最多 20000 字的用户可见更新内容。')
-              raise SystemExit(1)
+          from release_version import validate_release_notes
+
+          try:
+              validate_release_notes(os.environ['PR_BODY'])
+          except ValueError as error:
+              print(f'::error::{error}')
+              raise SystemExit(1) from None
           PY
+
+  start_ios_test:
+    needs: check_notes
+    if: vars.CYXBS_XCODE_CLOUD_TEST_WORKFLOW_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_id: ${{ steps.start.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Start Xcode Cloud Release UI tests
+        id: start
+        env:
+          XCODE_CLOUD_WORKFLOW_ID: ${{ vars.CYXBS_XCODE_CLOUD_TEST_WORKFLOW_ID }}
+          XCODE_CLOUD_KEY_ID: ${{ secrets.XCODE_CLOUD_KEY_ID }}
+          XCODE_CLOUD_ISSUER_ID: ${{ secrets.XCODE_CLOUD_ISSUER_ID }}
+          XCODE_CLOUD_PRIVATE_KEY: ${{ secrets.XCODE_CLOUD_PRIVATE_KEY }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/scripts/xcode_cloud_test.cjs start
 
   check_version:
     needs: check_notes
@@ -182,6 +216,10 @@ jobs:
       - name: Build disposable x86_64 release APK
         if: matrix.abi == 'x86_64'
         run: ./gradlew :cyxbs-applications:pro:assembleRelease -Pcyxbs.ciReleaseX86_64=true --no-configuration-cache
+      - name: Build signed course test APK
+        if: matrix.abi == 'x86_64'
+        # 与被测 App 在同一 Runner 使用 Create signing files 生成的证书。
+        run: ./gradlew -p ci/mock-test/android assembleDebug --no-configuration-cache
       - name: Stage candidate artifacts
         if: matrix.abi == 'arm64-v8a'
         run: |
@@ -252,12 +290,14 @@ jobs:
           UI_TEST_APK_NAME: ${{ needs.check_version.outputs.ui_test_artifact_name }}
         run: |
           test -s cyxbs-applications/pro/build/outputs/apk/release/pro-release.apk
+          test -s ci/mock-test/android/build/outputs/apk/debug/cyxbs-mock-android-debug.apk
           mkdir ui-test-artifacts
           cp cyxbs-applications/pro/build/outputs/apk/release/pro-release.apk "ui-test-artifacts/$UI_TEST_APK_NAME"
+          cp ci/mock-test/android/build/outputs/apk/debug/cyxbs-mock-android-debug.apk ui-test-artifacts/course-mock-test.apk
           cp "$RUNNER_TEMP/release-metadata.json" "$RUNNER_TEMP/release-head.sha" ui-test-artifacts/
           cp build-logic/release-notes.txt ui-test-artifacts/release-notes.txt
           cd ui-test-artifacts
-          sha256sum "$UI_TEST_APK_NAME" > SHA256SUMS
+          sha256sum "$UI_TEST_APK_NAME" course-mock-test.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: matrix.abi == 'x86_64'
         with:
@@ -351,10 +391,14 @@ jobs:
           if (directory / 'release-notes.txt').read_text().strip() != os.environ['PR_BODY'].strip():
               raise SystemExit('x86_64 测试包的更新文案与 PR 不一致')
           apk = directory / f"CyxbsMobile-{expected['tag']}-x86_64.Apk"
-          if not apk.is_file() or apk.stat().st_size == 0:
-              raise SystemExit('x86_64 测试 APK 缺失或为空')
-          if (directory / 'SHA256SUMS').read_text() != sha256_file(apk) + f'  {apk.name}\n':
-              raise SystemExit('x86_64 测试 APK 的 SHA256 不一致')
+          test_apk = directory / 'course-mock-test.apk'
+          apks = (apk, test_apk)
+          for artifact in apks:
+              if not artifact.is_file() or artifact.stat().st_size == 0:
+                  raise SystemExit(f'模拟器测试产物缺失或为空：{artifact.name}')
+          checksums = ''.join(f'{sha256_file(artifact)}  {artifact.name}\n' for artifact in apks)
+          if (directory / 'SHA256SUMS').read_text() != checksums:
+              raise SystemExit('模拟器 App APK 或课表测试 APK 的 SHA256 不一致')
           PY
       - name: Select latest stable Android emulator API
         id: emulator_api
@@ -383,19 +427,52 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Verify update dialog on Android emulator
+      - name: Verify update dialog and course flow on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ steps.emulator_api.outputs.api-level }}
           target: google_apis
           arch: x86_64
           channel: stable
-          # Action 使用 sh 执行 script；单行命令避免 Bash 专用选项和续行解析问题。
-          # Python 检查失败会返回非零状态，Action 会直接将该步骤标记失败。
-          script: python .github/scripts/verify_release_update_dialog.py --apk ui-test-artifacts/${{ needs.check_version.outputs.ui_test_artifact_name }}
+          # 先用真实接口检查更新，再在相同模拟器重置 App 并切换到临时后端。
+          script: >-
+            python .github/scripts/verify_release_update_dialog.py
+            --apk ui-test-artifacts/${{ needs.check_version.outputs.ui_test_artifact_name }}
+            && python ci/mock-test/run.py android
+            --app-apk ui-test-artifacts/${{ needs.check_version.outputs.ui_test_artifact_name }}
+            --test-apk ui-test-artifacts/course-mock-test.apk
       - name: 提示模拟器检查失败原因
         if: failure()
-        run: echo '::error::模拟器更新检查失败：请检查 x86_64 临时产物、最新稳定 Android 镜像、安装启动、线上版本名与完整文案、下载按钮跳转及 APK 下载地址；具体原因见上方日志。'
+        run: echo '::error::Android 模拟器检查失败：请查看上方日志，区分真实更新检查与 Mock 课表测试的失败步骤。'
+
+  check_ios_test:
+    needs: [start_ios_test, check_artifact, check_update_dialog]
+    # Android 失败时直接丢弃该 Cloud 构建结果。Cloud workflow 只测试，不会上传。
+    if: ${{ always() && !cancelled() && needs.check_artifact.result == 'success' && needs.check_update_dialog.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - name: Check Cloud build was started
+        env:
+          CLOUD_START_RESULT: ${{ needs.start_ios_test.result }}
+          CLOUD_RUN_ID: ${{ needs.start_ios_test.outputs.run_id }}
+        run: |
+          if [ "$CLOUD_START_RESULT" != success ] || [ -z "$CLOUD_RUN_ID" ]; then
+            echo '::error::本次 PR 没有可用的 iOS 测试构建，请确认 workflow ID 已配置并查看 start_ios_test。'
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Wait for this PR commit's Xcode Cloud test result
+        env:
+          XCODE_CLOUD_RUN_ID: ${{ needs.start_ios_test.outputs.run_id }}
+          XCODE_CLOUD_KEY_ID: ${{ secrets.XCODE_CLOUD_KEY_ID }}
+          XCODE_CLOUD_ISSUER_ID: ${{ secrets.XCODE_CLOUD_ISSUER_ID }}
+          XCODE_CLOUD_PRIVATE_KEY: ${{ secrets.XCODE_CLOUD_PRIVATE_KEY }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/scripts/xcode_cloud_test.cjs wait
 
   comment_artifacts:
     # 评论单独运行，仅检出来源检查已通过的本仓库 develop 提交中的评论脚本。

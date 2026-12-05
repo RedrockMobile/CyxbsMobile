@@ -53,6 +53,10 @@ jobs:
       - name: Locate successful candidate artifact
         env:
           GH_TOKEN: ${{ github.token }}
+          # 允许读取改名前已生成的候选产物，两种路径按同一提交取最新运行。
+          CANDIDATE_WORKFLOW_PATHS: >-
+            .github/workflows/release-candidate.yml
+            .github/workflows/android-release.yml
         run: |
           HEAD_SHA=$(cat "$RUNNER_TEMP/head.sha")
           # 产物改用版本名展示，先按 PR 来源 SHA 找到对应工作流，再在该运行内定位正式包。
@@ -63,10 +67,11 @@ jobs:
           from pathlib import Path
           temp = Path(os.environ['RUNNER_TEMP'])
           head = (temp / 'head.sha').read_text()
+          workflow_paths = os.environ['CANDIDATE_WORKFLOW_PATHS'].split()
           runs = json.loads((temp / 'candidate-runs.json').read_text())['workflow_runs']
           candidates = [run for run in runs if run['head_sha'] == head
                         and run['event'] == 'pull_request'
-                        and run['path'].split('@', 1)[0] == '.github/workflows/android-release.yml']
+                        and run['path'].split('@', 1)[0] in workflow_paths]
           if not candidates:
               raise SystemExit('找不到与合并 PR 来源提交一致的发版检查运行')
           run = max(candidates, key=lambda item: item['created_at'])
@@ -83,10 +88,11 @@ jobs:
           from pathlib import Path
           temp = Path(os.environ['RUNNER_TEMP'])
           run = json.loads((temp / 'candidate-run.json').read_text())
+          workflow_paths = os.environ['CANDIDATE_WORKFLOW_PATHS'].split()
           # API 返回仓库相对路径；去掉可选的 @ref 后必须精确匹配候选工作流。
           if (run['head_sha'] != (temp / 'head.sha').read_text()
                   or run['event'] != 'pull_request'
-                  or run['path'].split('@', 1)[0] != '.github/workflows/android-release.yml'):
+                  or run['path'].split('@', 1)[0] not in workflow_paths):
               raise SystemExit('候选产物不是发版 PR 工作流生成的')
           if run['status'] != 'completed' or run['conclusion'] != 'success':
               raise SystemExit('对应 PR 的最新发版检查尚未全部成功，不能发布候选产物')

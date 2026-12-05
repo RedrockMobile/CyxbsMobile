@@ -145,7 +145,16 @@ def main():
     ios = platform.add_parser("ios", help="用正式 target 的 Release 模拟器包跑课表测试")
     ios.add_argument("--destination", required=True, help="xcodebuild 测试目标，例如 id=<模拟器 UUID>")
     ios.add_argument("--derived-data", help="可选的 DerivedData 目录，便于保留日志和重复构建")
+    serve = platform.add_parser("serve", help="只启动临时后端，供 Xcode Cloud 的测试阶段使用")
+    serve.add_argument("--port", type=int, required=True)
+    serve.add_argument("--fixture", type=Path, required=True)
     args = parser.parse_args()
+
+    if args.platform == "serve":
+        fixture = json.loads(args.fixture.read_text(encoding="utf-8"))
+        with ThreadingHTTPServer(("127.0.0.1", args.port), request_handler(fixture["responses"])) as server:
+            server.serve_forever()
+        return
 
     fixture = json.loads((HERE / "fixtures/course.json").read_text(encoding="utf-8"))
     with ThreadingHTTPServer(("127.0.0.1", 0), request_handler(fixture["responses"])) as server:

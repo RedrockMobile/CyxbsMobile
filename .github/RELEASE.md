@@ -1,10 +1,10 @@
-# Android 自动发版
+# 移动端发版流程
 
 ## 发版者先看
 
 1. 将 `develop` 分支向 `release` 分支发起 PR，标题必须为 `vX.Y.Z`，正文填写新版本的更新文案。
-2. 发版检查和打包完成后，将 CI 的 `.Apk` 产物发到内部群做最后一次测试，重点检查能否登录、能否查看课表。
-3. 内部测试通过后审批并合入 PR；CI 会自动修改版本、发布 GitHub Release，并将下一版版本号同步回 `develop`。
+2. 等待 Android 候选包检查和 [iOS Release UI 测试](IOS_RELEASE_TEST.md)。Android APK 可从 PR 评论下载，两端结果在 PR 检查中查看。
+3. 自动检查通过后审批并合入 PR。Android CI 会自动修改版本、发布 GitHub Release，并将下一版版本号同步回 `develop`。
 4. 将 GitHub Release 上传的 `.Apk` 发到**掌上重邮交流群**，并删除群文件中的旧版本。
 
 > 版本号 `X.Y.Z` 规则：
@@ -17,21 +17,25 @@
 ```mermaid
 flowchart TD
     A["1. develop 向 release 发起 PR<br/>标题 vX.Y.Z，正文为更新文案"]
-    B["CI 检查 PR 来源、标题、文案和线上版本"]
+    B["CI 检查 PR 来源、标题和文案"]
+    V["检查 Android 线上版本"]
+    I["Xcode Cloud 构建并运行 iOS Release UI 测试"]
     C["build_release 并行构建 arm64 正式 .Apk 与混淆文件"]
     C2["build_release 并行构建 x86_64 release 测试包<br/>上传临时产物"]
     C4["两种 ABI 均构建成功"]
     C3["校验 arm64 正式产物"]
-    C5["独立 Runner 下载 x86_64 测试包<br/>在最新稳定 Android 模拟器检查更新弹窗"]
-    D["2. 将 CI 的 .Apk 发内部群<br/>人工检查登录和课表"]
-    E["3. 测试通过后审批并合入 PR"]
+    C5["独立 Runner 下载 x86_64 测试包<br/>检查更新弹窗、下载、登录和课表"]
+    D["2. Android 通过后核对同一提交的 iOS 测试结果"]
+    E["3. 审批并合入 PR"]
     F["release 提交发布版本号与更新文案<br/>复用已测试的 .Apk 上传掌邮官网并发布 GitHub Release"]
     G["release 再提交下一版 -alpha 和递增的 versionCode<br/>同步回 develop"]
     G2["最后补传正式版 mapping 到 Bugly<br/>失败仅警告，不影响发版"]
     H["4. 将 GitHub Release 的 .Apk 发掌上重邮交流群<br/>删除群文件中的旧版本"]
     A --> B
-    B --> C --> C4
-    B --> C2 --> C4
+    B --> V
+    B --> I --> D
+    V --> C --> C4
+    V --> C2 --> C4
     C4 --> C3 --> D
     C4 --> C5 --> D
     D --> E --> F --> G --> G2 --> H
@@ -39,21 +43,21 @@ flowchart TD
 
 PR 检查失败时不会提交版本文件。合并后的核心步骤失败会停止后续步骤，并保留已经成功的提交或外部发布结果；按下文的重跑规则处理。最后的 Bugly mapping 补传属于可选步骤，失败只警告，发布结果保持成功。
 
-## PR 阶段：候选版本与七项检查
+## PR 阶段：候选包与自动检查
 
-入口是 `.github/workflows/android-release.yml`。来源、标题、文案、版本四项检查依次执行；版本检查通过后，`build_release` 的矩阵在两个独立 Runner 并行构建 arm64 和 x86_64 release 包。两种 ABI 都成功后，`check_artifact` 与 `check_update_dialog` 在新的 Runner 分别下载正式包和测试包进行检查。仍保留七项必需检查名，另外显示两个 ABI 的具体构建结果；任一构建失败或跳过，名为 `build_release` 的汇总检查会失败，不能合入。工作流中的检查错误会输出中文提示。
+入口是 [Release Candidate 工作流](workflows/release-candidate.yml)。PR 来源、标题和文案依次通过后，Android 版本检查和 iOS 测试并行开始。Android 版本检查通过后，`build_release` 在两个独立 Runner 并行构建 arm64 和 x86_64 release 包。两种 ABI 都成功后，`check_artifact` 与 `check_update_dialog` 分别下载正式包和测试包进行检查。现有七项 Android 必需检查保留原有名称。任一 ABI 构建失败或跳过，`build_release` 汇总检查就会失败。
 
-完整通过时共执行 10 个 `ubuntu-latest` Runner 任务，最多并发 2 个；同一个 job 内步骤顺序执行。两个构建 Runner 各自安装 `requests`，再生成签名文件，避免独立 Python 环境缺少依赖。模拟器运行在 `check_update_dialog` Runner 内，不额外分配一个 Runner。最后由 `comment_artifacts` 在 PR 下更新下载提示与检查结果。合并后的 `publish` 使用另一台 Runner 顺序执行发布与同步。
+两个构建 Runner 各自安装 `requests`，再生成签名文件。模拟器运行在 `check_update_dialog` Runner 内。由 `comment_artifacts` 在 PR 下更新 Android 下载提示与检查结果。`check_ios_test` 在 Android 检查通过后核对 Cloud 结果。合并后的 `publish` 使用另一台 Runner 顺序执行发布与同步。
 
 | Job | 调用与通过条件 |
 | --- | --- |
 | `check_source` | 来源必须是本仓库的 `develop`，不能来自 fork，也不能是草稿 PR。 |
 | `check_title` | 标题必须完全符合 `vX.Y.Z`，三个位置均为数字。 |
-| `check_notes` | PR 正文去掉首尾空白后为 30～20000 个字符。 |
+| `check_notes` | PR 正文去掉首尾空白后为 30～4000 个字符，上限与 App Store 正式更新文案一致。 |
 | `check_version` | `prepare_release_candidate.sh` 调用 `release_version.py online` 无令牌读取 `https://app.redrock.team/cyxbsAppUpdate.json`，再调用 `prepare`。线上 `version_code` 必须是正整数；候选 `versionCode = 线上 code + 1`，且不能达到 Android 版本号上限。若线上 `version_name` 是合法 `X.Y.Z`，PR 标题版本必须严格更高；若线上名字非法，发出警告并允许以 PR 标题覆盖。`gradle.properties` 中两个版本键必须各出现一次，但**不比较 develop 当前的数值**。最后运行 `tests/` 中的 Python 回归测试，并输出线上快照、候选元数据和 release 基线供两个构建 job 共用。 |
-| `build_release` | 矩阵并行运行 `arm64-v8a` 和 `x86_64`，共用 `prepare_release_candidate.sh --reuse-checked` 注入的版本快照和 PR 文案；只允许 CI 工作区中的版本号、文案因注入而变化。两个 Runner 分别生成签名文件。arm64 执行 `:cyxbs-applications:pro:channelRelease`，要求唯一 official APK 和非空 mapping，分别上传 `CyxbsMobile-vX.Y.Z-code.Apk` 与 `proguardMapping-vX.Y.Z-code.txt` 两个 artifact；版本元数据、基线、来源 SHA、文案及 SHA256 随 mapping 保存。x86_64 执行 `:cyxbs-applications:pro:assembleRelease -Pcyxbs.ciReleaseX86_64=true`，上传第三个 artifact `CyxbsMobile-vX.Y.Z-code-x86_64.Apk`，保留一天，包含测试 APK、版本、文案、来源 SHA 和 SHA256，不进入 GitHub Release。两条命令均加 `--no-configuration-cache`。`build_release_result` 汇总两种 ABI 的结果，显示为分支保护要求的 `build_release` 检查。重跑构建会替换同一运行中的同名 artifact。 |
+| `build_release` | 矩阵并行运行 `arm64-v8a` 和 `x86_64`，共用 `prepare_release_candidate.sh --reuse-checked` 注入的版本快照和 PR 文案；只允许 CI 工作区中的版本号、文案因注入而变化。两个 Runner 分别生成签名文件。arm64 执行 `:cyxbs-applications:pro:channelRelease`，要求唯一 official APK 和非空 mapping，分别上传 `CyxbsMobile-vX.Y.Z-code.Apk` 与 `proguardMapping-vX.Y.Z-code.txt` 两个 artifact；版本元数据、基线、来源 SHA、文案及 SHA256 随 mapping 保存。x86_64 执行 `:cyxbs-applications:pro:assembleRelease -Pcyxbs.ciReleaseX86_64=true`，再用同一签名构建 `ci/mock-test/android` 的独立课表测试 APK。第三个 artifact `CyxbsMobile-vX.Y.Z-code-x86_64.Apk` 保留一天，包含模拟器 App、课表测试 APK、版本、文案、来源 SHA 和两份 APK 的 SHA256，不进入 GitHub Release。构建命令均加 `--no-configuration-cache`。`build_release_result` 汇总两种 ABI 的结果，显示为分支保护要求的 `build_release` 检查。重跑构建会替换同一运行中的同名 artifact。 |
 | `check_artifact` | `release_verify.py artifact` 要求候选版本名、code、tag 和 PR head SHA 匹配；APK 与 mapping 存在、非空且 SHA256 正确；APK 中的原生 `.so` 只能是 `arm64-v8a`。 |
-| `check_update_dialog` | 构建汇总成功后，在独立 Runner 下载 x86_64 临时 artifact，核对候选版本、PR 提交、更新文案与 APK SHA256，不重新打包或创建签名文件。在最新稳定 Android 模拟器安装下载的 release 包，先正常启动并等待应用界面出现（最多 30 秒），再发送与 `ApkInstallStep` 相同的 `com.mredrock.cyxbs.action.TEST_UPDATE_DIALOG` Intent，避免冷启动导航与弹窗布局争用。测试停留在首次启动的登录页，不操作协议确认框、不进入游客模式。`MainActivity` 在容器层接收 Intent，应用经 `IAppUpdateService.debug()` 使用真实更新请求链路获取版本名、文案和下载地址，仅强制通过新版本判断并跳过弹窗频控；脚本不注入更新数据。触发后在 30 秒内检查更新标题及按钮，并逐字核对线上版本名和完整文案；随后点击“立即更新”，核对前台浏览器的完整下载 URL 及 APK 响应。不需要账号，不测试登录和课表。临时 artifact 过期后需先重跑 x86_64 构建，再重跑检测。 |
+| `check_update_dialog` | 构建汇总成功后，在独立 Runner 下载 x86_64 临时 artifact，核对候选版本、PR 提交、更新文案与 APK SHA256，不重新打包或创建签名文件。在最新稳定 Android 模拟器安装下载的 release 包，先正常启动并等待应用界面出现（最多 30 秒），再发送与 `ApkInstallStep` 相同的 `com.mredrock.cyxbs.action.TEST_UPDATE_DIALOG` Intent，避免冷启动导航与弹窗布局争用。测试停留在首次启动的登录页，不操作协议确认框、不进入游客模式。`MainActivity` 在容器层接收 Intent，应用经 `IAppUpdateService.debug()` 使用真实更新请求链路获取版本名、文案和下载地址，仅强制通过新版本判断并跳过弹窗频控；脚本不注入更新数据。触发后在 30 秒内检查更新标题及按钮，并逐字核对线上版本名和完整文案；随后点击“立即更新”，核对前台浏览器的完整下载 URL 及 APK 响应。真实更新检查通过后，`ci/mock-test/run.py android` 在同一模拟器清空 App 数据，用下载的两份 APK 启动课表测试。临时 HTTP 后端提供假账号和课表数据，UI Automator 检查登录、整学期、单双周与课程详情。临时 artifact 过期后需先重跑 x86_64 构建，再重跑检测。 |
 
 `release_version.py` 的 `fetch_online_version`、`read_online_version`、`prepare` 分别负责获取线上快照、检查快照字段、注入候选版本。Gradle 的 `Config.versionCode`、`Config.versionName` 和 `Config.updateContent` 从上述两个文件读取构建输入；正常 release 包只携带 arm64 ABI，显式传入 `cyxbs.ciReleaseX86_64=true` 时只给正式应用模块构建 x86_64 测试包。`verify_release_update_dialog.py` 的 `verify` 负责 APK ABI、安装、真实更新 Intent 和 UI 文本断言；应用仍保留官网请求失败后的 GitHub Release 兜底逻辑。
 
@@ -82,7 +86,7 @@ GitHub Actions 会把每个下载项分别包装成 ZIP，下载后解压即可�
 
 > 产物检查目前**没有单独解析 APK Manifest 中的版本号，也没有再次独立验签**。它依赖同一 CI 工作区注入的 Gradle 构建输入、正式 release 构建成功，以及之后的产物哈希校验。
 
-## 合并门禁与合并后发布
+## 合并门禁与合并后 Android 发布
 
 `release` 当前规则要求至少 1 人审批、上述七项严格必需检查，并只允许 merge commit；新提交会重新跑 CI，但不会自动撤销已有审批。普通成员不能删分支或强推。只有专用 GitHub App 可在原始 PR 合并后绕过审批与检查规则，直接写入两次版本提交；`publish` 是合并后运行的 job，**不是**合并前的必需检查。
 
