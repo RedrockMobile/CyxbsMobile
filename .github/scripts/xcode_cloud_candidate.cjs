@@ -1,57 +1,11 @@
-const { sign } = require('node:crypto');
+const { createHash } = require('node:crypto');
 const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
+const { bundleId, request, required } = require('./app_store_connect.cjs');
 
-const apiOrigin = 'https://api.appstoreconnect.apple.com';
 const testScheme = 'CyxbsMockTests';
 const archiveScheme = 'CyxbsMobile2019_iOS';
-const bundleId = 'com.mredrock.cyxbs';
-
-/** 读取必填的 GitHub Actions 变量，缺少配置时只显示变量名。 */
-function required(name) {
-  const value = process.env[name];
-  if (!value) throw new Error(`缺少 ${name}，请检查 iOS 候选版本的 GitHub 配置。`);
-  return value;
-}
-
-/** 为每次 Apple API 请求签一个短期令牌，长时间轮询时也不会用到过期令牌。 */
-function token() {
-  const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const iat = Math.floor(Date.now() / 1000);
-  const header = encode({ alg: 'ES256', kid: required('XCODE_CLOUD_KEY_ID'), typ: 'JWT' });
-  const claims = encode({
-    iss: required('XCODE_CLOUD_ISSUER_ID'), iat, exp: iat + 600, aud: 'appstoreconnect-v1',
-  });
-  const data = `${header}.${claims}`;
-  const signature = sign('sha256', Buffer.from(data), {
-    key: required('XCODE_CLOUD_PRIVATE_KEY'),
-    dsaEncoding: 'ieee-p1363',
-  });
-  return `${data}.${signature.toString('base64url')}`;
-}
-
-/** 向 Apple 读取或创建资源；限制凭据只发送给 App Store Connect API。 */
-async function request(path, body) {
-  const url = new URL(path, apiOrigin);
-  if (url.origin !== apiOrigin) throw new Error('Xcode Cloud 返回了非预期的 API 地址。');
-  const method = body ? 'POST' : 'GET';
-  const response = await fetch(url, {
-    method,
-    headers: { Authorization: `Bearer ${token()}`, 'Content-Type': 'application/json' },
-    body: body && JSON.stringify(body),
-    redirect: 'error',
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!response.ok) {
-    const { errors } = await response.json().catch(() => ({}));
-    const detail = errors?.map(error => error.detail || error.title).filter(Boolean).join(' / ');
-    throw new Error(`${method} ${url.pathname} 返回 HTTP ${response.status}${detail ? `：${detail}` : ''}`);
-  }
-  // 给 TestFlight 测试组添加构建成功时，Apple 不返回 JSON。
-  if (response.status === 204) return;
-  return response.json();
-}
 
 /** Cloud 按分支创建构建，必须用 Apple 返回的提交号证明构建属于本次 PR。 */
 function verifyCommit(attributes, expectedSha, requiredOnCompletion = false) {
@@ -193,7 +147,7 @@ async function waitForUploadedBuild(runId, version) {
   throw new Error(`Apple 未在 30 分钟内处理好 Cloud 运行 ${runId} 的 iOS Build。`);
 }
 
-/** 等待处理期间 PR 可能更新，向测试组分发前重新核对当前 PR 并返回编号。 */
+/** 等待处理期间 PR 可能更新，向测试组分发前重新核对提交和文案。 */
 async function verifyCurrentPullRequest(expectedSha) {
   const repo = required('GITHUB_REPOSITORY');
   const number = encodeURIComponent(required('PR_NUMBER'));
@@ -204,10 +158,12 @@ async function verifyCurrentPullRequest(expectedSha) {
   });
   if (!response.ok) throw new Error(`读取发版 PR #${number} 失败，HTTP ${response.status}。`);
   const pr = await response.json();
-  if (pr.state !== 'open' || pr.draft || pr.head.sha !== expectedSha || pr.title !== required('PR_TITLE')) {
+  const notes = (pr.body || '').trim();
+  if (pr.state !== 'open' || pr.draft || pr.head.sha !== expectedSha || pr.title !== required('PR_TITLE')
+      || notes !== required('PR_BODY').trim()) {
     throw new Error(`发版 PR #${number} 已更新或关闭，请使用当前 PR 的检查结果。`);
   }
-  return pr.number;
+  return { number: pr.number, notes };
 }
 
 /** 将通过双端检查的同一 Build 分发到指定内部组，并记录上线时需要的 Build ID。 */
@@ -232,13 +188,14 @@ async function distributeToTestFlight(expectedSha) {
     assigned = result.data.some(item => item.id === build.id);
     page = result.links?.next;
   }
-  const pullRequestNumber = await verifyCurrentPullRequest(expectedSha);
+  const { number, notes } = await verifyCurrentPullRequest(expectedSha);
   if (!assigned) {
     await request(link, { data: [{ type: 'builds', id: build.id }] });
   }
   const candidate = {
-    pullRequestNumber,
+    pullRequestNumber: number,
     sourceSha: expectedSha,
+    releaseNotesSha256: createHash('sha256').update(notes).digest('hex'),
     version,
     buildNumber: build.attributes.version,
     buildId: build.id,

@@ -1,0 +1,34 @@
+name: iOS App Store Publish
+
+on:
+  pull_request:
+    branches: [release]
+    types: [closed]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: ios-app-store-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # 只处理本仓库 develop 合入 release 的 PR。普通关闭和 Android 回写提交不会提审。
+    if: ${{ github.event.pull_request.merged && github.event.pull_request.head.ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Submit the verified TestFlight build to App Review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XCODE_CLOUD_KEY_ID: ${{ secrets.XCODE_CLOUD_KEY_ID }}
+          XCODE_CLOUD_ISSUER_ID: ${{ secrets.XCODE_CLOUD_ISSUER_ID }}
+          XCODE_CLOUD_PRIVATE_KEY: ${{ secrets.XCODE_CLOUD_PRIVATE_KEY }}
+        run: node .github/scripts/publish_ios_release.cjs

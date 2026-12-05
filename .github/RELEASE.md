@@ -4,7 +4,7 @@
 
 1. 将 `develop` 分支向 `release` 分支发起 PR，标题必须为 `vX.Y.Z`，正文填写新版本的更新文案。
 2. 等待 Android 候选包检查和 [iOS 测试、归档及 TestFlight 分发](IOS_RELEASE_CANDIDATE.md)。Android APK 可从 PR 评论下载，两端结果在 PR 检查中查看。
-3. 自动检查通过后审批并合入 PR。Android CI 会自动修改版本、发布 GitHub Release，并将下一版版本号同步回 `develop`。
+3. 自动检查通过后审批并合入 PR。Android CI 发布 GitHub Release 并同步下一版版本号。iOS CI 用 TestFlight 的同一 Build 提交 App Store 审核，审核通过后自动发布。
 4. 将 GitHub Release 上传的 `.Apk` 发到**掌上重邮交流群**，并删除群文件中的旧版本。
 
 > 版本号 `X.Y.Z` 规则：
@@ -39,6 +39,7 @@ flowchart TD
     C4 --> C3 --> D
     C4 --> C5 --> D
     D --> E --> F --> G --> G2 --> H
+    E --> J["iOS 复用同一 Build 自动提审<br/>Apple 审核通过后发布"]
 ```
 
 PR 检查失败时不会提交版本文件。合并后的核心步骤失败会停止后续步骤，并保留已经成功的提交或外部发布结果；按下文的重跑规则处理。最后的 Bugly mapping 补传属于可选步骤，失败只警告，发布结果保持成功。

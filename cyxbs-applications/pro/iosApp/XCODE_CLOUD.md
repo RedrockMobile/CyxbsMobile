@@ -46,8 +46,8 @@ Xcode Cloud 管理递增构建号。在产品 Settings 设置 **Next Build Numbe
 ## 发布到 TestFlight 与 App Store
 
 1. Cloud Archive 成功，并完成 App Store Connect 处理后，GitHub 自动分发给内部测试组。在 Actions 摘要可看到版本和构建号。
-2. 正式上架时在 App Store Connect 创建新的 iOS 版本，选择同一个已测试的构建。
-3. 填写此次更新说明，核对截图、隐私信息和审核账号，提交 App Review；按版本设置在审核通过后发布。Cloud 上传成功不等于 App Store 已发布。
+2. 发版 PR 合入后，GitHub 创建或复用 App Store 版本，选用同一个已测试构建，写入更新文案并提交 App Review。Apple 审核通过后自动发布。
+3. 商店已有资料须满足 Apple 的提审要求。需要补充截图、隐私信息或审核账号时，在 App Store Connect 修正后重跑合入工作流。
 4. 下载保留该次构建的 archive 和 dSYM，供崩溃符号化和追踪版本使用。
 
 已有 App Store 版本 `7.0.0 (3)` 于本次配置时显示 Ready for Distribution；后续上架需要尚未发布的新版本号。
