@@ -23,4 +23,4 @@
 - [掌上重邮源码仓库](https://github.com/RedrockMobile/CyxbsMobile)
 - [掌上重邮官网](https://m.app.redrock.team/)
 
-可公开移植版对应的源码，但建议在移植项目的 README 中注明来源。例如，可以写「本项目基于 CyxbsMobile，由独立开发者维护」。
+可公开移植项目的源码。建议在 README 中注明来源，例如写「本项目基于 CyxbsMobile，由独立开发者维护」。
