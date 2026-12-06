@@ -6,6 +6,9 @@ import com.cyxbs.components.utils.extensions.toast
 object Jump2QQHelper {
   const val FEED_BACK_QQ_GROUP = "570919844"
 
+  /** 反馈入口的界面文案，由平台按默认的点击行为提供。 */
+  val feedbackActionLabel: String get() = platformFeedbackActionLabel
+
   /** 尝试打开 QQ；平台不支持或系统拒绝打开时复制群号，复制完成后提示用户。 */
   fun onFeedBackClick() {
     tryOpenFeedbackGroup {
@@ -15,6 +18,9 @@ object Jump2QQHelper {
     }
   }
 }
+
+/** 说明点击反馈入口时优先打开 QQ 或直接复制群号。 */
+internal expect val platformFeedbackActionLabel: String
 
 /** 由平台调用 QQ，无法打开时在界面线程回调 [onUnavailable]。 */
 internal expect fun tryOpenFeedbackGroup(onUnavailable: () -> Unit)
