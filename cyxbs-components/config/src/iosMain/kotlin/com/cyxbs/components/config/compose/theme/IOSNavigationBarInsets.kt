@@ -7,22 +7,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.InternalComposeUiApi
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalPlatformWindowInsets
 import androidx.compose.ui.platform.PlatformInsets
 import androidx.compose.ui.platform.PlatformWindowInsets
-import androidx.compose.ui.platform.PlatformWindowInsetsProviderNode
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
  * 从 Insets 数据源统一限制 iOS CMP 页面看到的底部导航栏安全区高度。
  *
- * [LocalPlatformWindowInsets] 负责直接读取 `WindowInsets.navigationBars` 和显式传入
- * `windowInsetsPadding(WindowInsets.navigationBars)` 的场景；根布局上的旧节点兼容层负责
- * Compose 1.11/1.12 中仍通过独立节点树读取 Insets 的 `navigationBarsPadding()` 等快捷方法。
+ * Compose 1.13 起，直接读取 `WindowInsets.navigationBars` 和使用
+ * `navigationBarsPadding()` 等快捷修饰符都会读取 [LocalPlatformWindowInsets]。
+ * 覆盖这一个数据源即可让两种用法读取相同的底部高度。
  *
  * 这里只限制导航栏与系统栏的底部值，手势安全区仍保留系统原值；需要完整避让
  * Home Indicator 手势区域的组件仍可显式读取并消费该 Insets。使用上限而不是固定高度，
@@ -46,10 +43,7 @@ fun IOSNavigationBarInsets(
   }
 
   CompositionLocalProvider(LocalPlatformWindowInsets provides adjustedInsets) {
-    Box(
-      modifier = Modifier.legacyNavigationBarInsets(maxBottomPx),
-      content = { content() },
-    )
+    Box { content() }
   }
 }
 
@@ -79,60 +73,5 @@ private fun PlatformWindowInsets.limitNavigationBarBottom(
       getRight = { sourceSystemBars.right },
       getBottom = { minOf(sourceSystemBars.bottom, maxBottomPx) },
     )
-  }
-}
-
-/**
- * Compose 1.11/1.12 的临时兼容入口，让快捷 Insets Modifier 读取受限后的数据。
- *
- * CMP-9379 在 Compose 1.13.0-alpha01 删除了 [PlatformWindowInsetsProviderNode]。升级后该符号
- * 会产生编译错误，届时必须删除本方法、[LegacyNavigationBarInsetsElement] 和
- * [LegacyNavigationBarInsetsNode]；保留 [IOSNavigationBarInsets] 中的 CompositionLocal
- * 覆盖即可，新的快捷 Modifier 会直接读取 [LocalPlatformWindowInsets]。
- */
-private fun Modifier.legacyNavigationBarInsets(maxBottomPx: Int): Modifier {
-  return then(LegacyNavigationBarInsetsElement(maxBottomPx))
-}
-
-/**
- * 把底部 Insets 上限传递给旧版 Modifier 节点，并在上限发生变化时刷新后代。
- */
-private data class LegacyNavigationBarInsetsElement(
-  val maxBottomPx: Int,
-) : ModifierNodeElement<LegacyNavigationBarInsetsNode>() {
-
-  override fun create(): LegacyNavigationBarInsetsNode {
-    return LegacyNavigationBarInsetsNode(maxBottomPx)
-  }
-
-  override fun update(node: LegacyNavigationBarInsetsNode) {
-    node.updateMaxBottom(maxBottomPx)
-  }
-}
-
-/**
- * Compose 1.11/1.12 专用的旧 Insets 节点桥接。
- *
- * 节点以祖先提供的原始 Insets 为基础应用同一套底部限制，确保
- * `navigationBarsPadding()`、`systemBarsPadding()` 与 CompositionLocal 读取结果一致。
- * 该父类在 Compose 1.13 起被删除，以编译失败强制提醒调用方移除这层兼容代码。
- */
-private class LegacyNavigationBarInsetsNode(
-  private var maxBottomPx: Int,
-) : PlatformWindowInsetsProviderNode() {
-
-  override fun calculatePlatformInsets(
-    ancestorWindowInsets: PlatformWindowInsets,
-  ): PlatformWindowInsets {
-    return ancestorWindowInsets.limitNavigationBarBottom(maxBottomPx)
-  }
-
-  /**
-   * 更新底部上限，并让旧节点树重新计算和分发 Insets。
-   */
-  fun updateMaxBottom(maxBottomPx: Int) {
-    if (this.maxBottomPx == maxBottomPx) return
-    this.maxBottomPx = maxBottomPx
-    windowInsetsInvalidated()
   }
 }
