@@ -8,4 +8,4 @@
 
 App 用镜像 UUID 校验行号表，按本次进程的加载地址查询。运行时只展示编译器实际记录的位置，行号为零或区间无匹配时保留原始帧。Release 优化或编译器生成的代码有时只对应 lambda 的开头或文件第 1 行。
 
-生成器测试可运行 `python3 -B -m unittest discover -s build-logic/ios-crash-symbols`。用真机报告验证显示时，将 `test_runtime.swift` 复制为临时 `main.swift`，和 App 的 `IOSCrashSourceLines.swift` 一起用 macOS 的 `swiftc` 编译，传入同一归档的行号表和报告路径。
+生成器测试可运行 `python3 -B -m unittest discover -s build-logic/ios-crash-symbols`。验证运行时显示时，在真机上从已收录的 Compose 文件触发一次测试异常，核对弹窗里的文件名和行号。对于保存到下次启动的报告，可以用同一构建的 dSYM、报告里的镜像加载地址和栈帧地址，通过 `atos -arch arm64 -o <DWARF文件> -l <加载地址> <栈帧地址>` 交叉核对。

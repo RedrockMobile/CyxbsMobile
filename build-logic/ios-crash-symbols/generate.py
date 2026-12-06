@@ -80,7 +80,7 @@ def source_ranges(lines, root, base):
 
 
 def pack_ranges(uuid, ranges):
-    """合并连续地址，按块和列压缩，供 Swift 解压后直接查询。"""
+    """合并连续地址，按块和列压缩，供应用端解压后直接查询。"""
     merged = []
     for start, end, file, line in sorted(ranges):
         if merged and start <= merged[-1][1] and (file, line) == merged[-1][2:]:

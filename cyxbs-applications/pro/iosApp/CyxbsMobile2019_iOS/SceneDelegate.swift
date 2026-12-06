@@ -9,44 +9,35 @@
 import UIKit
 import CyxbsApplicationsMultiplatform
 
+/// 将 UIKit 的 Scene 回调交给 Kotlin，原生导航控制器和崩溃文件仍由 Swift 提供。
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
-    var window: UIWindow?
+    private let composeScene = IOSScene()
 
+    // MARK: - UIWindowSceneDelegate
+
+    /// 保留 UIWindowSceneDelegate 的窗口属性，由 Kotlin 管理实际窗口。
+    var window: UIWindow? {
+        get { composeScene.window }
+        set { composeScene.window = newValue }
+    }
+
+    /// UIKit 在 Scene 连接时调用；Kotlin 依次创建窗口、处理冷启动链接和上次崩溃报告。
     func scene(
         _ scene: UIScene,
         willConnectTo session: UISceneSession,
         options connectionOptions: UIScene.ConnectionOptions
     ) {
-        guard let windowScene = scene as? UIWindowScene else { return }
-
-        let rootVC = IOSAppKt.MainViewController() // 使用 CMP 主页
-        // 扩展到安全区域以下显示
-        rootVC.edgesForExtendedLayout = .all
-        rootVC.extendedLayoutIncludesOpaqueBars = true
-
-        // 用 CustomNavigationController 包一层，让 CMP 主页仍可跳转到体育打卡等原生页面。
-        let nav = CustomNavigationController(rootViewController: rootVC)
-
-        window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = nav
-        window?.makeKeyAndVisible()
-
-        // 冷启动的 URL 会随 Scene 创建参数到达，CMP 首帧尚未建立时由 Kotlin 入口排队处理。
-        openNavigationURL(from: connectionOptions.urlContexts)
-        // 先处理冷启动链接，再把上次报告弹到目标页面上；从 QQ 返回时不会重复入栈。
-        IOSCrashMonitor.showPendingReport()
+        composeScene.connect(
+            scene: scene,
+            options: connectionOptions,
+            wrapRootController: { CustomNavigationController(rootViewController: $0) },
+            showPendingCrashReport: IOSCrashMonitor.showPendingReport
+        )
     }
 
-    /// 已运行的应用由 Scene 接收小组件链接，和冷启动共用同一条 CMP 导航入口。
+    /// UIKit 向已连接的 Scene 递送 URL 时调用，和冷启动共用同一条 CMP 导航入口。
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-        openNavigationURL(from: URLContexts)
-    }
-
-    /// 仅转交 CMP 能解析的 URL；旧分享 scheme 不在这里被误识别为课程链接。
-    private func openNavigationURL(from contexts: Set<UIOpenURLContext>) {
-        for context in contexts where context.url.scheme?.lowercased() == "cyxbs" {
-            if IOSAppKt.openExternalAppUrl(url: context.url.absoluteString) { break }
-        }
+        composeScene.openExternalAppUrls(contexts: URLContexts)
     }
 }

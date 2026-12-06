@@ -3,7 +3,7 @@ import androidx.compose.ui.window.ComposeUIViewController
 import com.cyxbs.components.account.api.AccountState
 import com.cyxbs.components.account.api.IAccountEditService
 import com.cyxbs.components.account.api.IAccountService
-import com.cyxbs.components.base.crash.CrashDialog
+import com.cyxbs.components.base.crash.installIOSComposeEffectHook
 import com.cyxbs.components.config.ConfigApplicationInfo
 import com.cyxbs.components.config.compose.theme.AppTheme
 import com.cyxbs.components.config.compose.theme.IOSNavigationBarInsets
@@ -16,8 +16,6 @@ import com.cyxbs.components.navigation.AppNavDisplay
 import com.cyxbs.components.navigation.AppSnackbarCompose
 import com.cyxbs.components.utils.extensions.IOSToast
 import com.cyxbs.components.utils.extensions.PlatformToastCompose
-import com.cyxbs.components.utils.utils.get.getAppVersionCode
-import com.cyxbs.components.utils.utils.get.getAppVersionName
 import com.cyxbs.pages.course.service.CourseIosPlatform
 import com.cyxbs.pages.discover.home.DiscoverIosPlatform
 import com.cyxbs.pages.discover.home.functions.DiscoverFunctionsIosPlatform
@@ -44,47 +42,21 @@ import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import platform.UIKit.UIOpenURLContext
+import platform.UIKit.UIRectEdgeAll
+import platform.UIKit.UIScene
+import platform.UIKit.UISceneConnectionOptions
 import platform.UIKit.UIViewController
+import platform.UIKit.UIWindow
+import platform.UIKit.UIWindowScene
 import kotlin.time.Instant
-import kotlin.experimental.ExperimentalNativeApi
-import kotlin.native.ReportUnhandledExceptionHook
-import kotlin.native.setUnhandledExceptionHook
-import kotlin.native.terminateWithUnhandledException
 
 /** 原生转入的 URL 和上次崩溃报告可能早于首帧，等 AppNavDisplay 建立导航栈后依次打开。 */
 private val externalNavigationRequests = Channel<() -> Unit>(capacity = 8)
 
-/** 返回崩溃报告用的版本和共用 VERSION_CODE，供原生侧在安装异常回调前读取。 */
-fun getIOSCrashReportVersion(): String = "${getAppVersionName()} (${getAppVersionCode()})"
-
-/** 将上次报告交给导航队列；返回 true 后，Swift 即可删除已读入内存的报告文件。 */
-fun showIOSCrashReport(report: String): Boolean {
-  return externalNavigationRequests.trySend { CrashDialog.show(report) }.isSuccess
-}
-
-/** 防止同一个进程重复安装后把自己的 hook 串联成递归调用；安装入口只在主线程启动时调用。 */
-private var iosCrashMonitorInstalled = false
-
-/**
- * 安装 Kotlin/Native 未处理异常记录入口，包括协程最终交给 Native runtime 的异常。
- *
- * [onUnhandledException] 在异常所在的线程同步执行，原生侧应只保存日志，不创建 UIKit 界面。
- * 记录后继续调用旧 hook 并终止进程；不吞掉异常，不承诺恢复 Compose 或原生调用边界。
- */
-@OptIn(ExperimentalNativeApi::class)
-fun installIOSCrashMonitor(onUnhandledException: (String) -> Unit) {
-  if (iosCrashMonitorInstalled) return
-  iosCrashMonitorInstalled = true
-  var previous: ReportUnhandledExceptionHook? = null
-  previous = setUnhandledExceptionHook { throwable ->
-    try {
-      // 诊断回调自身失败不能取代原始异常，终止函数仍会输出原始 Throwable。
-      runCatching { onUnhandledException(throwable.stackTraceToString()) }
-      previous?.invoke(throwable)
-    } finally {
-      terminateWithUnhandledException(throwable)
-    }
-  }
+/** 将外部导航排队交给 Compose 主页面，返回队列是否接收本次请求。 */
+internal fun enqueueIOSNavigation(navigate: () -> Unit): Boolean {
+  return externalNavigationRequests.trySend(navigate).isSuccess
 }
 
 /**
@@ -123,33 +95,67 @@ fun doInitApp(impl: IOSKmpInterface) {
   }
 }
 
-fun MainViewController(): UIViewController {
-  return ComposeUIViewController {
-    IOSNavigationBarInsets {
-      AppTheme {
-        AppNavDisplay()
-        LaunchedEffect(Unit) {
-          for (navigate in externalNavigationRequests) {
-            navigate()
+/** 管理一个 UIKit Scene 的窗口与外部导航，由 Swift 的 SceneDelegate 在主线程转发生命周期回调。 */
+class IOSScene {
+  /** 持有当前窗口，也供 UIKit 通过 SceneDelegate 的 window 属性访问。 */
+  var window: UIWindow? = null
+
+  /**
+   * 将 Compose 主页装到 [scene]，然后依次处理冷启动链接和上次的崩溃报告。
+   * [wrapRootController] 保留原生返回手势与页面跳转，[showPendingCrashReport] 由原生侧读写报告文件。
+   */
+  fun connect(
+    scene: UIScene,
+    options: UISceneConnectionOptions,
+    wrapRootController: (UIViewController) -> UIViewController,
+    showPendingCrashReport: () -> Unit,
+  ) {
+    val windowScene = scene as? UIWindowScene ?: return
+    val rootController = createMainViewController().apply {
+      edgesForExtendedLayout = UIRectEdgeAll
+      extendedLayoutIncludesOpaqueBars = true
+    }
+    val navigationController = wrapRootController(rootController)
+    val composeWindow = UIWindow(windowScene = windowScene)
+    window = composeWindow
+    installIOSComposeEffectHook(composeWindow) // 使用特殊手段给 iOS Compose 设置上异常兜底
+    composeWindow.rootViewController = navigationController
+    composeWindow.makeKeyAndVisible()
+
+    openExternalAppUrls(options.URLContexts)
+    showPendingCrashReport()
+  }
+
+  /** 创建供 connect 挂载的 Compose 主页控制器。 */
+  private fun createMainViewController(): UIViewController {
+    return ComposeUIViewController {
+      IOSNavigationBarInsets {
+        AppTheme {
+          AppNavDisplay()
+          LaunchedEffect(Unit) {
+            for (navigate in externalNavigationRequests) {
+              navigate()
+            }
           }
-        }
-        AppSnackbarCompose()
-        if (!IOSKmpInterfaceLink.enableUsePlatformToast()) {
-          PlatformToastCompose()
+          AppSnackbarCompose()
+          if (!IOSKmpInterfaceLink.enableUsePlatformToast()) {
+            PlatformToastCompose()
+          }
         }
       }
     }
   }
-}
 
-/**
- * iOS SceneDelegate 收到系统 URL 时调用；返回 false 表示协议不属于已注册 CMP 页面。
- *
- * 只排队导航操作，不直接操作尚未创建的 Compose 导航栈；各页面自行处理重复打开语义。
- */
-fun openExternalAppUrl(url: String): Boolean {
-  val argument = AppNavArgument.decodeFromUrl(url) ?: return false
-  return externalNavigationRequests.trySend(argument::navigate).isSuccess
+  /** 冷启动和运行中的系统 URL 共用此入口，一次最多将一个可识别的链接加入导航队列。 */
+  fun openExternalAppUrls(contexts: Set<*>?) {
+    // 真机上 UIKit 无启动链接时可能返回 nil，进入 Kotlin 后先判空再遍历。
+    if (contexts == null) return
+    for (context in contexts) {
+      val url = (context as? UIOpenURLContext)?.URL?.absoluteString ?: continue
+      val argument = AppNavArgument.decodeFromUrl(url) ?: continue
+      if (enqueueIOSNavigation(argument::navigate)) return
+    }
+  }
 }
 
 fun onLogout() {
