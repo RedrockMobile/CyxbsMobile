@@ -140,6 +140,10 @@ multiweb = "0.2.12"
 #                                              Compose
 ####################################################################################################
 # https://github.com/JetBrains/compose-multiplatform/releases
+# ⚠️注意：升级 Compose/Kotlin 时，三端需要实测 LaunchedEffect 异常后能弹窗、继续重组。
+# Android：通过 WindowRecomposerPolicy.setFactory 注入上下文。
+# iOS：FrameChoreographer.configureForWindow（internal、@TestOnly），留意可见性检查。
+# Desktop：通过 SwingWindow 创建 ComposeWindow，复核 DesktopWindowBinding 使用的 internal API。
 compose-multiplatform = "1.13.0"
 # 官网文档可能更新不及时，版本请看 compose 发布时给出的版本
 compose-navigation3 = "1.2.0"
