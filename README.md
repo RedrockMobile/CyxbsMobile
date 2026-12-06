@@ -63,3 +63,10 @@ Debug 包由 Gradle 直接生成，路径为 `cyxbs-applications/test/build/outp
 欢迎各位 Android 爱好者加群
 
 <img src="doce/assets/img_qq_group.jpg" width="240" />
+
+## 许可证与贡献
+
+- 本项目有权授权的代码采用 [PolyForm Noncommercial License 1.0.0](LICENSE)，具体许可范围以原文为准。欢迎为非商用学习、研究或实验阅读、修改和编译源码。第三方代码和素材适用各自的许可。
+- 欢迎通过 Issue 反馈问题，或通过 Pull Request 提交改动。提交前，请确认你有权按本仓库的许可证授权这份贡献。
+- 所有平台都可以改名发布非商用修改版或移植版。请使用自己的名称、图标和发布者身份。未经授权，不得冒用掌上重邮官方名义。建议在发布页说明版本由你独立维护。详情见[品牌使用规则](BRAND_POLICY.md)。
+- 分发代码或安装包时，请向接收者提供许可证全文或其官方链接，以及 [NOTICE](NOTICE) 中的上游声明。两者可以放在应用内的许可信息页。
