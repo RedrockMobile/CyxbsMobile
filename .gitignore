@@ -8,6 +8,8 @@ build
 !**/src/**/build
 release
 !**/src/**/release
+!/.github/scripts/release/
+/.github/scripts/**/__pycache__/
 
 /captures
 .externalNativeBuild

@@ -1,0 +1,198 @@
+# 掌上重邮 CI 总览
+
+[项目介绍与编译指南](../README.md) · [移动端发版指南](RELEASE.md) · [查看 GitHub Actions 运行记录](https://github.com/RedrockMobile/CyxbsMobile/actions)
+
+## 什么时候会触发 CI
+
+```mermaid
+flowchart LR
+    PR["发起或更新 PR"] -->|目标为 develop 或 alpha/*| DAILY["生成下载包<br/>并行测试 Android 和 iOS"]
+    PR -->|目标为 release| RC["按标题选择平台<br/>生成候选包并测试"]
+    RC -->|通过且含 iOS| TF["Xcode Cloud 归档<br/>分发到 TestFlight"]
+    PUSH["推送到 develop"] --> WEB["部署 GitHub Pages"]
+    MERGE["develop 合入 release"] -->|含 Android| APK["发布到官网和 GitHub Release"]
+    MERGE -->|含 iOS| STORE["提交 App Store 审核"]
+```
+
+| 工作流 | 触发条件 | 用途 |
+| --- | --- | --- |
+| [main.yml](workflows/main.yml) | 向 `develop` 或 `alpha/*` 发起 PR、追加提交、重新打开 PR，或手动运行 | 生成下载包，汇总双端测试结果 |
+| [android-test.yml](workflows/android-test.yml) | 由日常或发版工作流调用 | 在 Android 模拟器上检查线上更新和课表 |
+| [ios-test.yml](workflows/ios-test.yml) | 由日常或发版工作流调用 | 在 iPhone 模拟器上检查登录和课表 |
+| [release-candidate.yml](workflows/release-candidate.yml) | 向 `release` 发起 PR、追加提交、重新打开、编辑 PR 或将草稿标为就绪 | 校验文案，生成候选包，按需分发 TestFlight |
+| [android-publish.yml](workflows/android-publish.yml) | 推送到 `release` | 核对合入的 PR，选中 Android 才发布 |
+| [ios-publish.yml](workflows/ios-publish.yml) | 关闭目标为 `release` 的 PR | 仅在本仓库 `develop` 合入且选中 iOS 时提审 |
+| [deploy-compose-wasm.yml](workflows/deploy-compose-wasm.yml) | 推送到 `develop` 或手动运行 | 构建 Compose Wasm 并部署到 [GitHub Pages](https://redrockmobile.github.io/CyxbsMobile/) |
+
+日常和发版 PR 都没有按文件路径过滤。同一个 PR 触发新一轮检查时，GitHub 会取消上一轮尚未完成的检查。修改发版 PR 的标题或正文也会触发重跑。
+
+## 日常 PR
+
+```mermaid
+flowchart TD
+    PR["日常 PR 或手动运行"] --> APK["Android test Release<br/>ARM64 真机包"]
+    PR --> ANDROID["Android pro ARM64 Release<br/>16 KB 模拟器"]
+    PR --> IOS["iOS Release<br/>iPhone 模拟器"]
+    APK --> UPLOAD["上传下载包，保留 15 天"]
+    ANDROID --> UPDATE["检查线上更新弹窗和下载地址"]
+    UPDATE --> AT["清空应用数据，测试登录和课表"]
+    IOS --> IT["测试登录和课表"]
+    UPLOAD --> RESULT["pr_checks 汇总三项结果"]
+    AT --> RESULT
+    IT --> RESULT
+    RESULT --> LARK["飞书通知结果及可用的下载链接"]
+```
+
+三个任务在 GitHub Actions 上并发执行。成员可以从飞书消息或 Actions 运行页的 **Artifacts → CyxbsMobile-test** 下载真机包。日常 CI 用同一份测试证书签名 `pro` ARM64 包和独立测试 APK。这两个包只在模拟器上运行，不会上传。
+
+任一任务失败或意外跳过，`pr_checks` 就会失败。飞书的开始通知和结果通知都不计入检查。要让失败的检查阻止合入，请在目标分支的保护规则中将 `pr_checks` 设为必需检查。
+
+## 发版 PR
+
+```mermaid
+flowchart TD
+    PR["develop 或 release-test → release"] --> SOURCE["检查来源分支和草稿状态"]
+    SOURCE --> GATE["check_source<br/>只允许 develop 合入"]
+    SOURCE --> NOTES["校验标题和所选平台的文案"]
+    NOTES -->|含 Android| VERSION["检查线上版本"]
+    VERSION --> ARM["构建 ARM64 正式包和同签名的 UI 测试 APK"]
+    ARM --> FILES["校验正式 APK 和 mapping"]
+    ARM --> AT["Android 更新和课表测试"]
+    NOTES -->|含 iOS| IT["iOS 登录和课表测试"]
+    FILES --> CHECK{"所选平台检查通过？"}
+    AT --> CHECK
+    IT --> CHECK
+    CHECK -->|通过且含 iOS| CLOUD["Xcode Cloud 归档并上传"]
+    CLOUD --> TF["分发到 TestFlight 内部组"]
+    TF --> REPORT["更新 PR 评论"]
+    CHECK -->|仅 Android 或检查失败| REPORT
+```
+
+双端发版时，Android 版本检查和 iOS 模拟器测试同时开始。两端都通过后，GitHub 才会调用 Xcode Cloud。仅发 Android 时，全程都在 GitHub Actions 上运行。
+
+联调分支 `release-test` 的 `check_source` 会按预期失败，阻止合入。候选检查不依赖这项结果，所以联调可以一直跑到 TestFlight。版本号、文案、产物下载和必需检查见[移动端发版指南](RELEASE.md)。
+
+## 合入后发布
+
+```mermaid
+flowchart TD
+    MERGE["develop 合入 release"] -->|推送到 release| A["检查合入的 PR"]
+    MERGE -->|PR 已合入| I["检查 PR 来源和合入状态"]
+    A -->|含 Android| APK["核对并复用 ARM64 正式包"]
+    APK --> SITE["发布到官网和 GitHub Release"]
+    SITE --> NEXT["写入下一开发版本并同步 develop"]
+    NEXT --> BUGLY["补传 Bugly mapping"]
+    NEXT -.->|推送到 develop| WEB["部署 GitHub Pages"]
+    I -->|含 iOS| BUILD["核对并复用 TestFlight 的 Build ID"]
+    BUILD --> REVIEW["写入更新文案并提交 Apple 审核"]
+    REVIEW --> STORE["审核通过后自动上架"]
+```
+
+两条发布工作流独立运行，各自按 PR 标题判断是否发布。合入后会复用候选产物，不会重新打包。关闭未合入的 PR 不会发布。
+
+每次推送到 `develop` 都会触发 Web 部署，包括日常 PR 合入和 Android 发布后的版本同步。部署工作流先用 Gradle 构建 Wasm，再将构建结果上传到 GitHub Pages。
+
+## 双端自动化测试
+
+日常 PR 和发版 PR 共用两个测试工作流。每个任务都会启动自己的[临时 HTTP 后端](mock-test/run.py)，从[同一份课表数据](mock-test/fixtures/course.json)读取学号和接口响应。脚本自动分配端口并在测试结束后关闭服务。
+
+| 平台 | 运行环境 | 测试步骤 |
+| --- | --- | --- |
+| Android | Ubuntu，Medium Phone（1080×2400，420 dpi），Google APIs 16 KB x86_64 镜像 | 先用真实接口检查更新，再通过 [UI Automator](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/CourseFlowTest.kt) 操作登录页和课表 |
+| iOS | GitHub macOS，正式工程的 `CyxbsMockTests` Scheme | 在新建的 iPhone 模拟器上通过 [XCUITest](../cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOSUITests/) 操作登录页和课表 |
+
+两端都会查看整学期和第 1、2、6、7 周的课表，并打开课程详情。模拟器测试无需 Apple API 密钥，也不占用 Xcode Cloud 构建额度。
+
+iOS 构建和测试在同一个 `simulator` 任务中依次执行，日志可以分别展开。第一步用 `build-for-testing` 编译 Release 应用和 UI 测试包。构建成功后，第二步才启动 Mock 后端，用 `test-without-building` 在同一台模拟器上运行已编译的用例。
+
+日常和发版 PR 的 iOS 控制台显示警告、错误和用例结果。到 Actions 运行页的 **Artifacts → ios-simulator-logs** 下载构建和测试原始日志，保留 7 天。构建失败时只会有已生成的日志。`ios-build.log` 包含 Xcode 构建耗时统计，控制台也会显示 Gradle 总耗时和任务缓存命中数。
+
+同一 PR 后续提交或重跑时可以复用 GitHub Actions 缓存。其他 PR 无法读取该 PR 写入的缓存。
+
+| 构建任务 | 缓存范围 |
+| --- | --- |
+| Android 日常 PR 的 `test` 和 `pro` 构建 | Gradle 依赖和构建结果，跳过 Groovy 脚本缓存 |
+| Android 发版 PR 的 `build_release` | 仅下载的依赖和 Gradle 发行包，排除签名文件、编译脚本和任务输出 |
+| 日常和发版 PR 的 iOS 模拟器构建 | Gradle 依赖和构建结果，以及 `~/.konan/dependencies` 下的 LLVM 和 libffi |
+
+发版 PR 只构建一次 `pro`。模拟器、内部群测试和合入后发布共用同一份 ARM64 正式包。独立的 UI 测试 APK 只负责运行用例，与正式包使用同一签名。[校验脚本](scripts/android/verify_test_apks.py) 会先核对版本、来源提交、文案和两个 APK 的 SHA256。若测试附件已过期，请重跑 `build_release` 和下游检查。
+
+| 工作流 | 测试任务 | 发版 PR 对应的检查 |
+| --- | --- | --- |
+| [android-test.yml](workflows/android-test.yml) | `android_test` | `check_update_dialog`，同时检查线上更新和课表测试结果 |
+| [ios-test.yml](workflows/ios-test.yml) | `ios_test` | `check_ios_test`，汇总模拟器测试结果 |
+
+<details>
+<summary>Android 线上更新检查与本地复现</summary>
+
+[检测脚本](scripts/android/verify_update_dialog.py) 会读取官网的更新信息。即使候选包版本更高，弹窗也应显示官网当前的版本名和完整文案。脚本点击“立即更新”后，在 30 秒内核对前台浏览器的完整地址，再读取前 4 个字节确认 APK 文件头。它不会安装线上旧版本。
+
+CI 在最新稳定 Android 主版本中，选择同时提供 SDK 和 `google_apis_ps16k` x86_64 镜像的最高小版本，并在 Actions 摘要中显示所选 API。若该主版本没有对应镜像，检查会失败。
+
+模拟器通过转译运行 ARM64 应用。CI 在安装前核对页大小为 16384 字节，系统支持 `arm64-v8a`，安装后再核对应用实际选用的 ABI。转译测试不能覆盖 ARM64 真机的全部行为。
+
+本地已有签名配置时，可用 `./gradlew :cyxbs-applications:pro:assembleRelease --no-configuration-cache` 构建 ARM64 包。
+
+在仓库根目录执行以下命令。`ANDROID_SERIAL` 是指定目标模拟器的环境变量，可通过 `adb devices` 查看设备编号。先将解压后的安装包扩展名改为小写 `.apk`，以便 adb 识别。只复现页面操作时可以省略 `--require-16kb`，使用普通 ARM64 模拟器。
+
+```sh
+ANDROID_SERIAL=emulator-5556 PATH="$HOME/Library/Android/sdk/platform-tools:$PATH" \
+  python3 .github/scripts/android/verify_update_dialog.py \
+  --apk /path/to/CyxbsMobile-vX.Y.Z-code.apk --require-16kb
+```
+
+复现课表测试时，从同一次发版 CI 下载正式包和 UI 测试附件，解压后传入两个 APK。脚本会清空目标模拟器上掌上重邮的应用数据，请使用测试模拟器。
+
+```sh
+ANDROID_SERIAL=emulator-5556 python3 .github/mock-test/run.py android \
+  --app-apk /path/to/CyxbsMobile-vX.Y.Z-code.Apk --test-apk /path/to/course-mock-test.apk
+```
+
+</details>
+
+<details>
+<summary>iOS 模拟器测试的本地复现</summary>
+
+在仓库根目录安装模拟器依赖，再用 `xcrun simctl list devices available` 查找未登录账号的 iPhone 模拟器 UUID。
+
+```sh
+IS_SIMULATOR=1 sh cyxbs-applications/pro/iosApp/ci_scripts/install_pods.sh
+python3 .github/mock-test/run.py ios --destination "id=<iPhone 模拟器 UUID>"
+```
+
+要按 CI 的方式分步运行，请让两次命令使用相同的模拟器和构建目录。
+
+```sh
+destination="id=<iPhone 模拟器 UUID>"
+derived_data=$(mktemp -d)
+python3 .github/mock-test/run.py ios --action build-for-testing \
+  --destination "$destination" --derived-data "$derived_data" &&
+python3 .github/mock-test/run.py ios --action test-without-building \
+  --destination "$destination" --derived-data "$derived_data"
+```
+
+</details>
+
+## 目录结构
+
+```text
+.github/
+├── workflows/                   # 上表中的 7 个工作流
+├── actions/setup-android/       # JDK 21、Python 3.11 和 Gradle 缓存
+├── scripts/
+│   ├── android/                 # 签名、构建、更新检查
+│   │   └── publish/             # 官网发布、Bugly 上传
+│   ├── ios/                     # Xcode Cloud、TestFlight、App Store 提审
+│   ├── release/                 # 标题、文案、版本及产物校验
+│   └── notifications/           # 飞书通知和 PR 评论
+├── mock-test/
+│   ├── run.py                   # 临时后端和双端测试入口
+│   ├── fixtures/course.json     # 学号和模拟接口响应
+│   └── android/                 # 独立的 UI Automator 工程
+├── PULL_REQUEST_TEMPLATE/
+│   └── release.md               # 发版 PR 模板
+├── README.md                    # CI 总览
+└── RELEASE.md                   # 移动端发版指南
+```
+
+在仓库根目录单独运行跨目录导入的 Python 脚本时，先设置环境变量 `PYTHONPATH=.github/scripts`。Xcode Cloud 构建脚本位于正式 iOS 工程的 [ci_scripts](../cyxbs-applications/pro/iosApp/ci_scripts/) 目录。

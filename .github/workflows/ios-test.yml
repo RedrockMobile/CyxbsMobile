@@ -1,0 +1,69 @@
+name: iOS Release UI tests
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          # 日常和发版 PR 都允许写入，供同一 PR 的后续构建复用。
+          cache-read-only: false
+      - name: 复用 Kotlin/Native 的 LLVM 和 libffi 依赖
+        uses: actions/cache@v5
+        with:
+          # 这些工具位于 Gradle User Home 之外。版本目录变动后由 Kotlin 补齐缺少的依赖。
+          path: ~/.konan/dependencies
+          key: konan-dependencies-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+      - name: 安装正式工程的模拟器依赖
+        working-directory: cyxbs-applications/pro/iosApp
+        run: IS_SIMULATOR=1 sh ci_scripts/install_pods.sh
+      - name: 构建 iOS Release 模拟器应用和 UI 测试包
+        id: build
+        shell: bash
+        run: |
+          # 让 xcodebuild 的失败穿过日志管道，避免格式化成功掩盖构建失败。
+          set -o pipefail
+          # 每次使用新设备，确保没有已登录账号或缓存的课表。
+          device=$(xcrun simctl create CyxbsTests com.apple.CoreSimulator.SimDeviceType.iPhone-17)
+          echo "device=$device" >> "$GITHUB_OUTPUT"
+          python3 .github/mock-test/run.py ios --action build-for-testing \
+            --destination "id=$device" --derived-data "$RUNNER_TEMP/DerivedData" 2>&1 \
+            | tee "$RUNNER_TEMP/ios-build.log" | xcbeautify --quiet --is-ci
+          # xcbeautify 会过滤掉嵌套 Gradle 构建的耗时和缓存统计。
+          grep -E '^BUILD SUCCESSFUL in |^[0-9]+ actionable tasks:' "$RUNNER_TEMP/ios-build.log" || true
+      - name: 在 iPhone 模拟器上测试登录和课表
+        shell: bash
+        env:
+          DEVICE_ID: ${{ steps.build.outputs.device }}
+        run: |
+          set -o pipefail
+          # 同一 Runner 上复用上一步的模拟器和编译产物，测试阶段才启动 Mock 后端。
+          python3 .github/mock-test/run.py ios --action test-without-building \
+            --destination "id=$DEVICE_ID" --derived-data "$RUNNER_TEMP/DerivedData" 2>&1 \
+            | tee "$RUNNER_TEMP/ios-test.log" | xcbeautify --quiet --is-ci
+      - name: 保存 iOS 构建与测试原始日志
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-simulator-logs
+          path: |
+            ${{ runner.temp }}/ios-build.log
+            ${{ runner.temp }}/ios-test.log
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
