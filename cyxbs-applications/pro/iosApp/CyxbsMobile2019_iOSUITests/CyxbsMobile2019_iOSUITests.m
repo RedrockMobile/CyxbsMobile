@@ -18,8 +18,9 @@
 - (void)testLoginAndBrowseCourses {
     self.continueAfterFailure = NO;
     NSDictionary<NSString *, NSString *> *environment = NSProcessInfo.processInfo.environment;
-    NSString *baseURL = environment[@"CYXBS_MOCK_TEST_BASE_URL"];
-    NSString *studentNumber = environment[@"CYXBS_MOCK_TEST_STUDENT"];
+    // 本地由启动脚本传入随机端口和 fixture 学号，Cloud 默认使用回环服务和固定测试学号。
+    NSString *baseURL = environment[@"CYXBS_MOCK_TEST_BASE_URL"] ?: @"http://127.0.0.1:8765";
+    NSString *studentNumber = environment[@"CYXBS_MOCK_TEST_STUDENT"] ?: @"2099210001";
     XCTAssertTrue(baseURL.length > 0, @"请通过 ci/mock-test/run.py 启动临时后端");
     XCTAssertTrue(studentNumber.length > 0);
 

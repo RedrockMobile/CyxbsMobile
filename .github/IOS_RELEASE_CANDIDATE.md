@@ -7,10 +7,11 @@
 ## 首次配置
 
 1. 在正式 iOS 项目的 Xcode Cloud 建立候选 workflow，为 `develop` 和 `release-test` 开启手动启动。添加两个动作：`CyxbsMockTests` 的 iOS 模拟器 Test action 设为 Required to Pass，`CyxbsMobile2019_iOS` 的 iOS Archive action 选择 **TestFlight and App Store**。关闭该 workflow 的 TestFlight 分发 post-action，由 GitHub 在所选平台的检查通过后分发。
-2. 在 Cloud workflow 设置 `CYXBS_MOCK_TEST_BASE_URL=http://127.0.0.1:8765` 和 `CYXBS_MOCK_TEST_STUDENT=2099210001`，Cloud 会把它们传给 XCTest。
-3. 在 App Store Connect 的正式应用下选择一个内部测试组，关闭该组自动接收所有构建。将组 ID 和 Cloud workflow ID 分别填入 GitHub 仓库变量 `CYXBS_TESTFLIGHT_BETA_GROUP_ID` 和 `CYXBS_XCODE_CLOUD_CANDIDATE_WORKFLOW_ID`。
-4. 在 GitHub 配置有提审权限的 App Store Connect 团队 API 密钥，设置 Actions Secrets `XCODE_CLOUD_KEY_ID`、`XCODE_CLOUD_ISSUER_ID` 与 `XCODE_CLOUD_PRIVATE_KEY`。私钥值取下载的完整 `.p8` 文件内容。
-5. 真正的发版 PR 跑通一次后，在 `release` 的分支保护中把 `check_ios_test` 和 `distribute_ios_testflight` 加为必需检查。
+2. 在 App Store Connect 的正式应用下选择一个内部测试组，关闭该组自动接收所有构建。将组 ID 和 Cloud workflow ID 分别填入 GitHub 仓库变量 `CYXBS_TESTFLIGHT_BETA_GROUP_ID` 和 `CYXBS_XCODE_CLOUD_CANDIDATE_WORKFLOW_ID`。
+3. 请 App Store Connect 的账户持有人（Account Holder）或管理员（Admin）创建团队 API 密钥，密钥权限选 App 管理（App Manager）。在 GitHub 设置 Actions Secrets `XCODE_CLOUD_KEY_ID`、`XCODE_CLOUD_ISSUER_ID` 与 `XCODE_CLOUD_PRIVATE_KEY`。私钥值取下载的完整 `.p8` 文件内容。
+4. 真正的发版 PR 跑通一次后，在 `release` 的分支保护中把 `check_ios_test` 和 `distribute_ios_testflight` 加为必需检查。
+
+Cloud 模拟器测试默认使用 `http://127.0.0.1:8765` 和测试学号 `2099210001`，无需在 workflow 添加这两个环境变量。本地运行 `ci/mock-test/run.py` 时，脚本会分配临时端口并从共用课表数据读取学号，再把两者传给 XCTest。
 
 发版前将 iOS 工程的 App 和 Widget 的 `MARKETING_VERSION` 都更新为 PR 标题对应的版本号。GitHub 会在启动 Cloud 前核对这两个版本号，构建号由 Cloud 递增。
 

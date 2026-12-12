@@ -8,8 +8,8 @@ if [ "${CI_XCODE_SCHEME:-}" != "CyxbsMockTests" ] ||
 fi
 
 scripts_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-# Cloud 会把自定义变量转发给 XCTest，脚本直接使用 workflow 中配置的变量名。
-base_url=${CYXBS_MOCK_TEST_BASE_URL:?请在课表测试 workflow 中设置测试后端地址}
+# 默认地址与 XCTest 一致，Cloud 无需配置环境变量。
+base_url=${CYXBS_MOCK_TEST_BASE_URL:-http://127.0.0.1:8765}
 case "$base_url" in
   http://127.0.0.1:[0-9]*) port=${base_url#http://127.0.0.1:} ;;
   *) echo 'error: 课表测试后端地址必须是带端口的 HTTP 回环地址。' >&2; exit 1 ;;
