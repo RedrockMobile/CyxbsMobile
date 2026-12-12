@@ -67,6 +67,10 @@ PR 检查失败时不会提交版本文件。合并后的核心步骤失败会�
 
 日常和发版 PR 共用同一套双端测试。两端都使用同一份模拟数据登录，查看整学期和第 1、2、6、7 周的课表，再打开课程详情。详见 [README 中的测试流程和本地复现命令](README.md#双端自动化测试)。
 
+Android 正式签名构建只缓存下载的依赖和 Gradle 发行包。每次构建都会重新生成签名配置，`secret.gradle`、`secret.json` 和密钥文件均不进入 GitHub 缓存。
+
+iOS 模拟器的构建和测试日志在 Actions 的 **Artifacts → ios-simulator-logs** 中保留 7 天。正式归档由 Xcode Cloud 执行，GitHub 每 30 秒查询一次，只在状态变化时打印进度。归档的详细日志请在 Xcode Cloud 中查看。
+
 下表和发布步骤中的脚本路径均相对于 [scripts](scripts) 目录。
 
 | Job | 调用与通过条件 |

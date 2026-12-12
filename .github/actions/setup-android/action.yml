@@ -11,3 +11,18 @@ runs:
       with:
         python-version: '3.11'
     - uses: gradle/actions/setup-gradle@v6
+      with:
+        # 日常 PR 复用构建结果，跳过包含测试签名配置的 Groovy 脚本缓存。
+        cache-read-only: false
+        gradle-home-cache-excludes: caches/*/groovy-dsl
+        # 正式签名构建关闭自动缓存，下方只保存下载的依赖和 Gradle 发行包。
+        cache-disabled: ${{ github.base_ref == 'release' }}
+    - name: 复用 Android 发版依赖和 Gradle 发行包
+      if: github.base_ref == 'release'
+      uses: actions/cache@v5
+      with:
+        # 排除工作区签名文件、编译后的脚本和可能含正式配置的任务输出。
+        path: |
+          ~/.gradle/caches/modules-2
+          ~/.gradle/wrapper/dists
+        key: android-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}

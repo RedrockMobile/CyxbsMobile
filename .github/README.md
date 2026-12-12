@@ -105,6 +105,16 @@ flowchart TD
 
 iOS 构建和测试在同一个 `simulator` 任务中依次执行，日志可以分别展开。第一步用 `build-for-testing` 编译 Release 应用和 UI 测试包。构建成功后，第二步才启动 Mock 后端，用 `test-without-building` 在同一台模拟器上运行已编译的用例。
 
+日常和发版 PR 的 iOS 控制台显示警告、错误和用例结果。到 Actions 运行页的 **Artifacts → ios-simulator-logs** 下载构建和测试原始日志，保留 7 天。构建失败时只会有已生成的日志。`ios-build.log` 包含 Xcode 构建耗时统计，控制台也会显示 Gradle 总耗时和任务缓存命中数。
+
+同一 PR 后续提交或重跑时可以复用 GitHub Actions 缓存。其他 PR 无法读取该 PR 写入的缓存。
+
+| 构建任务 | 缓存范围 |
+| --- | --- |
+| Android 日常 PR 的 `test` 和 `pro` 构建 | Gradle 依赖和构建结果，跳过 Groovy 脚本缓存 |
+| Android 发版 PR 的 `build_release` | 仅下载的依赖和 Gradle 发行包，排除签名文件、编译脚本和任务输出 |
+| 日常和发版 PR 的 iOS 模拟器构建 | Gradle 依赖和构建结果，以及 `~/.konan/dependencies` 下的 LLVM 和 libffi |
+
 发版 PR 只构建一次 `pro`。模拟器、内部群测试和合入后发布共用同一份 ARM64 正式包。独立的 UI 测试 APK 只负责运行用例，与正式包使用同一签名。[校验脚本](scripts/android/verify_test_apks.py) 会先核对版本、来源提交、文案和两个 APK 的 SHA256。若测试附件已过期，请重跑 `build_release` 和下游检查。
 
 | 工作流 | 测试任务 | 发版 PR 对应的检查 |

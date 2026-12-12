@@ -91,6 +91,7 @@ async function startBuild(expectedSha) {
 async function waitForBuild(runId, expectedSha) {
   const path = `/v1/ciBuildRuns/${encodeURIComponent(runId)}`;
   const deadline = Date.now() + 90 * 60_000;
+  let previousProgress;
   while (Date.now() < deadline) {
     const { data: run } = await request(path);
     const { attributes } = run;
@@ -111,7 +112,11 @@ async function waitForBuild(runId, expectedSha) {
         `## iOS 正式归档通过\n\n${message}\n\n提交 \`${expectedSha}\` · [App Store Connect](https://appstoreconnect.apple.com/apps)\n`);
       return;
     }
-    console.log(`${label} 当前状态为 ${attributes.executionProgress}，30 秒后复查。`);
+    // 保持原轮询频率，仅在状态变化时记录，避免长时间归档刷屏。
+    if (attributes.executionProgress !== previousProgress) {
+      previousProgress = attributes.executionProgress;
+      console.log(`${label} 当前状态为 ${previousProgress}，每 30 秒复查一次。`);
+    }
     await sleep(30_000);
   }
   throw new Error(`等待 Xcode Cloud 构建 ${runId} 超过 90 分钟。`);
@@ -125,6 +130,7 @@ async function waitForUploadedBuild(runId, version) {
   });
   const path = `/v1/ciBuildRuns/${encodeURIComponent(runId)}/builds?${query}`;
   const deadline = Date.now() + 30 * 60_000;
+  let previousState;
   while (Date.now() < deadline) {
     const { data: builds, included } = await request(path);
     if (builds.length > 1) throw new Error('本次 Cloud 运行关联了多个 iOS Build，无法唯一确定候选包。');
@@ -141,7 +147,12 @@ async function waitForUploadedBuild(runId, version) {
       }
       return build;
     }
-    console.log(`等待 Apple 处理 Cloud 运行 ${runId} 的归档，30 秒后复查。`);
+    // Apple 创建 Build 记录和完成处理是两个阶段，分别提示一次。
+    const state = build ? 'Apple 正在处理归档' : '等待 Apple 创建 Build';
+    if (state !== previousState) {
+      previousState = state;
+      console.log(`Xcode Cloud ${runId}：${state}，每 30 秒复查一次。`);
+    }
     await sleep(30_000);
   }
   throw new Error(`Apple 未在 30 分钟内处理好 Cloud 运行 ${runId} 的 iOS Build。`);

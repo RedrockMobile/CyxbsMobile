@@ -15,11 +15,6 @@ FIELDS = (
 )
 
 
-def groovy_string(value):
-    """生成 Groovy 单引号字符串，避免密码中的引号、反斜杠和美元符被解释。"""
-    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
-
-
 def create_secret(signing):
     """从仓库根目录生成构建文件。日常模拟器仅用测试证书，不读取线上凭据。"""
     directory = Path("build-logic/secret")
@@ -52,13 +47,13 @@ def create_secret(signing):
         "manifestPlaceholders": {"amap_apikey": json.dumps(sdk.get("AMAP_APIKEY", ""))},
         "sign": signing_values,
     }
-    lines = ["ext.secret = ["]
-    for group, entries in values.items():
-        lines.append(f"  {group}: [")
-        lines.extend(f"    {key}: {groovy_string(value)}," for key, value in entries.items())
-        lines.append("  ],")
-    lines.append("]")
-    (directory / "secret.gradle").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # Gradle 会缓存编译后的 Groovy 脚本。签名密码只放在工作区，运行时从脚本同目录读取。
+    (directory / "secret.json").write_text(json.dumps(values), encoding="utf-8")
+    (directory / "secret.gradle").write_text(
+        "def config = new File(buildscript.sourceFile.parentFile, 'secret.json')\n"
+        "ext.secret = new groovy.json.JsonSlurper().parse(config, 'UTF-8')\n",
+        encoding="utf-8",
+    )
 
 
 if __name__ == "__main__":
