@@ -59,7 +59,6 @@
 		14E7E4B327F57FC800B67469 /* FeedBackSelectView.m in Sources */ = {isa = PBXBuildFile; fileRef = 14E7E4AF27F57FC800B67469 /* FeedBackSelectView.m */; };
 		14E7E4C127F5800100B67469 /* UICollectionView+ElementKindSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14E7E4C027F5800100B67469 /* UICollectionView+ElementKindSection.swift */; };
 		14F6F4FB2AFB8171007C7CA6 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6F4CE2AFB8171007C7CA6 /* AppDelegate.swift */; };
-		E7A200000000000000000001 /* IOSCrashSourceLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A200000000000000000002 /* IOSCrashSourceLines.swift */; };
 		14F6F4FD2AFB81B9007C7CA6 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 14F6F4FC2AFB81B9007C7CA6 /* LaunchScreen.storyboard */; };
 		14F6F4FF2AFB8C7D007C7CA6 /* 掌上重邮用户协议.md in Resources */ = {isa = PBXBuildFile; fileRef = 14F6F4FE2AFB8C7D007C7CA6 /* 掌上重邮用户协议.md */; };
 		14F6F5462AFB8CDA007C7CA6 /* SearchStudentModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6F5032AFB8CDA007C7CA6 /* SearchStudentModel.swift */; };
@@ -644,7 +643,6 @@
 		14E7E4B127F57FC800B67469 /* FeedBackSelectView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = FeedBackSelectView.h; sourceTree = "<group>"; };
 		14E7E4C027F5800100B67469 /* UICollectionView+ElementKindSection.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "UICollectionView+ElementKindSection.swift"; sourceTree = "<group>"; };
 		14F6F4CE2AFB8171007C7CA6 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
-		E7A200000000000000000002 /* IOSCrashSourceLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCrashSourceLines.swift; sourceTree = "<group>"; };
 		14F6F4FC2AFB81B9007C7CA6 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		14F6F4FE2AFB8C7D007C7CA6 /* 掌上重邮用户协议.md */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = net.daringfireball.markdown; name = "掌上重邮用户协议.md"; path = "CyxbsMobile2019_iOS/掌上重邮用户协议.md"; sourceTree = "<group>"; };
 		14F6F5032AFB8CDA007C7CA6 /* SearchStudentModel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SearchStudentModel.swift; sourceTree = "<group>"; };
@@ -2934,7 +2932,6 @@
 			isa = PBXGroup;
 			children = (
 				14F6F4CE2AFB8171007C7CA6 /* AppDelegate.swift */,
-				E7A200000000000000000002 /* IOSCrashSourceLines.swift */,
 				E7A100000000000000000002 /* SceneDelegate.swift */,
 				E700D9635952CDA117A0EDEC /* KmpInterfaceImpl.swift */,
 				14F6F5002AFB8CDA007C7CA6 /* Curriculum */,
@@ -6006,7 +6003,6 @@
 				73AAA1CB26C918250084E44D /* DetailsTaskModel.m in Sources */,
 				B0F71C912ABC71B200F8B1AC /* ExpressDetailModel.m in Sources */,
 				14F6F4FB2AFB8171007C7CA6 /* AppDelegate.swift in Sources */,
-				E7A200000000000000000001 /* IOSCrashSourceLines.swift in Sources */,
 				E7A100000000000000000001 /* SceneDelegate.swift in Sources */,
 				D0101D572433C885004337ED /* NSLayoutConstraint+SDMask.m in Sources */,
 				18CDF4BB257F8DBD006E8E5C /* ResetPwdViewController.m in Sources */,
@@ -6342,6 +6338,8 @@
 				CODE_SIGN_ENTITLEMENTS = "CyxbsMobile2019_iOS/掌上重邮.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3;
+				/* 正式包启用符号剥离，源码行号表继续从单独生成的 dSYM 读取。 */
+				DEPLOYMENT_POSTPROCESSING = YES;
 				DEVELOPMENT_TEAM = 3M9757C25S;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				EXCLUDED_ARCHS = "";
@@ -6403,6 +6401,10 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.mredrock.cyxbs;
 				PRODUCT_NAME = "掌上重邮";
 				PROVISIONING_PROFILE_SPECIFIER = "";
+				/* 只剥离主程序的本地符号，保留原生接口使用的导出符号。 */
+				STRIP_INSTALLED_PRODUCT = YES;
+				STRIP_STYLE = "non-global";
+				STRIP_SWIFT_SYMBOLS = NO;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;

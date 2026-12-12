@@ -1,9 +1,12 @@
 package com.cyxbs.components.base.crash
 
 import com.cyxbs.components.init.appContext
+import com.g985892345.provider.api.annotation.ImplProvider
 import java.io.DataInputStream
 import java.io.InputStream
 import java.util.zip.GZIPInputStream
+
+private const val R8_MAP_PREFIX = "r8-map-id-"
 
 // 调试包没有映射。首次展示混淆堆栈时才读取，读取失败仍能显示报告本身。
 private val androidCrashLines by lazy {
@@ -12,9 +15,31 @@ private val androidCrashLines by lazy {
   }.getOrNull()
 }
 
-/** 只有报告的 R8 构建 ID 和包内映射相符时，才返回可直接定位的源码位置。 */
-internal actual fun resolveAndroidCrashLine(mapId: String, owner: String, method: String, line: Int): String? =
-  androidCrashLines?.resolve(mapId, owner, method, line)
+/** 使用 Android 包内的 R8 映射补齐源码位置，构建 ID 不匹配时保留简写帧。 */
+@ImplProvider(clazz = CrashStackFormatter::class)
+internal object AndroidCrashStackFormatter : CrashStackFormatter {
+  /** 仅处理堆栈预览；遇到混淆帧时再读取映射资源。 */
+  override fun format(stack: String, fromSavedReport: Boolean): String = formatAndroidCrashStack(stack)
+}
+
+/** 隐藏 R8/D8 的位置占位符，使用 [resolveLocation] 找到源码时在下一行显示文件和行号。 */
+internal fun formatAndroidCrashStack(
+  stack: String,
+  resolveLocation: (mapId: String, owner: String, method: String, line: Int) -> String? = { mapId, owner, method, line ->
+    androidCrashLines?.resolve(mapId, owner, method, line)
+  },
+): String = formatJvmCrashStack(stack) { owner, method, location ->
+  val file = location.substringBeforeLast(':')
+  when {
+    file.startsWith(R8_MAP_PREFIX) -> {
+      val line = location.substringAfterLast(':', "").toIntOrNull()
+      val source = line?.let { resolveLocation(file.removePrefix(R8_MAP_PREFIX), owner, method, it) }
+      if (source == null) "(...)" else "(...)\n  ↳ $source"
+    }
+    file.startsWith("R8$$") || file.startsWith("D8$$") -> "(...)"
+    else -> null
+  }
+}
 
 /** 保存解压后的列数据和方法索引，查行号时只读取对应方法的区间。 */
 internal class AndroidCrashLines private constructor(

@@ -42,8 +42,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.cyxbs.components.config.Platform
-import com.cyxbs.components.config.appPlatform
 import com.cyxbs.components.config.compose.theme.LocalAppColors
 import com.cyxbs.components.config.compose.theme.LocalAppDark
 import com.cyxbs.components.utils.extensions.toast
@@ -58,7 +56,7 @@ internal fun CrashReportContent(
   copyText: (String, (Boolean) -> Unit) -> Unit = Clipboard::copy,
 ) {
   val colors = LocalAppColors.current
-  val preview = remember(report) { crashReportPreview(report, appPlatform) }
+  val preview = remember(report) { crashReportPreview(report) }
   val background = if (LocalAppDark.current) Color(0xFF2C2C2C) else Color.White
   Box(Modifier.size(320.dp, 500.dp).clip(RoundedCornerShape(16.dp)).background(background)) {
     // 原布局给正文预留 64dp，按钮底边距 30dp；正文再按自身边距排版。
@@ -82,7 +80,7 @@ internal fun CrashReportContent(
     Box(Modifier.align(Alignment.BottomCenter).height(30.dp), contentAlignment = Alignment.Center) {
       val feedback = buildAnnotatedString {
         withStyle(SpanStyle(color = Color(0xFFABBCDB))) {
-          append(if (appPlatform == Platform.Web || appPlatform == Platform.Desktop) "点击复制QQ反馈群：" else "点击跳转QQ反馈群：")
+          append(Jump2QQHelper.feedbackActionLabel)
         }
         withStyle(SpanStyle(color = Color(0xFF0BCCF0))) { append(Jump2QQHelper.FEED_BACK_QQ_GROUP) }
       }
