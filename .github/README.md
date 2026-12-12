@@ -31,7 +31,7 @@ flowchart LR
 ```mermaid
 flowchart TD
     PR["日常 PR 或手动运行"] --> APK["Android test Release<br/>ARM64 真机包"]
-    PR --> ANDROID["Android pro Release<br/>x86_64 模拟器"]
+    PR --> ANDROID["Android pro ARM64 Release<br/>16 KB 模拟器"]
     PR --> IOS["iOS Release<br/>iPhone 模拟器"]
     APK --> UPLOAD["上传下载包，保留 15 天"]
     ANDROID --> UPDATE["检查线上更新弹窗和下载地址"]
@@ -43,7 +43,7 @@ flowchart TD
     RESULT --> LARK["飞书通知结果及可用的下载链接"]
 ```
 
-三个任务在 GitHub Actions 上并发执行。成员可以从飞书消息或 Actions 运行页的 **Artifacts → CyxbsMobile-test** 下载真机包。日常 CI 用同一份测试证书签名 `pro` 模拟器包和独立测试 APK。这两个包只在模拟器上运行，不会上传。
+三个任务在 GitHub Actions 上并发执行。成员可以从飞书消息或 Actions 运行页的 **Artifacts → CyxbsMobile-test** 下载真机包。日常 CI 用同一份测试证书签名 `pro` ARM64 包和独立测试 APK。这两个包只在模拟器上运行，不会上传。
 
 任一任务失败或意外跳过，`pr_checks` 就会失败。飞书的开始通知和结果通知都不计入检查。要让失败的检查阻止合入，请在目标分支的保护规则中将 `pr_checks` 设为必需检查。
 
@@ -55,12 +55,9 @@ flowchart TD
     SOURCE --> GATE["check_source<br/>只允许 develop 合入"]
     SOURCE --> NOTES["校验标题和所选平台的文案"]
     NOTES -->|含 Android| VERSION["检查线上版本"]
-    VERSION --> ARM["ARM64 正式包"]
-    VERSION --> X86["x86_64 模拟器包和测试 APK"]
-    ARM --> BOTH["确认两种构建都成功"]
-    X86 --> BOTH
-    BOTH --> FILES["校验正式 APK 和 mapping"]
-    BOTH --> AT["Android 更新和课表测试"]
+    VERSION --> ARM["构建 ARM64 正式包和同签名的 UI 测试 APK"]
+    ARM --> FILES["校验正式 APK 和 mapping"]
+    ARM --> AT["Android 更新和课表测试"]
     NOTES -->|含 iOS| IT["iOS 登录和课表测试"]
     FILES --> CHECK{"所选平台检查通过？"}
     AT --> CHECK
@@ -101,14 +98,14 @@ flowchart TD
 
 | 平台 | 运行环境 | 测试步骤 |
 | --- | --- | --- |
-| Android | Ubuntu，最新稳定 Android API 的 Google APIs x86_64 镜像 | 先用真实接口检查更新，再通过 [UI Automator](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/CourseFlowTest.kt) 操作登录页和课表 |
+| Android | Ubuntu，Medium Phone（1080×2400，420 dpi），Google APIs 16 KB x86_64 镜像 | 先用真实接口检查更新，再通过 [UI Automator](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/CourseFlowTest.kt) 操作登录页和课表 |
 | iOS | GitHub macOS，正式工程的 `CyxbsMockTests` Scheme | 在新建的 iPhone 模拟器上通过 [XCUITest](../cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOSUITests/) 操作登录页和课表 |
 
 两端都会查看整学期和第 1、2、6、7 周的课表，并打开课程详情。模拟器测试无需 Apple API 密钥，也不占用 Xcode Cloud 构建额度。
 
 iOS 构建和测试在同一个 `simulator` 任务中依次执行，日志可以分别展开。第一步用 `build-for-testing` 编译 Release 应用和 UI 测试包。构建成功后，第二步才启动 Mock 后端，用 `test-without-building` 在同一台模拟器上运行已编译的用例。
 
-发版 PR 会复用本次构建的 x86_64 应用和同签名的测试 APK。[校验脚本](scripts/android/verify_test_apks.py) 会先核对版本、来源提交、文案和两个 APK 的 SHA256。如果产物已过期，请先重跑 x86_64 构建。
+发版 PR 只构建一次 `pro`。模拟器、内部群测试和合入后发布共用同一份 ARM64 正式包。独立的 UI 测试 APK 只负责运行用例，与正式包使用同一签名。[校验脚本](scripts/android/verify_test_apks.py) 会先核对版本、来源提交、文案和两个 APK 的 SHA256。若测试附件已过期，请重跑 `build_release` 和下游检查。
 
 | 工作流 | 测试任务 | 发版 PR 对应的检查 |
 | --- | --- | --- |
@@ -120,23 +117,25 @@ iOS 构建和测试在同一个 `simulator` 任务中依次执行，日志可以
 
 [检测脚本](scripts/android/verify_update_dialog.py) 会读取官网的更新信息。即使候选包版本更高，弹窗也应显示官网当前的版本名和完整文案。脚本点击“立即更新”后，在 30 秒内核对前台浏览器的完整地址，再读取前 4 个字节确认 APK 文件头。它不会安装线上旧版本。
 
-Actions 摘要会显示本次模拟器的 API 版本。如果稳定通道查询失败，或最新正式 API 缺少对应镜像，任务会停止。
+CI 在最新稳定 Android 主版本中，选择同时提供 SDK 和 `google_apis_ps16k` x86_64 镜像的最高小版本，并在 Actions 摘要中显示所选 API。若该主版本没有对应镜像，检查会失败。
 
-本地已有签名配置时，可用 `./gradlew :cyxbs-applications:pro:assembleRelease -Pcyxbs.ciReleaseX86_64=true --no-configuration-cache` 构建模拟器包。
+模拟器通过转译运行 ARM64 应用。CI 在安装前核对页大小为 16384 字节，系统支持 `arm64-v8a`，安装后再核对应用实际选用的 ABI。转译测试不能覆盖 ARM64 真机的全部行为。
 
-在仓库根目录执行以下命令。`ANDROID_SERIAL` 是指定目标模拟器的环境变量，可通过 `adb devices` 查看设备编号。以下示例在 Apple Silicon 的 ARM 模拟器上使用 ARM64 正式包。先将解压后的安装包扩展名改为小写 `.apk`，以便 adb 识别。使用 x86_64 模拟器时，换成对应的 APK 并省略 `--abi arm64-v8a`。
+本地已有签名配置时，可用 `./gradlew :cyxbs-applications:pro:assembleRelease --no-configuration-cache` 构建 ARM64 包。
+
+在仓库根目录执行以下命令。`ANDROID_SERIAL` 是指定目标模拟器的环境变量，可通过 `adb devices` 查看设备编号。先将解压后的安装包扩展名改为小写 `.apk`，以便 adb 识别。只复现页面操作时可以省略 `--require-16kb`，使用普通 ARM64 模拟器。
 
 ```sh
 ANDROID_SERIAL=emulator-5556 PATH="$HOME/Library/Android/sdk/platform-tools:$PATH" \
   python3 .github/scripts/android/verify_update_dialog.py \
-  --apk /path/to/CyxbsMobile-vX.Y.Z-code.apk --abi arm64-v8a
+  --apk /path/to/CyxbsMobile-vX.Y.Z-code.apk --require-16kb
 ```
 
-用发版 CI 的 x86_64 产物复现课表测试时，解压后传入同一次构建的两个 APK。脚本会清空目标模拟器上掌上重邮的应用数据，请使用测试模拟器。
+复现课表测试时，从同一次发版 CI 下载正式包和 UI 测试附件，解压后传入两个 APK。脚本会清空目标模拟器上掌上重邮的应用数据，请使用测试模拟器。
 
 ```sh
 ANDROID_SERIAL=emulator-5556 python3 .github/mock-test/run.py android \
-  --app-apk /path/to/CyxbsMobile-vX.Y.Z-code-x86_64.Apk --test-apk /path/to/course-mock-test.apk
+  --app-apk /path/to/CyxbsMobile-vX.Y.Z-code.Apk --test-apk /path/to/course-mock-test.apk
 ```
 
 </details>

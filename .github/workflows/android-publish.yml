@@ -133,12 +133,11 @@ jobs:
           if run['status'] != 'completed' or run['conclusion'] != 'success':
               raise SystemExit('对应 PR 的最新发版检查尚未全部成功，不能发布候选产物')
           required = {'check_source', 'check_title', 'check_notes', 'check_version',
-                      'build_release', 'build_release (arm64-v8a)', 'build_release (x86_64)',
-                      'check_artifact', 'check_update_dialog'}
+                      'build_release', 'check_artifact', 'check_update_dialog'}
           jobs = {job['name']: job['conclusion'] for job in
                   json.loads((temp / 'candidate-jobs.json').read_text())['jobs']}
           if any(jobs.get(name) != 'success' for name in required):
-              raise SystemExit('候选产物所在 CI 的必需检查或两个 ABI 构建未全部成功')
+              raise SystemExit('候选产物所在 CI 的必需检查未全部成功')
           # 标题已包含构建号，只匹配这次发版所选的正式 APK。
           apk_name = f"CyxbsMobile-{os.environ['RELEASE_TAG']}.Apk"
           artifacts = json.loads((temp / 'artifacts.json').read_text())['artifacts']

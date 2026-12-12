@@ -36,7 +36,7 @@ android {
       )
 
       ndk {
-        abiFilters += Config.releaseAbiFilters(project)
+        abiFilters += Config.releaseAbiFilters
       }
     }
     debug {

@@ -40,12 +40,9 @@ PR 标题填写版本号、构建号和可选的平台后缀。发 Android 时�
 flowchart TD
     PR["向 release 发起 PR"] --> CHECK["检查来源、标题和发版文案"]
     CHECK -->|含 Android| VERSION["检查 Android 线上版本"]
-    VERSION --> ARM["ARM64 正式包"]
-    VERSION --> X86["x86_64 模拟器包和测试 APK"]
-    ARM --> BOTH["确认两种构建都成功"]
-    X86 --> BOTH
-    BOTH --> APK["校验正式 APK 和 mapping"]
-    BOTH --> ANDROID["Android 更新弹窗、下载、登录和课表测试"]
+    VERSION --> ARM["构建 ARM64 正式包和同签名的 UI 测试 APK"]
+    ARM --> APK["校验正式 APK 和 mapping"]
+    ARM --> ANDROID["Android 更新弹窗、下载、登录和课表测试"]
     CHECK -->|含 iOS| IOS["iOS 模拟器登录和课表测试"]
     ANDROID --> DONE{"所选平台的检查全部通过？"}
     APK --> DONE
@@ -78,10 +75,10 @@ PR 检查失败时不会提交版本文件。合并后的核心步骤失败会�
 | `check_source` | release 的必需检查。只有来源检查通过的 `develop` PR 可以合入。 |
 | `check_title` | 接受 `vX.Y.Z-N`、`vX.Y.Z-N-android` 或 `vX.Y.Z-N-ios`，`N` 是正整数构建号。 |
 | `check_notes` | 拆出所选平台的更新文案，各自去掉首尾空白后为 30～4000 个字符。 |
-| `check_version` | `release/prepare_candidate.sh` 调用 `release/version.py online` 无令牌读取 `https://app.redrock.team/cyxbsAppUpdate.json`，再调用 `prepare`。线上 `version_code` 必须是正整数；候选 `versionCode = 线上 code + 1`，且不能达到 Android 版本号上限。若线上 `version_name` 是合法 `X.Y.Z`，PR 标题版本必须严格更高；若线上名字非法，发出警告并允许以 PR 标题覆盖。`gradle.properties` 中两个版本键必须各出现一次，但**不比较 develop 当前的数值**。检查通过后输出线上快照、候选元数据和 release 基线供两个构建 job 共用。 |
-| `build_release` | 两种架构共用版本快照和 PR 文案。两次构建都成功后，`build_release_result` 才会将 `build_release` 标为通过。正式发布只使用 ARM64 APK 和对应的 mapping。 |
+| `check_version` | `release/prepare_candidate.sh` 调用 `release/version.py online` 无令牌读取 `https://app.redrock.team/cyxbsAppUpdate.json`，再调用 `prepare`。线上 `version_code` 必须是正整数；候选 `versionCode = 线上 code + 1`，且不能达到 Android 版本号上限。若线上 `version_name` 是合法 `X.Y.Z`，PR 标题版本必须严格更高；若线上名字非法，发出警告并允许以 PR 标题覆盖。`gradle.properties` 中两个版本键必须各出现一次，但**不比较 develop 当前的数值**。检查通过后输出线上快照、候选元数据和 release 基线供候选包构建使用。 |
+| `build_release` | 通过 `channelRelease` 生成 ARM64 正式包和 mapping，再单独编译同签名的 UI 测试 APK。产物校验和模拟器测试并行使用同一份正式包。 |
 | `check_artifact` | `release/verify.py artifact` 要求候选版本名、code、tag 和 PR head SHA 匹配；APK 与 mapping 存在、非空且 SHA256 正确；APK 中的原生 `.so` 只能是 `arm64-v8a`。 |
-| `android_test` → `check_update_dialog` | 复用本次构建的 x86_64 应用和测试 APK。先通过真实接口核对更新弹窗和下载地址，再清空应用数据，用 UI Automator 测试登录和课表。两步都成功才通过。 |
+| `android_test` → `check_update_dialog` | 在 16 KB 模拟器上通过转译运行 ARM64 正式包。先通过真实接口核对更新弹窗和下载地址，再清空应用数据，用 UI Automator 测试登录和课表。两步都成功才通过。 |
 | `ios_test` → `check_ios_test` | GitHub 的 macOS 运行器使用正式工程的 `CyxbsMockTests` Scheme，在 iPhone 模拟器上运行 Release 版 XCUITest，验证登录和课表。 |
 | `archive_ios` | 所选平台的检查全部成功后，触发并等待 Cloud 正式归档，核对来源提交和归档结果。 |
 | `distribute_ios_testflight` | 使用该归档的 Build ID 分发给指定的内部组，并保存提审清单。 |
@@ -95,7 +92,7 @@ CI 完成后，PR 下的 **发版候选确认** 评论显示发版 PR 标题、�
 
 - `CyxbsMobile-vX.Y.Z-code.Apk`：ARM64 正式安装包，内部群测试使用这项。
 - `proguardMapping-vX.Y.Z-code.txt`：ARM64 对应的混淆文件，同时保存 CI 发布校验信息（版本号、文案、来源提交和 SHA256），不另设下载项。
-- `CyxbsMobile-vX.Y.Z-code-x86_64.Apk`：模拟器测试包及其校验信息，保留一天，不用于内部群安装测试。
+- `android-ui-test-vX.Y.Z-code`：独立的 UI 测试 APK 及校验信息，保留一天，不含正式应用。
 
 GitHub Actions 会把每个下载项分别包装成 ZIP，下载后解压即可获得文件。GitHub Release 的 APK 与 mapping 则是可以分别下载的原始附件。
 
@@ -127,7 +124,7 @@ GitHub Actions 会把每个下载项分别包装成 ZIP，下载后解压即可�
 
 合并产生的 `release` push 触发 [Android Release Publish](workflows/android-publish.yml)。专用 App 自己推送的正式版本与下一版本提交不会重复触发发布。发布步骤按下列顺序执行：
 
-1. **找回并复核候选产物。**按合并提交找到唯一的 `develop → release` PR，再按 PR head SHA 定位最新候选工作流，在该次运行中分别找回唯一、版本标题匹配且尚未过期的 ARM64 APK 和同版本 mapping 两个 artifact，并恢复到同一个目录。其来源必须是 PR 工作流，七项必需检查及两个 ABI 构建全部成功；发布不读取 x86_64 临时产物。产物展示名不再携带 SHA，包内的来源 SHA 仍由 `release/verify.py merge` 核对，同时继续核对 APK、mapping、PR 标题和正文、仓库与分支、合并提交的两个父节点，以及候选版本相对线上快照的递进关系。
+1. **找回并复核候选产物。**按合并提交找到唯一的 `develop → release` PR，再按 PR head SHA 定位最新候选工作流，在该次运行中分别找回唯一、版本标题匹配且尚未过期的 ARM64 APK 和同版本 mapping 两个 artifact，并恢复到同一个目录。其来源必须是 PR 工作流，七项必需检查必须全部成功。发布只使用通过测试的 ARM64 包和对应的 mapping。产物展示名不再携带 SHA，包内的来源 SHA 仍由 `release/verify.py merge` 核对，同时继续核对 APK、mapping、PR 标题和正文、仓库与分支、合并提交的两个父节点，以及候选版本相对线上快照的递进关系。
 2. **第一次提交：正式发布版本。**`release/version.py prepare` 用保存的快照和 PR 文案回写 `gradle.properties`、`build-logic/release-notes.txt`，结果必须与候选元数据一致。由专用 App 提交到 `release`，例如 `:bookmark: 发布7.1.1版本（versionCode 95）`。重跑时 `release/verify.py commit` 核对父提交、标题、版本与文案后复用，不再生成另一份正式版本提交。
 3. **发布掌邮官网。**`android/publish/update_service.py` 读取候选 artifact 里的**同一份 arm64 `.Apk`**；为兼容既有官网上传接口，multipart 文件名仍使用小写 `.apk`，文件内容不变，也不会另建一份 APK。上传前，公开版本 JSON 必须仍与候选检查时保存的线上 code/name 一致，且本次 code 恰好连续；上传后重新下载校验 SHA256，再写入 `apk_url`、`update_content`、`version_code`、`version_name`。`RELEASE_TOKEN` 只用于上传和写入。若失败重跑时线上已是同一 code，只有版本名、文案和 APK 内容也完全一致才视为已完成。
 4. **创建 GitHub Release。**标题和 tag 都为 `vX.Y.Z-versionCode`，目标固定为**第一次正式版本提交**，正文取 PR 的 Android 文案，附件为同一份 arm64 `.Apk` 和 mapping。若同名 Release 已存在，`release/verify.py github-release` 会核对 tag、目标提交、标题、正文、附件名称和 SHA256；全部一致才复用。应用内的 GitHub Release 更新兜底也识别 `.Apk` 附件。

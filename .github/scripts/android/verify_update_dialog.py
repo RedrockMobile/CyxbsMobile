@@ -1,4 +1,4 @@
-"""在模拟器上安装 CI 专用 release 包，并检查更新弹窗是否真正显示。"""
+"""在模拟器上安装 ARM64 Release 包，并检查线上更新弹窗和下载地址。"""
 
 from __future__ import annotations
 
@@ -24,14 +24,14 @@ EXPECTED_TEXT = ("有新版本更新", "最新版本: ", "立即更新")
 ONLINE_UPDATE_URL = "https://app.redrock.team/cyxbsAppUpdate.json"
 
 
-def select_emulator_api(sdk_list: str) -> int:
-    """从稳定通道的 SDK 列表选择最新正式 API；缺少对应镜像时拒绝降级。
+def select_emulator_api(sdk_list: str) -> str:
+    """从 sdkmanager 稳定通道选择最新 Android 主版本可用的 16 KB Google APIs 镜像。
 
-    sdk_list 必须来自 sdkmanager --list --channel=0。只读取远端可用包，
-    防止 Runner 已安装的预览包参与选择；命名预览和扩展 SDK 不作为正式 API。
+    只匹配远端列表里的数字版本，保留 37.0 等原始包名供 sdkmanager 安装。
+    同一主版本的 SDK 和模拟器镜像可能不同步，缺少整个主版本的镜像时停止检查。
     """
-    platforms: set[int] = set()
-    images: set[int] = set()
+    platforms: set[str] = set()
+    images: set[str] = set()
     available = False
     for line in sdk_list.splitlines():
         stripped = line.strip()
@@ -43,18 +43,20 @@ def select_emulator_api(sdk_list: str) -> int:
         if stripped.endswith(":"):
             break
         package = line.split("|", 1)[0].strip()
-        platform = re.fullmatch(r"platforms;android-([0-9]+)", package)
-        image = re.fullmatch(r"system-images;android-([0-9]+);google_apis;x86_64", package)
+        platform = re.fullmatch(r"platforms;android-([0-9]+(?:\.[0-9]+)?)", package)
+        image = re.fullmatch(r"system-images;android-([0-9]+(?:\.[0-9]+)?);google_apis_ps16k;x86_64", package)
         if platform:
-            platforms.add(int(platform.group(1)))
+            platforms.add(platform.group(1))
         if image:
-            images.add(int(image.group(1)))
+            images.add(image.group(1))
     if not platforms:
         raise ValueError("SDK 稳定通道未返回正式 Android 平台，请检查 SDK 查询结果")
-    latest = max(platforms)
-    if latest not in images:
-        raise ValueError(f"最新稳定 Android API {latest} 暂无 Google APIs x86_64 镜像，请待镜像就绪后重跑")
-    return latest
+    # 平台和镜像可能不同步，按数字比较共同的小版本，确保 37.10 高于 37.2。
+    major = max(int(version.split(".")[0]) for version in platforms)
+    versions = [v for v in platforms & images if int(v.split(".")[0]) == major]
+    if not versions:
+        raise ValueError(f"最新稳定 Android API {major} 暂无 16 KB Google APIs x86_64 镜像，请待镜像就绪后重跑")
+    return max(versions, key=lambda version: tuple(map(int, version.split("."))))
 
 
 def adb(*args: str, timeout: int = 30) -> str:
@@ -204,10 +206,10 @@ def verify_download(xml: str, info: dict) -> None:
     raise RuntimeError(f"点击立即更新后未在浏览器打开线上下载地址；前台组件 {component!r}，地址 {actual_url!r}")
 
 
-def verify(apk: Path, expected_abi: str = "x86_64") -> None:
-    """安装 release 包，通过现有测试 Intent 检查真实线上更新弹窗。
+def verify(apk: Path, require_16kb: bool = False) -> None:
+    """安装 ARM64 包，通过现有测试 Intent 检查真实线上更新弹窗。
 
-    CI 默认只接受 x86_64；Apple Silicon 本地复现可显式指定 arm64-v8a。
+    CI 传入 require_16kb 核对模拟器页大小，本地也可用普通 ARM64 模拟器复现页面操作。
     adb 继承 ANDROID_SERIAL，调用方应指定目标模拟器，避免操作其他已连接设备。
     全新安装停留在登录页，不操作协议弹窗或游客入口；更新 Intent 由 Activity 接收。
     """
@@ -219,11 +221,23 @@ def verify(apk: Path, expected_abi: str = "x86_64") -> None:
             for name in archive.namelist()
             if name.startswith("lib/") and name.endswith(".so")
         }
-    if abis != {expected_abi}:
-        raise RuntimeError(f"release 测试包的 ABI 必须只有 {expected_abi}，实际为 {sorted(abis)}")
+    if abis != {"arm64-v8a"}:
+        raise RuntimeError(f"Release 包的 ABI 必须只有 arm64-v8a，实际为 {sorted(abis)}")
+
+    # 镜像架构与被测应用不同，开机后核对系统实际提供的页大小和 ARM64 转译能力。
+    if require_16kb:
+        page_size = adb("shell", "getconf", "PAGE_SIZE").strip()
+        supported = adb("shell", "getprop", "ro.product.cpu.abilist").strip()
+        if page_size != "16384" or "arm64-v8a" not in supported.split(","):
+            raise RuntimeError(f"模拟器须支持 16 KB 和 ARM64，实际 PAGE_SIZE={page_size}，ABI={supported}")
+        print(f"模拟器 PAGE_SIZE={page_size}，ABI={supported}")
 
     online = fetch_online_update()
     adb("install", "-r", str(apk), timeout=120)
+    package_info = adb("shell", "dumpsys", "package", PACKAGE)
+    if not re.search(r"\bprimaryCpuAbi=arm64-v8a\b", package_info):
+        raise RuntimeError("安装后未检测到应用使用 arm64-v8a，请检查模拟器的 ARM64 支持")
+    print("已安装 ARM64 Release 包，primaryCpuAbi=arm64-v8a")
     adb("shell", "am", "force-stop", PACKAGE)
     # 先启动登录页，待界面就绪后再触发更新，避免冷启动导航与弹窗布局争用。
     adb("shell", "am", "start", "-W", "-n", MAIN_ACTIVITY,
@@ -269,13 +283,12 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--apk", type=Path)
     mode.add_argument("--sdk-list", type=Path)
-    parser.add_argument("--abi", choices=("x86_64", "arm64-v8a"), default="x86_64",
-                        help="测试包的唯一 ABI；CI 默认 x86_64，本地 ARM 模拟器可指定 arm64-v8a")
+    parser.add_argument("--require-16kb", action="store_true", help="安装前确认模拟器支持 16 KB 内存页和 ARM64")
     args = parser.parse_args()
     if args.sdk_list is not None:
         print(select_emulator_api(args.sdk_list.read_text(encoding="utf-8")))
     else:
-        verify(args.apk, args.abi)
+        verify(args.apk, args.require_16kb)
 
 
 if __name__ == "__main__":

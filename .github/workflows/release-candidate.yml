@@ -173,7 +173,7 @@ jobs:
           # Android 仍从官网计算下一构建号，校验标题避免候选包与 PR 不一致。
           if metadata['tag'] != os.environ['RELEASE_TAG']:
               raise SystemExit(f"标题中的 Android 构建号须为官网当前 versionCode 加一，请填写 {metadata['versionCode']}")
-          # 两个 ABI 共用本次检查的线上快照和基线，避免并行时各自读取到不同版本。
+          # 构建时复用本次检查的线上快照和基线，避免两次读取的版本不一致。
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               for key, filename in (('online_release', 'online-release.json'),
                                     ('release_metadata', 'release-metadata.json')):
@@ -184,22 +184,16 @@ jobs:
               output.write(f"github_release_title={metadata['tag']}\n")
               output.write(f"apk_artifact_name=CyxbsMobile-{metadata['tag']}.Apk\n")
               output.write(f"mapping_artifact_name=proguardMapping-{metadata['tag']}.txt\n")
-              output.write(f"ui_test_artifact_name=CyxbsMobile-{metadata['tag']}-x86_64.Apk\n")
+              output.write(f"ui_test_artifact_name=android-ui-test-{metadata['tag']}\n")
           PY
       - name: 提示版本检查失败原因
         if: failure()
         run: echo '::error::版本检查失败：请核对线上 versionName、versionCode、PR 标题及 Gradle 版本属性；具体原因见上方日志。'
 
   build_release:
-    name: build_release (${{ matrix.abi }})
     needs: [check_notes, check_version]
     runs-on: ubuntu-latest
     timeout-minutes: 240
-    # 矩阵在独立 Runner 同时构建两种 ABI，不共享 Gradle 输出目录。
-    strategy:
-      fail-fast: false
-      matrix:
-        abi: [arm64-v8a, x86_64]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -236,13 +230,11 @@ jobs:
           bash .github/scripts/release/prepare_candidate.sh --reuse-checked
           git diff --exit-code -- . ':(exclude)gradle.properties' ':(exclude)build-logic/release-notes.txt'
       - name: Build signed arm64 APK and mapping
-        if: matrix.abi == 'arm64-v8a'
         run: ./gradlew :cyxbs-applications:pro:channelRelease --no-configuration-cache
-      - name: 构建 pro Release x86_64 和独立测试 APK
-        if: matrix.abi == 'x86_64'
-        run: bash .github/scripts/android/build_test_apks.sh
+      # UI Automator 的独立 APK 必须与正式包同签名，才能在应用进程内运行。
+      - name: 构建同签名的 UI 测试 APK
+        run: ./gradlew -p .github/mock-test/android assembleDebug --no-configuration-cache
       - name: Stage candidate artifacts
-        if: matrix.abi == 'arm64-v8a'
         run: |
           python - <<'PY'
           import json
@@ -250,7 +242,8 @@ jobs:
           from pathlib import Path
           metadata = json.loads(Path('${{ runner.temp }}/release-metadata.json').read_text())
           apks = list(Path('cyxbs-applications/pro/build/channel').glob('*official*.apk'))
-          mapping = Path('build-logic/manager/proguardMapping.txt')
+          # R8 命中构建缓存时，Gradle 只恢复任务声明的输出，不能依赖 -printmapping 的额外副本。
+          mapping = Path('cyxbs-applications/pro/build/outputs/mapping/release/mapping.txt')
           if len(apks) != 1 or not mapping.is_file() or mapping.stat().st_size == 0:
               raise SystemExit('正式 APK 或混淆映射文件缺失/不唯一')
           output = Path('release-artifacts')
@@ -264,18 +257,19 @@ jobs:
           PY
           cd release-artifacts
           sha256sum *.Apk proguardMapping-*.txt > SHA256SUMS
+          # 测试附件只存测试程序和校验信息，模拟器从正式附件下载同一份 ARM64 APK。
+          cp ../.github/mock-test/android/build/outputs/apk/debug/cyxbs-mock-android-debug.apk course-mock-test.apk
+          sha256sum *.Apk course-mock-test.apk > UI-SHA256SUMS
       - uses: actions/upload-artifact@v7
         id: apk_artifact
-        if: matrix.abi == 'arm64-v8a'
         with:
           name: ${{ needs.check_version.outputs.apk_artifact_name }}
-          path: release-artifacts/*.Apk
+          path: release-artifacts/${{ needs.check_version.outputs.apk_artifact_name }}
           if-no-files-found: error
           overwrite: true
-      # 发布元数据随 mapping 保存，正式 APK 单独下载；加上临时测试包共三个下载项。
+      # 正式 APK 和 mapping 分开下载，发布校验文件随 mapping 保存。
       - uses: actions/upload-artifact@v7
         id: mapping_artifact
-        if: matrix.abi == 'arm64-v8a'
         with:
           name: ${{ needs.check_version.outputs.mapping_artifact_name }}
           path: |
@@ -287,7 +281,6 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: 展示正式产物文件与下载入口
-        if: matrix.abi == 'arm64-v8a'
         env:
           APK_ARTIFACT_URL: ${{ steps.apk_artifact.outputs.artifact-url }}
           MAPPING_ARTIFACT_URL: ${{ steps.mapping_artifact.outputs.artifact-url }}
@@ -305,48 +298,24 @@ jobs:
               summary.write(f"| 安装包 | [CyxbsMobile-{metadata['tag']}.Apk]({os.environ['APK_ARTIFACT_URL']}) |\n")
               summary.write(f"| 混淆文件及发布元数据 | [proguardMapping-{metadata['tag']}.txt]({os.environ['MAPPING_ARTIFACT_URL']}) |\n")
           PY
-      - name: Stage temporary x86_64 test artifact
-        if: matrix.abi == 'x86_64'
-        env:
-          UI_TEST_APK_NAME: ${{ needs.check_version.outputs.ui_test_artifact_name }}
-        run: |
-          mv ui-test-artifacts/pro-release.apk "ui-test-artifacts/$UI_TEST_APK_NAME"
-          cp "$RUNNER_TEMP/release-metadata.json" "$RUNNER_TEMP/release-head.sha" ui-test-artifacts/
-          cp build-logic/release-notes.txt ui-test-artifacts/release-notes.txt
-          cd ui-test-artifacts
-          sha256sum "$UI_TEST_APK_NAME" course-mock-test.apk > SHA256SUMS
       - uses: actions/upload-artifact@v7
-        if: matrix.abi == 'x86_64'
         with:
           name: ${{ needs.check_version.outputs.ui_test_artifact_name }}
-          path: ui-test-artifacts/
+          path: |
+            release-artifacts/course-mock-test.apk
+            release-artifacts/UI-SHA256SUMS
+            release-artifacts/release-metadata.json
+            release-artifacts/release-head.sha
+            release-artifacts/release-notes.txt
           if-no-files-found: error
           retention-days: 1
           overwrite: true
       - name: 提示构建失败原因
         if: failure()
-        env:
-          BUILD_ABI: ${{ matrix.abi }}
-        run: echo "::error::$BUILD_ABI release 包构建失败：请检查 Python 依赖安装、签名配置、Gradle 报错和产物路径；具体原因见上方日志。"
-
-  build_release_result:
-    # 保留分支保护的检查名。发 Android 时两个 ABI 都必须成功。
-    name: build_release
-    if: ${{ always() && needs.check_notes.outputs.android == 'true' }}
-    needs: [check_notes, build_release]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check both ABI builds completed
-        env:
-          BUILD_RESULT: ${{ needs.build_release.result }}
-        run: |
-          if [ "$BUILD_RESULT" != success ]; then
-            echo '::error::arm64 和 x86_64 release 包必须都构建并上传成功，请检查对应构建任务。'
-            exit 1
-          fi
+        run: echo '::error::ARM64 候选包或 UI 测试 APK 构建失败，请检查签名、Gradle 日志和产物路径。'
 
   check_artifact:
-    needs: [build_release_result, check_version]
+    needs: [build_release, check_version]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -367,11 +336,12 @@ jobs:
         run: echo '::error::产物检查失败：正式 APK、混淆文件、SHA256 或 arm64 ABI 不符合要求；具体原因见上方日志。'
 
   android_test:
-    needs: [check_notes, build_release_result, check_version]
+    needs: [check_notes, build_release, check_version]
     if: needs.check_notes.outputs.android == 'true'
     uses: ./.github/workflows/android-test.yml
     with:
-      artifact: ${{ needs.check_version.outputs.ui_test_artifact_name }}
+      apk_artifact: ${{ needs.check_version.outputs.apk_artifact_name }}
+      test_artifact: ${{ needs.check_version.outputs.ui_test_artifact_name }}
       metadata: ${{ needs.check_version.outputs.release_metadata }}
       notes: ${{ fromJSON(needs.check_notes.outputs.plan).android }}
 
@@ -469,7 +439,7 @@ jobs:
 
   comment_artifacts:
     # 评论允许来自本仓库的两个候选分支。联调分支的合入门禁不会影响评论。
-    needs: [check_candidate_source, check_notes, check_version, build_release_result, check_artifact, check_update_dialog, check_ios_test, archive_ios, distribute_ios_testflight]
+    needs: [check_candidate_source, check_notes, check_version, build_release, check_artifact, check_update_dialog, check_ios_test, archive_ios, distribute_ios_testflight]
     if: ${{ always() && !cancelled() && needs.check_candidate_source.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -491,7 +461,7 @@ jobs:
           MAPPING_ARTIFACT_NAME: ${{ needs.check_version.outputs.mapping_artifact_name }}
           UI_TEST_ARTIFACT_NAME: ${{ needs.check_version.outputs.ui_test_artifact_name }}
           VERSION_RESULT: ${{ needs.check_version.result }}
-          BUILD_RESULT: ${{ needs.build_release_result.result }}
+          BUILD_RESULT: ${{ needs.build_release.result }}
           ARTIFACT_RESULT: ${{ needs.check_artifact.result }}
           UI_TEST_RESULT: ${{ needs.check_update_dialog.result }}
           IOS_TEST_RESULT: ${{ needs.check_ios_test.result }}

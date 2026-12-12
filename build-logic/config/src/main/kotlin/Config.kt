@@ -26,19 +26,8 @@ object Config {
   /** 从 [project] 的版本名去掉预发布后缀，供 Compose Desktop 打包。 */
   fun composeDesktopVersion(project: Project): String = versionName(project).substringBefore("-")
 
-  /**
-   * 返回 release 包需要携带的 ABI。CI 通过显式参数构建 x86_64 测试包；正常发版始终只携带 arm64-v8a。
-   * 该参数只允许作用于正式应用模块，避免改变其他模块的发布产物。
-   */
-  fun releaseAbiFilters(project: Project): List<String> {
-    val ciX86Release = project.providers.gradleProperty("cyxbs.ciReleaseX86_64")
-      .orNull?.toBooleanStrict() == true
-    return if (ciX86Release && project.path == ":cyxbs-applications:pro") {
-      listOf("x86_64")
-    } else {
-      listOf("arm64-v8a")
-    }
-  }
+  /** Release 统一打 ARM64 包，CI 的 x86_64 模拟器通过转译运行同一份 APK。 */
+  val releaseAbiFilters = listOf("arm64-v8a")
   val debugAbiFilters = listOf("arm64-v8a","x86_64")
 
   val resourcesExclude = listOf(

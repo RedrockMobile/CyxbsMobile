@@ -20,7 +20,7 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
   if (plan?.android) {
     checks.push(
       ['Android 版本检查', process.env.VERSION_RESULT],
-      ['Android 两个 ABI 构建', process.env.BUILD_RESULT],
+      ['Android ARM64 候选包和 UI 测试 APK 构建', process.env.BUILD_RESULT],
       ['Android ARM64 产物检查', process.env.ARTIFACT_RESULT],
       ['Android 更新弹窗、下载与课表检测', process.env.UI_TEST_RESULT],
     );
@@ -29,7 +29,7 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
     });
     const entries = [
       ['**ARM64 正式 APK（内部群测试用）**', process.env.APK_ARTIFACT_NAME],
-      ['x86_64 APK（模拟器测试用，保留一天）', process.env.UI_TEST_ARTIFACT_NAME],
+      ['UI 测试 APK（仅自动化测试用，保留一天）', process.env.UI_TEST_ARTIFACT_NAME],
       ['ARM64 mapping 混淆文件', process.env.MAPPING_ARTIFACT_NAME],
     ];
     downloads.push('', '### Android 产物', '', '| 产物 | 下载地址 |', '| --- | --- |');
@@ -41,7 +41,7 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
         : '未生成或已过期，请查看 CI 日志并重跑';
       downloads.push(`| ${label} | ${download} |`);
     }
-    downloads.push('', 'Actions 下载的是 ZIP，解压后获得 `.Apk` 或 mapping 文件。');
+    downloads.push('', 'Actions 下载的是 ZIP，内部群安装请下载第一项并解压。');
   }
   if (plan?.ios) {
     checks.push(

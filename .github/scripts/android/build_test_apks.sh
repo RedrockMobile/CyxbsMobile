@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 两个 APK 必须在同一个工作区使用同一份签名，才能跨包运行 instrumentation。
+# 日常 PR 使用测试签名。发版 PR 直接下载正式 ARM64 包，不执行本脚本。
 set -euo pipefail
 
-./gradlew :cyxbs-applications:pro:assembleRelease -Pcyxbs.ciReleaseX86_64=true --no-configuration-cache
+./gradlew :cyxbs-applications:pro:assembleRelease --no-configuration-cache
 ./gradlew -p .github/mock-test/android assembleDebug --no-configuration-cache
 
 mkdir -p ui-test-artifacts

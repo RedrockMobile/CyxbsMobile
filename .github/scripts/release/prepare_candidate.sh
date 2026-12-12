@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 默认读取线上版本；--reuse-checked 复用版本检查输出，供两个 ABI 在独立 Runner 并行构建。
+# 默认读取线上版本；--reuse-checked 复用版本检查输出，供 ARM64 候选包构建使用。
 set -euo pipefail
 
 # 版本脚本与当前脚本同目录，Gradle 配置和文案仍相对调用方的仓库根目录读写。
@@ -43,7 +43,7 @@ python3 "$version_script" prepare \
   --online-file "$RUNNER_TEMP/online-release.json" --title "$PR_TITLE" \
   --body-file "$RUNNER_TEMP/pr-body.txt" --output "$RUNNER_TEMP/release-metadata.json"
 if [ "${1:-}" = --reuse-checked ] && ! cmp -s "$RUNNER_TEMP/release-metadata.json" "$RUNNER_TEMP/checked-metadata.json"; then
-  echo '::error::并行构建使用的版本与版本检查结果不一致。'
+  echo '::error::候选包使用的版本与版本检查结果不一致。'
   exit 1
 fi
 git rev-parse HEAD > "$RUNNER_TEMP/release-head.sha"

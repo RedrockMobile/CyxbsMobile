@@ -3,8 +3,11 @@ name: Android Release UI tests
 on:
   workflow_call:
     inputs:
-      artifact:
-        description: 发版 PR 复用矩阵构建的 x86_64 产物，日常 PR 在当前 Runner 构建
+      apk_artifact:
+        description: 发版 PR 直接下载 ARM64 正式包，日常 PR 在当前 Runner 构建
+        type: string
+      test_artifact:
+        description: 与候选包同签名的 UI 测试 APK 和校验信息
         type: string
       metadata:
         description: 发版版本检查生成的 JSON
@@ -29,7 +32,7 @@ jobs:
       # 日常 PR 的签名只供模拟器使用，pro 和测试 APK 均不上传。
       - uses: ./.github/actions/setup-android
         if: github.base_ref != 'release'
-      - name: 构建 pro Release x86_64 和独立测试 APK
+      - name: 构建测试签名的 pro ARM64 Release 和独立测试 APK
         if: github.base_ref != 'release'
         run: |
           python .github/scripts/android/signing.py test
@@ -44,9 +47,14 @@ jobs:
       - uses: actions/download-artifact@v8
         if: github.base_ref == 'release'
         with:
-          name: ${{ inputs.artifact }}
+          name: ${{ inputs.apk_artifact }}
           path: ui-test-artifacts
-      - name: 核对发版测试包的版本、文案、提交和校验值
+      - uses: actions/download-artifact@v8
+        if: github.base_ref == 'release'
+        with:
+          name: ${{ inputs.test_artifact }}
+          path: ui-test-artifacts
+      - name: 核对 ARM64 候选包的版本、文案、提交和两个 APK 的校验值
         if: github.base_ref == 'release'
         env:
           PYTHONPATH: .github/scripts
@@ -75,8 +83,7 @@ jobs:
           API_LEVEL=$(python3 .github/scripts/android/verify_update_dialog.py \
             --sdk-list "$RUNNER_TEMP/android-sdk-packages.txt")
           echo "api-level=$API_LEVEL" >> "$GITHUB_OUTPUT"
-          echo "本次更新弹窗检测使用最新稳定 Android API $API_LEVEL（Google APIs / x86_64）。"
-          echo "更新弹窗模拟器：Android API $API_LEVEL（最新稳定版，Google APIs / x86_64）" >> "$GITHUB_STEP_SUMMARY"
+          echo "Android 模拟器：API $API_LEVEL · Google APIs x86_64 · 16 KB · Medium Phone · ARM64 转译" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Enable KVM for Android emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -86,13 +93,16 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ steps.emulator_api.outputs.api-level }}
-          target: google_apis
+          # 未指定设备时，avdmanager 会创建 320×640 的小屏模拟器。
+          profile: medium_phone
+          # Ubuntu 使用 KVM 加速 x86_64 系统，由 Android 转译 ARM64 原生库。
+          target: google_apis_ps16k
           arch: x86_64
           channel: stable
           # 先用真实接口检查更新，再在相同模拟器重置 App 并切换到临时后端。
           script: >-
             python3 .github/scripts/android/verify_update_dialog.py
-            --apk ui-test-artifacts/pro-release.apk
+            --apk ui-test-artifacts/pro-release.apk --require-16kb
             && python3 .github/mock-test/run.py android
             --app-apk ui-test-artifacts/pro-release.apk
             --test-apk ui-test-artifacts/course-mock-test.apk

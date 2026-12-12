@@ -41,7 +41,7 @@ class CourseFlowTest {
     device.swipe(header.x, header.y, header.x, device.displayHeight / 3, 30)
     val weekTitle = find(By.text(Pattern.compile("整学期|第.+周")))
     if (weekTitle.text != "第六周") find(By.text("回到本周")).click()
-    find(By.text("第六周"))
+    waitForWeek("第六周")
 
     // 这门周五课程只出现在双周，用教室一起定位以区别同名的周三课程。
     val evenWeekCourse = By.descContains("样例课程 05，教学楼 109")
@@ -62,36 +62,47 @@ class CourseFlowTest {
     }
 
     find(By.text("回到本周")).click()
-    find(By.text("第六周"))
+    waitForWeek("第六周")
     find(By.descContains("样例课程 01"))
     swipeCoursePage("第七周", earlier = false)
-    // 周次标题会先变，等新课卡停止滑动再按在实际位置上。
-    settledCourse(By.descContains("样例课程 01").clickable(true)).click(100)
+    // 第六周和第七周有同名同教室的课，先等双周课退出，再定位第七周课卡。
+    check(device.wait(Until.gone(evenWeekCourse), 20_000L) == true) { "第七周仍显示双周课" }
+    val course = By.desc("样例课程 01，教学楼 101").clickable(true)
+    settledObject(course).click(100)
+    // 翻页收尾时首次点击可能被滑动手势消耗。仅在仍停留于第七周且未打开详情时重试一次。
+    if (!device.wait(Until.hasObject(By.text("课程类型")), 3_000L) && device.hasObject(By.text("第七周"))) {
+      settledObject(course).click(100)
+    }
     find(By.text("教学楼 101"))
     // 同名课程分周更换教师，核对详情来自第七周。
     find(By.text("测试教师 03"))
   }
 
-  /** 手势切换一页并确认标题，避免动画中连续滑动跳过计划中的周次。 */
+  /** 手势只切换一页，等目标周次停稳后再执行下一次操作。 */
   private fun swipeCoursePage(expectedTitle: String, earlier: Boolean) {
     val left = device.displayWidth / 5
     val right = device.displayWidth * 4 / 5
     val middle = device.displayHeight / 2
-    device.swipe(if (earlier) left else right, middle, if (earlier) right else left, middle, 24)
-    find(By.text(expectedTitle))
-    device.waitForIdle()
+    device.swipe(if (earlier) left else right, middle, if (earlier) right else left, middle, 36)
+    waitForWeek(expectedTitle)
   }
 
-  /** 连续两次看到课程卡片在同一位置后，返回可点击的控件。 */
-  private fun settledCourse(selector: BySelector): UiObject2 {
+  /** 周次标题在翻页中途就会变化，需等跟随页面移动的星期栏停稳。 */
+  private fun waitForWeek(expectedTitle: String) {
+    find(By.text(expectedTitle))
+    settledObject(By.text("周三"))
+  }
+
+  /** 连续两次看到同一位置的控件后返回，避免使用滑动途中的旧坐标。 */
+  private fun settledObject(selector: BySelector): UiObject2 {
     var previous: Rect? = null
     return checkNotNull(device.wait(Condition<UiDevice, UiObject2?> {
-      val card = it.findObject(selector)
-      val bounds = card?.visibleBounds
+      val target = it.findObject(selector)
+      val bounds = target?.visibleBounds
       val settled = bounds != null && bounds == previous
       previous = bounds
-      card.takeIf { settled }
-    }, 20_000L)) { "切周后课程卡片未停稳：$selector" }
+      target.takeIf { settled }
+    }, 20_000L)) { "切周后控件未停稳：$selector" }
   }
 
   /** 返回稳定标识对应的控件，超时时把选择器写入测试报告。 */

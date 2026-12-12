@@ -66,7 +66,6 @@ def run_android(base_url, port, student, serial, app_apk, test_apk):
             [
                 "./gradlew",
                 ":cyxbs-applications:pro:assembleRelease",
-                "-Pcyxbs.ciReleaseX86_64=true",
                 "--no-configuration-cache",
             ],
             cwd=ROOT,
