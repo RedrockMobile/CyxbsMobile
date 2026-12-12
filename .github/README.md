@@ -106,6 +106,8 @@ flowchart TD
 
 两端都会查看整学期和第 1、2、6、7 周的课表，并打开课程详情。模拟器测试无需 Apple API 密钥，也不占用 Xcode Cloud 构建额度。
 
+iOS 构建和测试在同一个 `simulator` 任务中依次执行，日志可以分别展开。第一步用 `build-for-testing` 编译 Release 应用和 UI 测试包。构建成功后，第二步才启动 Mock 后端，用 `test-without-building` 在同一台模拟器上运行已编译的用例。
+
 发版 PR 会复用本次构建的 x86_64 应用和同签名的测试 APK。[校验脚本](scripts/android/verify_test_apks.py) 会先核对版本、来源提交、文案和两个 APK 的 SHA256。如果产物已过期，请先重跑 x86_64 构建。
 
 | 工作流 | 测试任务 | 发版 PR 对应的检查 |
@@ -147,6 +149,17 @@ ANDROID_SERIAL=emulator-5556 python3 .github/mock-test/run.py android \
 ```sh
 IS_SIMULATOR=1 sh cyxbs-applications/pro/iosApp/ci_scripts/install_pods.sh
 python3 .github/mock-test/run.py ios --destination "id=<iPhone 模拟器 UUID>"
+```
+
+要按 CI 的方式分步运行，请让两次命令使用相同的模拟器和构建目录。
+
+```sh
+destination="id=<iPhone 模拟器 UUID>"
+derived_data=$(mktemp -d)
+python3 .github/mock-test/run.py ios --action build-for-testing \
+  --destination "$destination" --derived-data "$derived_data" &&
+python3 .github/mock-test/run.py ios --action test-without-building \
+  --destination "$destination" --derived-data "$derived_data"
 ```
 
 </details>

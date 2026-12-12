@@ -23,8 +23,18 @@ jobs:
       - name: 安装正式工程的模拟器依赖
         working-directory: cyxbs-applications/pro/iosApp
         run: IS_SIMULATOR=1 sh ci_scripts/install_pods.sh
-      - name: 在 iPhone 模拟器上运行 Release 版登录和课表测试
+      - name: 构建 iOS Release 模拟器应用和 UI 测试包
+        id: build
         run: |
           # 每次使用新设备，确保没有已登录账号或缓存的课表。
           device=$(xcrun simctl create CyxbsTests com.apple.CoreSimulator.SimDeviceType.iPhone-17)
-          python3 .github/mock-test/run.py ios --destination "id=$device" --derived-data "$RUNNER_TEMP/DerivedData"
+          echo "device=$device" >> "$GITHUB_OUTPUT"
+          python3 .github/mock-test/run.py ios --action build-for-testing \
+            --destination "id=$device" --derived-data "$RUNNER_TEMP/DerivedData"
+      - name: 在 iPhone 模拟器上测试登录和课表
+        env:
+          DEVICE_ID: ${{ steps.build.outputs.device }}
+        run: |
+          # 同一 Runner 上复用上一步的模拟器和编译产物，测试阶段才启动 Mock 后端。
+          python3 .github/mock-test/run.py ios --action test-without-building \
+            --destination "id=$DEVICE_ID" --derived-data "$RUNNER_TEMP/DerivedData"

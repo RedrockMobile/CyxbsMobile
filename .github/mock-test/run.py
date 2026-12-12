@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""启动临时 HTTP 后端，运行 Android 或 iOS 模拟器上的 Mock 测试。"""
+"""构建 iOS 测试包，或启动临时 HTTP 后端执行 Android、iOS 模拟器测试。"""
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -116,27 +116,28 @@ def run_android(base_url, port, student, serial, app_apk, test_apk):
         subprocess.run([*adb, "reverse", "--remove", endpoint], check=False)
 
 
-def run_ios(base_url, student, destination, derived_data):
-    """通过 xcodebuild 将环境变量交给 UI 测试进程，由用例启动被测 App。"""
+def run_ios(args, derived_data, base_url=None, student=None):
+    """按指定动作构建或测试同一 Release Scheme。分步执行时两次必须共用模拟器和 DerivedData。"""
+    env = os.environ.copy()
+    if args.action != "build-for-testing":
+        # Xcode 去掉 TEST_RUNNER_ 前缀后，将本次服务地址和学号传给 XCUITest。
+        env["TEST_RUNNER_CYXBS_MOCK_TEST_BASE_URL"] = base_url
+        env["TEST_RUNNER_CYXBS_MOCK_TEST_STUDENT"] = student
     subprocess.run(
         [
             "xcodebuild", "-workspace", str(IOS_WORKSPACE),
             "-scheme", "CyxbsMockTests", "-configuration", "Release",
-            "-destination", destination,
-            "-derivedDataPath", derived_data, "-parallel-testing-enabled", "NO", "test",
+            "-destination", args.destination,
+            "-derivedDataPath", derived_data, "-parallel-testing-enabled", "NO", args.action,
         ],
         cwd=IOS_WORKSPACE.parent,
-        env={
-            **os.environ,
-            "TEST_RUNNER_CYXBS_MOCK_TEST_BASE_URL": base_url,
-            "TEST_RUNNER_CYXBS_MOCK_TEST_STUDENT": student,
-        },
+        env=env,
         check=True,
     )
 
 
 def main():
-    """分配独立端口并管理测试服务生命周期，保留子进程的退出码。"""
+    """选择构建或测试动作，仅在执行用例时启动临时后端。"""
     parser = argparse.ArgumentParser(description=__doc__)
     platform = parser.add_subparsers(dest="platform", required=True)
     android = platform.add_parser("android", help="使用 pro Release 包在 Android 测试模拟器跑课表用例")
@@ -145,8 +146,17 @@ def main():
     android.add_argument("--test-apk", type=Path, help="复用已构建的独立测试 APK")
     ios = platform.add_parser("ios", help="用正式 target 的 Release 模拟器包跑课表测试")
     ios.add_argument("--destination", required=True, help="xcodebuild 测试目标，例如 id=<模拟器 UUID>")
-    ios.add_argument("--derived-data", help="可选的 DerivedData 目录，便于保留日志和重复构建")
+    ios.add_argument("--action", choices=("test", "build-for-testing", "test-without-building"),
+                     default="test", help="默认构建并测试，CI 分两步执行")
+    ios.add_argument("--derived-data", help="分步构建和测试时共用的 DerivedData 目录")
     args = parser.parse_args()
+
+    if args.platform == "ios" and args.action != "test":
+        if not args.derived_data:
+            ios.error("分步执行时须通过 --derived-data 指定同一构建目录")
+        # 构建阶段不需要测试数据或 HTTP 服务，直接生成应用和 UI 测试包。
+        if args.action == "build-for-testing":
+            return run_ios(args, args.derived_data)
 
     fixture = json.loads((HERE / "fixtures/course.json").read_text(encoding="utf-8"))
     with ThreadingHTTPServer(("127.0.0.1", 0), request_handler(fixture["responses"])) as server:
@@ -159,16 +169,17 @@ def main():
             if args.platform == "android":
                 run_android(base_url, port, student, args.serial, args.app_apk, args.test_apk)
             elif args.derived_data:
-                run_ios(base_url, student, args.destination, args.derived_data)
+                run_ios(args, args.derived_data, base_url, student)
             else:
                 with TemporaryDirectory(prefix="cyxbs-mock-test-") as path:
-                    run_ios(base_url, student, args.destination, path)
-        except subprocess.CalledProcessError as error:
-            raise SystemExit(error.returncode) from None
+                    run_ios(args, path, base_url, student)
         finally:
             server.shutdown()
             worker.join()
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(error.returncode) from None
