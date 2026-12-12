@@ -31,4 +31,4 @@ jobs:
           XCODE_CLOUD_KEY_ID: ${{ secrets.XCODE_CLOUD_KEY_ID }}
           XCODE_CLOUD_ISSUER_ID: ${{ secrets.XCODE_CLOUD_ISSUER_ID }}
           XCODE_CLOUD_PRIVATE_KEY: ${{ secrets.XCODE_CLOUD_PRIVATE_KEY }}
-        run: node .github/scripts/publish_ios_release.cjs
+        run: node .github/scripts/ios/publish.cjs

@@ -1,0 +1,13 @@
+name: Android CI
+description: 安装 Android 构建所需的 JDK、Python 和 Gradle 缓存工具
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: '21'
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.11'
+    - uses: gradle/actions/setup-gradle@v6

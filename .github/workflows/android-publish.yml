@@ -9,6 +9,10 @@ permissions:
   contents: read
   pull-requests: read
 
+# 跨目录脚本统一从 scripts 根目录加载发版规则。
+env:
+  PYTHONPATH: .github/scripts
+
 concurrency:
   group: android-release-publish
   cancel-in-progress: false
@@ -27,21 +31,21 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            .github/scripts/release_pr.py
-            .github/scripts/release_version.py
+            .github/scripts/release/__init__.py
+            .github/scripts/release/pr.py
+            .github/scripts/release/version.py
           sparse-checkout-cone-mode: false
       - name: Check whether the merged PR releases Android
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          PYTHONPATH: .github/scripts
         run: |
           gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > "$RUNNER_TEMP/pulls.json"
           python - <<'PY'
           import json
           import os
           from pathlib import Path
-          from release_pr import parse_release_pr
+          from release.pr import parse_release_pr
           temp = Path(os.environ['RUNNER_TEMP'])
           matches = [pr for pr in json.loads((temp / 'pulls.json').read_text())
                      if pr.get('merge_commit_sha') == os.environ['GITHUB_SHA']
@@ -156,7 +160,7 @@ jobs:
           done < "$RUNNER_TEMP/artifact-names.txt"
       - name: Verify exact PR artifact and merge commit
         run: |
-          python .github/scripts/release_verify.py merge \
+          python .github/scripts/release/verify.py merge \
             --pr "$RUNNER_TEMP/pr.json" --artifacts release-artifacts
       # 仅在 PR 经审批合并且候选产物已核对后，把构建时注入的内容写入 release。
       - name: Create GitHub App token for release commit
@@ -177,7 +181,7 @@ jobs:
           if [ "$CURRENT" = "$GITHUB_SHA" ]; then
             TITLE=$(python -c 'import json; print("v" + json.load(open("release-artifacts/release-metadata.json"))["versionName"])')
             VERSION_CODE=$(python -c 'import json; print(json.load(open("release-artifacts/release-metadata.json"))["versionCode"])')
-            python .github/scripts/release_version.py prepare \
+            python .github/scripts/release/version.py prepare \
               --online-file release-artifacts/online-release.json --title "$TITLE" \
               --body-file release-artifacts/release-notes.txt \
               --output "$RUNNER_TEMP/committed-metadata.json"
@@ -198,16 +202,16 @@ jobs:
             PARENT=$(git rev-parse "$CURRENT^")
             if [ "$PARENT" = "$GITHUB_SHA" ]; then
               git switch --detach "$CURRENT"
-              python .github/scripts/release_verify.py commit \
+              python .github/scripts/release/verify.py commit \
                 --parent "$GITHUB_SHA" --artifacts release-artifacts
               RELEASE_COMMIT="$CURRENT"
             else
               # 重跑时 release 可能已预增下一版；先核对两次提交的父子关系和内容。
               git switch --detach "$PARENT"
-              python .github/scripts/release_verify.py commit \
+              python .github/scripts/release/verify.py commit \
                 --parent "$GITHUB_SHA" --artifacts release-artifacts
               git switch --detach "$CURRENT"
-              python .github/scripts/release_verify.py next \
+              python .github/scripts/release/verify.py next \
                 --published "$PARENT" --artifacts release-artifacts
               RELEASE_COMMIT="$PARENT"
             fi
@@ -217,7 +221,7 @@ jobs:
         env:
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          python .github/scripts/publish_update_service.py \
+          python .github/scripts/android/publish/update_service.py \
             --apk release-artifacts/*.Apk \
             --metadata release-artifacts/release-metadata.json \
             --notes release-artifacts/release-notes.txt \
@@ -238,7 +242,7 @@ jobs:
           RELEASE_COMMIT=$(cat release-artifacts/release-commit.sha)
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/existing-release.json"
-            python .github/scripts/release_verify.py github-release \
+            python .github/scripts/release/verify.py github-release \
               --release "$RUNNER_TEMP/existing-release.json" --artifacts release-artifacts \
               --target "$RELEASE_COMMIT"
           else
@@ -259,7 +263,7 @@ jobs:
           CURRENT=$(git rev-parse origin/release)
           if [ "$CURRENT" = "$RELEASE_COMMIT" ]; then
             git switch --detach "$RELEASE_COMMIT"
-            python .github/scripts/release_version.py bump \
+            python .github/scripts/release/version.py bump \
               --metadata release-artifacts/release-metadata.json
             git diff --exit-code -- . ':(exclude)gradle.properties'
             NEXT_NAME=$(sed -n 's/^cyxbs\.versionName=//p' gradle.properties)
@@ -279,7 +283,7 @@ jobs:
           else
             git switch --detach "$CURRENT"
           fi
-          python .github/scripts/release_verify.py next \
+          python .github/scripts/release/verify.py next \
             --published "$RELEASE_COMMIT" --artifacts release-artifacts
           printf '%s\n' "$CURRENT" > release-artifacts/next-release-commit.sha
       - name: Sync both release commits into develop
@@ -368,7 +372,7 @@ jobs:
           BUGLY_APP_ID: ${{ secrets.BUGLY_APP_ID }}
           BUGLY_APP_KEY: ${{ secrets.BUGLY_APP_KEY }}
         run: |
-          python .github/scripts/publish_bugly_mapping.py \
+          python .github/scripts/android/publish/bugly_mapping.py \
             --artifacts release-artifacts --head "$(cat "$RUNNER_TEMP/head.sha")"
       - name: 提示 Bugly mapping 补传失败（不影响发版）
         if: ${{ !cancelled() && (steps.bugly_java.outcome == 'failure' || steps.bugly_mapping.outcome == 'failure') }}

@@ -18,10 +18,10 @@
 - (void)testLoginAndBrowseCourses {
     self.continueAfterFailure = NO;
     NSDictionary<NSString *, NSString *> *environment = NSProcessInfo.processInfo.environment;
-    // 本地由启动脚本传入随机端口和 fixture 学号，Cloud 默认使用回环服务和固定测试学号。
-    NSString *baseURL = environment[@"CYXBS_MOCK_TEST_BASE_URL"] ?: @"http://127.0.0.1:8765";
-    NSString *studentNumber = environment[@"CYXBS_MOCK_TEST_STUDENT"] ?: @"2099210001";
-    XCTAssertTrue(baseURL.length > 0, @"请通过 ci/mock-test/run.py 启动临时后端");
+    // GitHub 与本地共用启动脚本，端口由系统分配，学号来自同一份课表数据。
+    NSString *baseURL = environment[@"CYXBS_MOCK_TEST_BASE_URL"];
+    NSString *studentNumber = environment[@"CYXBS_MOCK_TEST_STUDENT"];
+    XCTAssertTrue(baseURL.length > 0, @"请通过 .github/mock-test/run.py 启动临时后端");
     XCTAssertTrue(studentNumber.length > 0);
 
     XCUIApplication *app = [[XCUIApplication alloc] init];

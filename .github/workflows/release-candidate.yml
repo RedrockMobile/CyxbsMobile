@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+# 跨目录脚本统一从 scripts 根目录加载发版规则。
+env:
+  PYTHONPATH: .github/scripts
+
 concurrency:
   # 沿用改名前的分组，避免同一 PR 的新旧运行同时更新产物和评论。
   group: android-release-pr-${{ github.event.pull_request.number }}
@@ -60,22 +64,22 @@ jobs:
     needs: check_candidate_source
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
           sparse-checkout: |
-            .github/scripts/release_pr.py
-            .github/scripts/release_version.py
+            .github/scripts/release/__init__.py
+            .github/scripts/release/pr.py
+            .github/scripts/release/version.py
           sparse-checkout-cone-mode: false
       - name: Check version title
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-          PYTHONPATH: .github/scripts
         run: |
           python - <<'PY'
           import os
-          from release_pr import parse_release_title
+          from release.pr import parse_release_title
 
           try:
               parse_release_title(os.environ['PR_TITLE'])
@@ -92,25 +96,25 @@ jobs:
       ios: ${{ steps.notes.outputs.ios }}
       plan: ${{ steps.notes.outputs.plan }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
           sparse-checkout: |
-            .github/scripts/release_pr.py
-            .github/scripts/release_version.py
+            .github/scripts/release/__init__.py
+            .github/scripts/release/pr.py
+            .github/scripts/release/version.py
           sparse-checkout-cone-mode: false
       - name: Check user-visible release notes
         id: notes
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
-          PYTHONPATH: .github/scripts
         run: |
           python - <<'PY'
           import json
           import os
-          from release_pr import parse_release_pr
+          from release.pr import parse_release_pr
 
           try:
               plan = parse_release_pr(os.environ['PR_TITLE'], os.environ['PR_BODY'])
@@ -126,29 +130,10 @@ jobs:
               output.write(f"plan={json.dumps(plan, ensure_ascii=False)}\n")
           PY
 
-  start_ios_candidate:
+  ios_test:
     needs: check_notes
-    if: needs.check_notes.outputs.ios == 'true' && vars.CYXBS_XCODE_CLOUD_CANDIDATE_WORKFLOW_ID != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      run_id: ${{ steps.start.outputs.run_id }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - name: Start Xcode Cloud Release tests and archive
-        id: start
-        env:
-          XCODE_CLOUD_WORKFLOW_ID: ${{ vars.CYXBS_XCODE_CLOUD_CANDIDATE_WORKFLOW_ID }}
-          XCODE_CLOUD_KEY_ID: ${{ secrets.XCODE_CLOUD_KEY_ID }}
-          XCODE_CLOUD_ISSUER_ID: ${{ secrets.XCODE_CLOUD_ISSUER_ID }}
-          XCODE_CLOUD_PRIVATE_KEY: ${{ secrets.XCODE_CLOUD_PRIVATE_KEY }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          RELEASE_VERSION: ${{ fromJSON(needs.check_notes.outputs.plan).version }}
-        run: node .github/scripts/xcode_cloud_candidate.cjs start
+    if: needs.check_notes.outputs.ios == 'true'
+    uses: ./.github/workflows/ios-test.yml
 
   check_version:
     needs: check_notes
@@ -178,8 +163,7 @@ jobs:
           PR_BODY: ${{ fromJSON(needs.check_notes.outputs.plan).android }}
           RELEASE_TAG: ${{ fromJSON(needs.check_notes.outputs.plan).tag }}
         run: |
-          bash .github/scripts/prepare_release_candidate.sh
-          PYTHONPATH=.github/scripts python -m unittest discover -s .github/scripts/tests -p 'test_*.py'
+          bash .github/scripts/release/prepare_candidate.sh
           python - <<'PY'
           import json
           import os
@@ -221,28 +205,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.11'
-      - uses: gradle/actions/setup-gradle@v6
-      # 每个矩阵 Runner 都必须安装依赖，不能继承版本检查 Runner 的 Python 环境。
-      - name: Install version and signing dependencies
-        run: python -m pip install requests
-      - name: Prepare candidate release metadata
-        env:
-          PR_TITLE: v${{ fromJSON(needs.check_notes.outputs.plan).version }}
-          PR_BODY: ${{ fromJSON(needs.check_notes.outputs.plan).android }}
-          CHECKED_ONLINE_RELEASE: ${{ needs.check_version.outputs.online_release }}
-          CHECKED_RELEASE_METADATA: ${{ needs.check_version.outputs.release_metadata }}
-          CHECKED_RELEASE_BASE: ${{ needs.check_version.outputs.release_base }}
-        run: |
-          bash .github/scripts/prepare_release_candidate.sh --reuse-checked
-          git diff --exit-code -- . ':(exclude)gradle.properties' ':(exclude)build-logic/release-notes.txt'
-      - name: Create signing files
+      - uses: ./.github/actions/setup-android
+      # 正式密钥只传给生成签名文件的步骤。
+      - name: 创建正式签名文件
+        run: python .github/scripts/android/signing.py release
         env:
           BUGLY_APP_ID: ${{ secrets.BUGLY_APP_ID }}
           SOPHIX_APP_ID: ${{ secrets.SOPHIX_APP_ID }}
@@ -254,28 +220,27 @@ jobs:
           UM_SHARE_SINA_APP_SECRET: ${{ secrets.UM_SHARE_SINA_APP_SECRET }}
           UM_SHARE_QQ_ZONE_APP_ID: ${{ secrets.UM_SHARE_QQ_ZONE_APP_ID }}
           UM_SHARE_QQ_ZONE_APP_SECRET: ${{ secrets.UM_SHARE_QQ_ZONE_APP_SECRET }}
-          amap_apikey: ${{ secrets.AMAP_APIKEY }}
+          AMAP_APIKEY: ${{ secrets.AMAP_APIKEY }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           KEY_CYXBS_URL: ${{ secrets.KEY_CYXBS_URL }}
+      - name: Prepare candidate release metadata
+        env:
+          PR_TITLE: v${{ fromJSON(needs.check_notes.outputs.plan).version }}
+          PR_BODY: ${{ fromJSON(needs.check_notes.outputs.plan).android }}
+          CHECKED_ONLINE_RELEASE: ${{ needs.check_version.outputs.online_release }}
+          CHECKED_RELEASE_METADATA: ${{ needs.check_version.outputs.release_metadata }}
+          CHECKED_RELEASE_BASE: ${{ needs.check_version.outputs.release_base }}
         run: |
-          python .github/scripts/create_secret.py \
-            "$BUGLY_APP_ID" "$SOPHIX_APP_ID" "$SOPHIX_APP_SECRET" "$SOPHIX_RSA" \
-            "$UM_APP_KEY" "$UM_PUSH_SECRET" "$UM_SHARE_SINA_APP_KEY" "$UM_SHARE_SINA_APP_SECRET" \
-            "$UM_SHARE_QQ_ZONE_APP_ID" "$UM_SHARE_QQ_ZONE_APP_SECRET" "$amap_apikey" \
-            "$RELEASE_KEY_ALIAS" "$RELEASE_KEY_PASSWORD" "$RELEASE_STORE_PASSWORD" "$KEY_CYXBS_URL"
-          test -s build-logic/secret/key-cyxbs
+          bash .github/scripts/release/prepare_candidate.sh --reuse-checked
+          git diff --exit-code -- . ':(exclude)gradle.properties' ':(exclude)build-logic/release-notes.txt'
       - name: Build signed arm64 APK and mapping
         if: matrix.abi == 'arm64-v8a'
         run: ./gradlew :cyxbs-applications:pro:channelRelease --no-configuration-cache
-      - name: Build disposable x86_64 release APK
+      - name: 构建 pro Release x86_64 和独立测试 APK
         if: matrix.abi == 'x86_64'
-        run: ./gradlew :cyxbs-applications:pro:assembleRelease -Pcyxbs.ciReleaseX86_64=true --no-configuration-cache
-      - name: Build signed course test APK
-        if: matrix.abi == 'x86_64'
-        # 与被测 App 在同一 Runner 使用 Create signing files 生成的证书。
-        run: ./gradlew -p ci/mock-test/android assembleDebug --no-configuration-cache
+        run: bash .github/scripts/android/build_test_apks.sh
       - name: Stage candidate artifacts
         if: matrix.abi == 'arm64-v8a'
         run: |
@@ -345,11 +310,7 @@ jobs:
         env:
           UI_TEST_APK_NAME: ${{ needs.check_version.outputs.ui_test_artifact_name }}
         run: |
-          test -s cyxbs-applications/pro/build/outputs/apk/release/pro-release.apk
-          test -s ci/mock-test/android/build/outputs/apk/debug/cyxbs-mock-android-debug.apk
-          mkdir ui-test-artifacts
-          cp cyxbs-applications/pro/build/outputs/apk/release/pro-release.apk "ui-test-artifacts/$UI_TEST_APK_NAME"
-          cp ci/mock-test/android/build/outputs/apk/debug/cyxbs-mock-android-debug.apk ui-test-artifacts/course-mock-test.apk
+          mv ui-test-artifacts/pro-release.apk "ui-test-artifacts/$UI_TEST_APK_NAME"
           cp "$RUNNER_TEMP/release-metadata.json" "$RUNNER_TEMP/release-head.sha" ui-test-artifacts/
           cp build-logic/release-notes.txt ui-test-artifacts/release-notes.txt
           cd ui-test-artifacts
@@ -400,142 +361,69 @@ jobs:
           name: ${{ needs.check_version.outputs.mapping_artifact_name }}
           path: release-artifacts
       - name: Check APK ABI, mapping and checksums
-        run: python .github/scripts/release_verify.py artifact --directory release-artifacts --head '${{ github.event.pull_request.head.sha }}'
+        run: python .github/scripts/release/verify.py artifact --directory release-artifacts --head '${{ github.event.pull_request.head.sha }}'
       - name: 提示产物检查失败原因
         if: failure()
         run: echo '::error::产物检查失败：正式 APK、混淆文件、SHA256 或 arm64 ABI 不符合要求；具体原因见上方日志。'
 
-  check_update_dialog:
-    # 测试 Runner 只消费 x86_64 临时产物，不重新构建或创建签名文件。
+  android_test:
     needs: [check_notes, build_release_result, check_version]
+    if: needs.check_notes.outputs.android == 'true'
+    uses: ./.github/workflows/android-test.yml
+    with:
+      artifact: ${{ needs.check_version.outputs.ui_test_artifact_name }}
+      metadata: ${{ needs.check_version.outputs.release_metadata }}
+      notes: ${{ fromJSON(needs.check_notes.outputs.plan).android }}
+
+  # 可复用工作流的检查名带有子任务前缀。保留原名供分支保护和合入后的发布脚本核对。
+  check_update_dialog:
+    needs: [check_notes, android_test]
+    if: ${{ !cancelled() && needs.check_notes.outputs.android == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.11'
-      - uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.check_version.outputs.ui_test_artifact_name }}
-          path: ui-test-artifacts
-      - name: Verify downloaded x86_64 test artifact
-        env:
-          PR_BODY: ${{ fromJSON(needs.check_notes.outputs.plan).android }}
-          CHECKED_RELEASE_METADATA: ${{ needs.check_version.outputs.release_metadata }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          python - <<'PY'
-          import json
-          import os
-          import sys
-          from pathlib import Path
-          sys.path.insert(0, '.github/scripts')
-          from release_verify import sha256_file
-          directory = Path('ui-test-artifacts')
-          expected = json.loads(os.environ['CHECKED_RELEASE_METADATA'])
-          if json.loads((directory / 'release-metadata.json').read_text()) != expected:
-              raise SystemExit('x86_64 测试包的版本元数据与版本检查结果不一致')
-          if (directory / 'release-head.sha').read_text().strip() != os.environ['PR_HEAD_SHA']:
-              raise SystemExit('x86_64 测试包的来源提交与 PR 不一致')
-          if (directory / 'release-notes.txt').read_text().strip() != os.environ['PR_BODY'].strip():
-              raise SystemExit('x86_64 测试包的更新文案与 PR 不一致')
-          apk = directory / f"CyxbsMobile-{expected['tag']}-x86_64.Apk"
-          test_apk = directory / 'course-mock-test.apk'
-          apks = (apk, test_apk)
-          for artifact in apks:
-              if not artifact.is_file() or artifact.stat().st_size == 0:
-                  raise SystemExit(f'模拟器测试产物缺失或为空：{artifact.name}')
-          checksums = ''.join(f'{sha256_file(artifact)}  {artifact.name}\n' for artifact in apks)
-          if (directory / 'SHA256SUMS').read_text() != checksums:
-              raise SystemExit('模拟器 App APK 或课表测试 APK 的 SHA256 不一致')
-          PY
-      - name: Select latest stable Android emulator API
-        id: emulator_api
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          SDK_MANAGER=$(command -v sdkmanager || true)
-          if [ -z "$SDK_MANAGER" ]; then
-            SDK_MANAGER="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/cmdline-tools/latest/bin/sdkmanager"
-          fi
-          if [ ! -x "$SDK_MANAGER" ]; then
-            echo '::error::未找到 sdkmanager，无法查询最新稳定 Android 镜像。'
-            exit 1
-          fi
-          if ! "$SDK_MANAGER" --list --channel=0 > "$RUNNER_TEMP/android-sdk-packages.txt"; then
-            echo '::error::查询 Android SDK 稳定通道失败，请检查网络和 SDK 工具后重跑。'
-            exit 1
-          fi
-          API_LEVEL=$(python .github/scripts/verify_release_update_dialog.py \
-            --sdk-list "$RUNNER_TEMP/android-sdk-packages.txt")
-          echo "api-level=$API_LEVEL" >> "$GITHUB_OUTPUT"
-          echo "本次更新弹窗检测使用最新稳定 Android API $API_LEVEL（Google APIs / x86_64）。"
-          echo "更新弹窗模拟器：Android API $API_LEVEL（最新稳定版，Google APIs / x86_64）" >> "$GITHUB_STEP_SUMMARY"
-      - name: Enable KVM for Android emulator
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Verify update dialog and course flow on Android emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ steps.emulator_api.outputs.api-level }}
-          target: google_apis
-          arch: x86_64
-          channel: stable
-          # 先用真实接口检查更新，再在相同模拟器重置 App 并切换到临时后端。
-          script: >-
-            python .github/scripts/verify_release_update_dialog.py
-            --apk ui-test-artifacts/${{ needs.check_version.outputs.ui_test_artifact_name }}
-            && python ci/mock-test/run.py android
-            --app-apk ui-test-artifacts/${{ needs.check_version.outputs.ui_test_artifact_name }}
-            --test-apk ui-test-artifacts/course-mock-test.apk
-      - name: 提示模拟器检查失败原因
-        if: failure()
-        run: echo '::error::Android 模拟器检查失败：请查看上方日志，区分真实更新检查与 Mock 课表测试的失败步骤。'
+      - name: 确认 Android 更新、下载和课表测试通过
+        run: test "${{ needs.android_test.result }}" = success
 
   check_ios_test:
-    needs: [check_notes, start_ios_candidate, check_artifact, check_update_dialog]
-    # 双端发版要等 Android 通过。只发 iOS 时，直接检查 Cloud 结果。
+    needs: [check_notes, ios_test]
+    if: ${{ !cancelled() && needs.check_notes.outputs.ios == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: 确认 iOS 模拟器测试通过
+        run: test "${{ needs.ios_test.result }}" = success
+
+  archive_ios:
+    needs: [check_notes, check_ios_test, check_artifact, check_update_dialog]
+    # 单发 iOS 时两个 Android 检查会跳过。双端发版必须先通过这两项检查才消耗 Cloud 额度。
     if: >-
-      ${{ always() && !cancelled() && needs.check_notes.outputs.ios == 'true' &&
+      ${{ !cancelled() && needs.check_notes.result == 'success' &&
+          needs.check_ios_test.result == 'success' &&
           (needs.check_notes.outputs.android == 'false' ||
            (needs.check_artifact.result == 'success' && needs.check_update_dialog.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 95
+    outputs:
+      run_id: ${{ steps.archive.outputs.run_id }}
     steps:
-      - name: Check Cloud build was started
-        env:
-          CLOUD_START_RESULT: ${{ needs.start_ios_candidate.result }}
-          CLOUD_RUN_ID: ${{ needs.start_ios_candidate.outputs.run_id }}
-        run: |
-          if [ "$CLOUD_START_RESULT" != success ] || [ -z "$CLOUD_RUN_ID" ]; then
-            echo '::error::本次 PR 没有可用的 iOS 候选构建，请确认 workflow ID 已配置并查看 start_ios_candidate。'
-            exit 1
-          fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - name: Wait for this PR commit's Xcode Cloud test and archive results
+      - name: 触发并等待 Xcode Cloud 正式归档
+        id: archive
         env:
-          XCODE_CLOUD_RUN_ID: ${{ needs.start_ios_candidate.outputs.run_id }}
+          XCODE_CLOUD_WORKFLOW_ID: ${{ vars.CYXBS_XCODE_CLOUD_CANDIDATE_WORKFLOW_ID }}
           XCODE_CLOUD_KEY_ID: ${{ secrets.XCODE_CLOUD_KEY_ID }}
           XCODE_CLOUD_ISSUER_ID: ${{ secrets.XCODE_CLOUD_ISSUER_ID }}
           XCODE_CLOUD_PRIVATE_KEY: ${{ secrets.XCODE_CLOUD_PRIVATE_KEY }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node .github/scripts/xcode_cloud_candidate.cjs wait
+          RELEASE_VERSION: ${{ fromJSON(needs.check_notes.outputs.plan).version }}
+        run: node .github/scripts/ios/xcode_cloud_candidate.cjs archive
 
   distribute_ios_testflight:
-    # check_ios_test 已核对本次所选平台的检查结果。这里只分发现有归档。
-    needs: [check_notes, start_ios_candidate, check_ios_test]
+    needs: [check_notes, archive_ios]
+    if: ${{ !cancelled() && needs.check_notes.outputs.ios == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     outputs:
@@ -544,7 +432,10 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      # 这是发版必需检查，归档失败或上游测试失败时明确报错，不能因跳过而放行。
+      - name: 确认本次正式归档已完成
+        run: test "${{ needs.archive_ios.result }}" = success
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
@@ -553,7 +444,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TESTFLIGHT_BETA_GROUP_ID: ${{ vars.CYXBS_TESTFLIGHT_BETA_GROUP_ID }}
-          XCODE_CLOUD_RUN_ID: ${{ needs.start_ios_candidate.outputs.run_id }}
+          XCODE_CLOUD_RUN_ID: ${{ needs.archive_ios.outputs.run_id }}
           XCODE_CLOUD_KEY_ID: ${{ secrets.XCODE_CLOUD_KEY_ID }}
           XCODE_CLOUD_ISSUER_ID: ${{ secrets.XCODE_CLOUD_ISSUER_ID }}
           XCODE_CLOUD_PRIVATE_KEY: ${{ secrets.XCODE_CLOUD_PRIVATE_KEY }}
@@ -565,11 +456,11 @@ jobs:
           RELEASE_TAG: ${{ fromJSON(needs.check_notes.outputs.plan).tag }}
           RELEASE_NOTES: ${{ fromJSON(needs.check_notes.outputs.plan).ios }}
         run: |
-          node .github/scripts/xcode_cloud_candidate.cjs distribute
+          node .github/scripts/ios/xcode_cloud_candidate.cjs distribute
           # 显示 Apple 接收的实际构建号，与用于提审的候选记录一致。
           jq -er '.buildNumber | strings | select(length > 0) | "build_number=\(.)"' \
             "$RUNNER_TEMP/testflight-build.json" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ios-release-candidate
           path: ${{ runner.temp }}/testflight-build.json
@@ -578,7 +469,7 @@ jobs:
 
   comment_artifacts:
     # 评论允许来自本仓库的两个候选分支。联调分支的合入门禁不会影响评论。
-    needs: [check_candidate_source, check_notes, check_version, build_release_result, check_artifact, check_update_dialog, check_ios_test, distribute_ios_testflight]
+    needs: [check_candidate_source, check_notes, check_version, build_release_result, check_artifact, check_update_dialog, check_ios_test, archive_ios, distribute_ios_testflight]
     if: ${{ always() && !cancelled() && needs.check_candidate_source.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -590,7 +481,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          sparse-checkout: .github/scripts/comment_release_artifacts.cjs
+          sparse-checkout: .github/scripts/notifications/release_comment.cjs
           sparse-checkout-cone-mode: false
       - name: 更新 PR 发版候选确认
         uses: actions/github-script@v9
@@ -604,10 +495,11 @@ jobs:
           ARTIFACT_RESULT: ${{ needs.check_artifact.result }}
           UI_TEST_RESULT: ${{ needs.check_update_dialog.result }}
           IOS_TEST_RESULT: ${{ needs.check_ios_test.result }}
+          IOS_ARCHIVE_RESULT: ${{ needs.archive_ios.result }}
           TESTFLIGHT_RESULT: ${{ needs.distribute_ios_testflight.result }}
           IOS_BUILD_NUMBER: ${{ needs.distribute_ios_testflight.outputs.build_number }}
           RELEASE_PLAN: ${{ needs.check_notes.outputs.plan }}
         with:
           script: |
-            const commentReleaseArtifacts = require('./.github/scripts/comment_release_artifacts.cjs');
+            const commentReleaseArtifacts = require('./.github/scripts/notifications/release_comment.cjs');
             await commentReleaseArtifacts({ github, context, core });

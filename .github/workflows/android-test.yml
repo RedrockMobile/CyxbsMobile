@@ -1,0 +1,101 @@
+name: Android Release UI tests
+
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: 发版 PR 复用矩阵构建的 x86_64 产物，日常 PR 在当前 Runner 构建
+        type: string
+      metadata:
+        description: 发版版本检查生成的 JSON
+        type: string
+      notes:
+        description: Android 实际发版文案
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      # 日常 PR 的签名只供模拟器使用，pro 和测试 APK 均不上传。
+      - uses: ./.github/actions/setup-android
+        if: github.base_ref != 'release'
+      - name: 构建 pro Release x86_64 和独立测试 APK
+        if: github.base_ref != 'release'
+        run: |
+          python .github/scripts/android/signing.py test
+          bash .github/scripts/android/build_test_apks.sh
+
+      # 发版必须测试当前候选包，缺少产物时不能退回到日常构建。
+      - uses: actions/setup-java@v6
+        if: github.base_ref == 'release'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v8
+        if: github.base_ref == 'release'
+        with:
+          name: ${{ inputs.artifact }}
+          path: ui-test-artifacts
+      - name: 核对发版测试包的版本、文案、提交和校验值
+        if: github.base_ref == 'release'
+        env:
+          PYTHONPATH: .github/scripts
+          PR_BODY: ${{ inputs.notes }}
+          CHECKED_RELEASE_METADATA: ${{ inputs.metadata }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/android/verify_test_apks.py
+
+      - name: Select latest stable Android emulator API
+        id: emulator_api
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          SDK_MANAGER=$(command -v sdkmanager || true)
+          if [ -z "$SDK_MANAGER" ]; then
+            SDK_MANAGER="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          if [ ! -x "$SDK_MANAGER" ]; then
+            echo '::error::未找到 sdkmanager，无法查询最新稳定 Android 镜像。'
+            exit 1
+          fi
+          if ! "$SDK_MANAGER" --list --channel=0 > "$RUNNER_TEMP/android-sdk-packages.txt"; then
+            echo '::error::查询 Android SDK 稳定通道失败，请检查网络和 SDK 工具后重跑。'
+            exit 1
+          fi
+          API_LEVEL=$(python3 .github/scripts/android/verify_update_dialog.py \
+            --sdk-list "$RUNNER_TEMP/android-sdk-packages.txt")
+          echo "api-level=$API_LEVEL" >> "$GITHUB_OUTPUT"
+          echo "本次更新弹窗检测使用最新稳定 Android API $API_LEVEL（Google APIs / x86_64）。"
+          echo "更新弹窗模拟器：Android API $API_LEVEL（最新稳定版，Google APIs / x86_64）" >> "$GITHUB_STEP_SUMMARY"
+      - name: Enable KVM for Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify update dialog and course flow on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ steps.emulator_api.outputs.api-level }}
+          target: google_apis
+          arch: x86_64
+          channel: stable
+          # 先用真实接口检查更新，再在相同模拟器重置 App 并切换到临时后端。
+          script: >-
+            python3 .github/scripts/android/verify_update_dialog.py
+            --apk ui-test-artifacts/pro-release.apk
+            && python3 .github/mock-test/run.py android
+            --app-apk ui-test-artifacts/pro-release.apk
+            --test-apk ui-test-artifacts/course-mock-test.apk
+      - name: 提示模拟器检查失败原因
+        if: failure()
+        run: echo '::error::Android 模拟器检查失败：请查看上方日志，区分真实更新检查与 Mock 课表测试的失败步骤。'

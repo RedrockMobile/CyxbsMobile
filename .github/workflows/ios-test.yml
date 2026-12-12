@@ -1,0 +1,30 @@
+name: iOS Release UI tests
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: 安装正式工程的模拟器依赖
+        working-directory: cyxbs-applications/pro/iosApp
+        run: IS_SIMULATOR=1 sh ci_scripts/install_pods.sh
+      - name: 在 iPhone 模拟器上运行 Release 版登录和课表测试
+        run: |
+          # 每次使用新设备，确保没有已登录账号或缓存的课表。
+          device=$(xcrun simctl create CyxbsTests com.apple.CoreSimulator.SimDeviceType.iPhone-17)
+          python3 .github/mock-test/run.py ios --destination "id=$device" --derived-data "$RUNNER_TEMP/DerivedData"
