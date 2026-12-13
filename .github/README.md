@@ -142,6 +142,8 @@ CI 在最新稳定 Android 主版本中，选择同时提供 SDK 和 `google_api
 
 模拟器通过转译运行 ARM64 应用。CI 在安装前核对页大小为 16384 字节，系统支持 `arm64-v8a`，安装后再核对应用实际选用的 ABI。转译测试不能覆盖 ARM64 真机的全部行为。
 
+如果 Android 启动应用时提示 16 KB 不兼容，更新检查会在 GitHub Actions 中发出警告，记录系统列出的库，点击“不再提示”后继续测试。清空应用数据后，课表测试也会处理同一个提示。在兼容模式下通过功能测试，不能证明 APK 已适配 16 KB。
+
 本地已有签名配置时，可用 `./gradlew :cyxbs-applications:pro:assembleRelease --no-configuration-cache` 构建 ARM64 包。
 
 在仓库根目录执行以下命令。`ANDROID_SERIAL` 是指定目标模拟器的环境变量，可通过 `adb devices` 查看设备编号。先将解压后的安装包扩展名改为小写 `.apk`，以便 adb 识别。只复现页面操作时可以省略 `--require-16kb`，使用普通 ARM64 模拟器。

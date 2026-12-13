@@ -45,8 +45,13 @@ class CourseFlowTest {
     val intent = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
     context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
-    device.wait(Until.findObject(By.text("同意并继续")), 5_000L)?.click()
-      ?: find(By.desc("同意用户协议和隐私政策")).click()
+    val consent = By.text("同意并继续")
+    var button = device.wait(Until.findObject(consent), 5_000L)
+    // Mock 测试前执行了 pm clear，系统可能再次显示更新检查时已关闭的兼容提示。
+    if (button == null && dismissPageSizeWarning()) {
+      button = device.wait(Until.findObject(consent), 5_000L)
+    }
+    (button ?: find(By.desc("同意用户协议和隐私政策"))).click()
     val input = By.clazz("android.widget.EditText")
     find(input)
     val fields = device.findObjects(input).sortedBy { it.visibleBounds.top }
@@ -96,6 +101,16 @@ class CourseFlowTest {
     find(By.text("教学楼 101"))
     // 同名课程分周更换教师，核对详情来自第七周。
     find(By.text("测试教师 03"))
+  }
+
+  /** 只在 Android 的 16 KB 兼容提示中点击“不再提示”，返回是否已点击。 */
+  private fun dismissPageSizeWarning(): Boolean {
+    if (!device.hasObject(By.pkg("android").res("android:id/alertTitle").text("Android App Compatibility"))) return false
+    if (!device.hasObject(By.pkg("android").res("android:id/message").textContains("16 KB compatible"))) return false
+    val button = device.findObject(By.pkg("android").res("android:id/button1").text("Don't Show Again"))
+      ?: return false
+    button.click()
+    return true
   }
 
   /** 手势只切换一页，等目标周次停稳后再执行下一次操作。 */

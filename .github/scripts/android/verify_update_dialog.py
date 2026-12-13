@@ -72,9 +72,8 @@ def adb(*args: str, timeout: int = 30) -> str:
     return result.stdout
 
 
-def visible_texts(xml: str) -> set[str]:
+def visible_texts(root: ET.Element) -> set[str]:
     """从当前界面的无障碍层级提取应用文本和描述，供弹窗断言使用。"""
-    root = ET.fromstring(xml)
     return {
         value
         for node in root.iter("node")
@@ -102,9 +101,8 @@ def fetch_online_update() -> dict:
     return info
 
 
-def check_dialog_content(xml: str, info: dict) -> None:
+def check_dialog_content(texts: set[str], info: dict) -> None:
     """逐字比对弹窗版本名和完整文案，保留接口中的空格、换行及 UI 固定说明。"""
-    texts = visible_texts(xml)
     prefix = f"最新版本: {info['version_name']}\n"
     body = next((text for text in texts if text.startswith("最新版本: ")), "")
     if not body.startswith(prefix):
@@ -123,6 +121,24 @@ def tap_node(node: ET.Element) -> None:
     if right <= left or bottom <= top:
         raise RuntimeError("待点击按钮不在可见区域内")
     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+
+
+def dismiss_page_size_warning(root: ET.Element) -> bool:
+    """只点击 Android 16 KB 兼容弹窗的“不再提示”，点击后通知调用方重新读取界面。"""
+    nodes = {node.get("resource-id"): node for node in root.iter("node") if node.get("package") == "android"}
+    title = nodes.get("android:id/alertTitle")
+    message = nodes.get("android:id/message")
+    button = nodes.get("android:id/button1")
+    if (title is None or title.get("text") != "Android App Compatibility"
+            or message is None or "16 KB compatible" not in message.get("text", "")
+            or button is None or button.get("text") != "Don't Show Again"):
+        return False
+
+    tap_node(button)
+    # 保留系统逐库诊断，避免把 Unknown error 也当成已确认的对齐问题。
+    print("::warning::Android 提示 APK 未完全适配 16 KB，将在兼容模式下继续测试。具体库见下方日志。")
+    print(message.get("text"))
+    return True
 
 
 def foreground_view_intent(dump: str) -> tuple[str, str | None]:
@@ -144,7 +160,7 @@ def foreground_view_intent(dump: str) -> tuple[str, str | None]:
     return component, None
 
 
-def verify_download(xml: str, info: dict) -> None:
+def verify_download(root: ET.Element, info: dict) -> None:
     """点击更新按钮，核对前台浏览器的完整 VIEW URL，并确认目标返回 APK 数据。
 
     Chrome 首次启动只跳过浏览器账号引导，不操作掌邮协议或登录页面。
@@ -158,7 +174,7 @@ def verify_download(xml: str, info: dict) -> None:
     if not components or components[-1].startswith((PACKAGE + "/", "android/")):
         raise RuntimeError("模拟器没有可直接处理下载链接的默认浏览器")
     browser = components[-1].split("/", 1)[0]
-    buttons = [node for node in ET.fromstring(xml).iter("node")
+    buttons = [node for node in root.iter("node")
                if node.get("package") == PACKAGE and node.get("text") == "立即更新"]
     if len(buttons) != 1:
         raise RuntimeError("更新弹窗必须存在唯一的立即更新按钮")
@@ -246,15 +262,22 @@ def verify(apk: Path, require_16kb: bool = False) -> None:
     deadline = time.monotonic() + 30
     observed: set[str] = set()
     update_requested = False
+    warning_dismissed = False
     while time.monotonic() < deadline:
         try:
             adb("shell", "uiautomator", "dump", DUMP_PATH, timeout=15)
-            xml = adb("exec-out", "cat", DUMP_PATH)
-            observed = visible_texts(xml)
+            root = ET.fromstring(adb("exec-out", "cat", DUMP_PATH))
         except (RuntimeError, subprocess.TimeoutExpired, ET.ParseError):
             # 冷启动期间窗口树可能暂时不可用，继续等待最终界面。
             time.sleep(1)
             continue
+        # 冷启动时最多点一次，等新窗口出现后再判断应用是否就绪。
+        if require_16kb and not update_requested and not warning_dismissed:
+            warning_dismissed = dismiss_page_size_warning(root)
+            if warning_dismissed:
+                time.sleep(1)
+                continue
+        observed = visible_texts(root)
         if not update_requested:
             if observed:
                 # 只等待应用窗口出现，不识别或点击协议按钮；数据仍由应用请求线上接口。
@@ -265,9 +288,9 @@ def verify(apk: Path, require_16kb: bool = False) -> None:
             time.sleep(1)
             continue
         if all(any(expected in text for text in observed) for expected in EXPECTED_TEXT):
-            check_dialog_content(xml, online)
+            check_dialog_content(observed, online)
             print("release 包更新弹窗检查通过：版本名和完整文案与线上一致")
-            verify_download(xml, online)
+            verify_download(root, online)
             return
         time.sleep(1)
 
