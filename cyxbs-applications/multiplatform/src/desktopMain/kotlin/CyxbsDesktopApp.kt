@@ -8,15 +8,14 @@ import com.cyxbs.components.base.webview.DesktopApplicationExit
 import com.cyxbs.components.base.webview.bindDesktopWebViewApplicationExit
 import com.cyxbs.components.base.webview.initializeDesktopWebViewRuntime
 import com.cyxbs.components.base.webview.prepareDesktopWebViewComposeInterop
-import com.cyxbs.components.config.ConfigApplicationInfo
 import com.cyxbs.components.config.compose.theme.AppTheme
 import com.cyxbs.components.config.init.InitialManager
+import com.cyxbs.components.config.initDebugMode
 import com.cyxbs.components.config.res.ConfigRes
 import com.cyxbs.components.init.runApp
 import com.cyxbs.components.navigation.AppNavDisplay
 import com.cyxbs.components.navigation.AppSnackbarCompose
 import com.cyxbs.components.utils.extensions.PlatformToastCompose
-import com.g985892345.provider.api.annotation.ImplProvider
 import com.g985892345.provider.cyxbsmobile.cyxbsapplications.multiplatform.MultiplatformKtProviderInitializer
 import io.github.vinceglb.filekit.FileKit
 import org.jetbrains.compose.resources.painterResource
@@ -29,6 +28,7 @@ import java.awt.Dimension
  * @date 2024/12/29
  */
 fun main() {
+  initDebugMode(debug = true)
   CrashMonitor.installThreadHandler()
   prepareDesktopWebViewComposeInterop()
   runApp {
@@ -55,12 +55,5 @@ fun main() {
         }
       }
     }
-  }
-}
-
-@ImplProvider
-object DesktopConfigApplicationInfo : ConfigApplicationInfo {
-  override fun isDebug(): Boolean {
-    return true
   }
 }

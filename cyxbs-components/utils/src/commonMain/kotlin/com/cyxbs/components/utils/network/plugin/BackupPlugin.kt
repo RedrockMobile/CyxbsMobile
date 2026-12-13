@@ -2,7 +2,7 @@ package com.cyxbs.components.utils.network.plugin
 
 import com.cyxbs.components.init.appCoroutineScope
 import com.cyxbs.components.utils.network.BASE_NORMAL_BACKUP_GET
-import com.cyxbs.components.utils.network.END_POINT_REDROCK_DEV
+import com.cyxbs.components.utils.network.END_POINT_REDROCK_PROD
 import com.cyxbs.components.utils.network.HttpClientNoToken
 import com.cyxbs.components.utils.network.getBaseUrl
 import com.cyxbs.components.utils.network.shouldTryBackup
@@ -31,7 +31,7 @@ internal val BackupPlugin = createClientPlugin(
 ) {
   on(Send) { request ->
     val baseUrl = getBaseUrl()
-    if (baseUrl == END_POINT_REDROCK_DEV || request.host != Url(baseUrl).host) {
+    if (baseUrl != END_POINT_REDROCK_PROD || request.host != Url(baseUrl).host) {
       return@on proceed(request)
     }
     var backupUrl = BackupUrl.get()

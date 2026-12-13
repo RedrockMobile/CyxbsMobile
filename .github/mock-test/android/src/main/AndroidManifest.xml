@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 测试 APK 启动已安装的 pro 应用，并在它的进程中设置临时后端地址。 -->
+    <application android:testOnly="true" />
+    <instrumentation
+        android:name="com.cyxbs.ci.mock.MockTestRunner"
+        android:targetPackage="com.mredrock.cyxbs" />
+</manifest>

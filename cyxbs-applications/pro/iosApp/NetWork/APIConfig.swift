@@ -42,6 +42,15 @@ class APIConfig {
     public static let current = APIConfig()
     
     private init() { }
+
+    /// 模拟器测试提供完整的后端地址，Swift 和 Objective-C 接口共用该地址。
+    let mockTestBaseURL: String? = {
+        #if targetEnvironment(simulator)
+        return ProcessInfo.processInfo.environment["CYXBS_MOCK_TEST_BASE_URL"]
+        #else
+        return nil
+        #endif
+    }()
     
     var ipToHost: [String: String] = [:]
     
@@ -57,7 +66,7 @@ class APIConfig {
     /// 所有环境切换都必须经过此入口，避免新旧网络栈分别使用不同服务地址。
     func apply(_ environment: Environment) {
         self.environment = environment
-        UserDefaults.standard.set(environment.url + "/", forKey: "baseURL")
+        UserDefaults.standard.set((mockTestBaseURL ?? environment.url) + "/", forKey: "baseURL")
     }
     
     static func askHost(success: @escaping (Environment) -> Void) {

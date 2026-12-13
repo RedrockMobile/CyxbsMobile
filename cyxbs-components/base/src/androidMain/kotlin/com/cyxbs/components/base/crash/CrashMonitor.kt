@@ -116,16 +116,13 @@ object CrashMonitor : UncaughtExceptionHandler {
     }
   }
 
+  /** RxJava 的全局异常可能早于应用配置初始化，直接记录原始异常。 */
   private fun installRxjavaErrorHandler() {
-    RxJavaPlugins.setErrorHandler {
-      if (isDebug()) throw it
-    }
-  }
-
-  private fun handleOtherThread(throwable: Throwable) {
-    // 其他线程不处理
-    if (isDebug()) {
-      Log.d("crash", throwable.stackTraceToString())
+    RxJavaPlugins.setErrorHandler { throwable ->
+      Log.e("crash", "RxJava 未处理异常", throwable)
+      if (isDebug()) {
+        toastLong("RxJava 触发异常，日志筛选 tag:crash 查看")
+      }
     }
   }
 
@@ -146,7 +143,7 @@ object CrashMonitor : UncaughtExceptionHandler {
     try {
       Looper.loop()
     } catch (e: Throwable) {
-      e.printStackTrace()
+      Log.e("crash", "主线程恢复后再次异常", e)
       if (SystemClock.elapsedRealtime() - lastThrowableTime < 1000) {
         // 短时间内再次崩溃，则直接打开 CrashActivity
         startCrashActivity(originThrowable)
@@ -159,15 +156,16 @@ object CrashMonitor : UncaughtExceptionHandler {
   }
 
   override fun uncaughtException(t: Thread, e: Throwable) {
+    // 异常可能被当前处理器接住，系统的 crash 缓冲区不一定有记录。
+    Log.e("crash", "线程 ${t.name} 未处理异常", e)
     if (t === mainThread) {
       if (isDebug()) {
-        Log.d("crash", e.stackTraceToString())
         toastLong("触发异常，日志筛选 tag:crash 查看")
       }
       reportCrash(e)
       handleMainThread(e) // 内部可能会 tryLoop，需要保证在最后一步
     } else {
-      handleOtherThread(e)
+      // 其他线程不处理
     }
   }
 

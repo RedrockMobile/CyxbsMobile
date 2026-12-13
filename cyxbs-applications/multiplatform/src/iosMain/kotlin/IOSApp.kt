@@ -4,10 +4,10 @@ import com.cyxbs.components.account.api.AccountState
 import com.cyxbs.components.account.api.IAccountEditService
 import com.cyxbs.components.account.api.IAccountService
 import com.cyxbs.components.base.crash.installIOSComposeEffectHook
-import com.cyxbs.components.config.ConfigApplicationInfo
 import com.cyxbs.components.config.compose.theme.AppTheme
 import com.cyxbs.components.config.compose.theme.IOSNavigationBarInsets
 import com.cyxbs.components.config.init.InitialManager
+import com.cyxbs.components.config.initDebugMode
 import com.cyxbs.components.config.service.impl
 import com.cyxbs.components.config.time.toMinuteTimeDate
 import com.cyxbs.components.init.appCoroutineScope
@@ -60,14 +60,13 @@ internal fun enqueueIOSNavigation(navigate: () -> Unit): Boolean {
 }
 
 /**
- * .
+ * 由 AppDelegate 启动共享模块，先从 [impl] 读取 Swift 宿主的调试模式，再注册服务。
  *
  * @author 985892345
  * @date 2025/2/23
  */
-
-// 在 iOS 项目 AppDelegate#application 调用
 fun doInitApp(impl: IOSKmpInterface) {
+  initDebugMode(impl.isDebug())
   IOSKmpInterfaceLink.impl = impl
   initProvider()
   InitialManager.init(isMainProcess = true)
@@ -296,7 +295,6 @@ interface IOSKmpInterface {
 }
 
 @ImplProvider(IOSToast::class)
-@ImplProvider(ConfigApplicationInfo::class)
 @ImplProvider(DiscoverFunctionsIosPlatform::class)
 @ImplProvider(DiscoverIosPlatform::class)
 @ImplProvider(FairgroundIosPlatform::class)
@@ -305,7 +303,6 @@ interface IOSKmpInterface {
 @ImplProvider(LoginIosPlatform::class)
 internal object IOSKmpInterfaceLink :
   IOSToast,
-  ConfigApplicationInfo,
   DiscoverFunctionsIosPlatform,
   DiscoverIosPlatform,
   FairgroundIosPlatform,
@@ -314,10 +311,6 @@ internal object IOSKmpInterfaceLink :
   LoginIosPlatform {
 
   lateinit var impl: IOSKmpInterface
-
-  override fun isDebug(): Boolean {
-    return impl.isDebug()
-  }
 
   override fun enableUsePlatformToast(): Boolean {
     return impl.enableUsePlatformToast()

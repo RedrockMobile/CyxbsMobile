@@ -1,126 +1,78 @@
 name: CI
 
-
 on:
-
   pull_request:
-    branches:
-      - develop
-      - alpha/*
-
-
+    branches: [develop, 'alpha/*']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   on_start_build:
+    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.11'
-
-      - name: Install python dependency
-        run: pip install beautifulsoup4
-
-      - name: Install python requests
-        run: pip install requests
-
-      - name: Send lark message
-        run: python ./.github/scripts/send_lark_message.py start "$LARK_BOT_APP_ID" "$LARK_BOT_APP_SECRET" "$GITHUB_RUN_ID" "$TITLE" "$BODY"
+          persist-credentials: false
+          sparse-checkout: .github/scripts/notifications
+      - name: 飞书通知开始检查
         env:
-          LARK_BOT_APP_ID: ${{secrets.LARK_BOT_APP_ID}}
-          LARK_BOT_APP_SECRET: ${{secrets.LARK_BOT_APP_SECRET}}
-          TITLE: ${{ github.event.pull_request.title }}
-          BODY: ${{ github.event.pull_request.body}}
+          LARK_BOT_APP_ID: ${{ secrets.LARK_BOT_APP_ID }}
+          LARK_BOT_APP_SECRET: ${{ secrets.LARK_BOT_APP_SECRET }}
+        run: python3 .github/scripts/notifications/lark.py start
 
   build:
-
     runs-on: ubuntu-latest
-
+    outputs:
+      apk_url: ${{ steps.upload.outputs.artifact-url }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-      - name: Set up JDK
-        uses: actions/setup-java@v6
-        with:
-          distribution: 'temurin'
-          java-version: 21
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.11'
-
-      - name: Install python requests
-        run: pip install requests
-
-      - name: create secret file
-        run: python ./.github/scripts/create_secret.py "$BUGLY_APP_ID" "$SOPHIX_APP_ID" "$SOPHIX_APP_SECRET" "$SOPHIX_RSA" "$UM_APP_KEY" "$UM_PUSH_SECRET" "$UM_SHARE_SINA_APP_KEY" "$UM_SHARE_SINA_APP_SECRET" "$UM_SHARE_QQ_ZONE_APP_ID" "$UM_SHARE_QQ_ZONE_APP_SECRET" "$amap_apikey" "$RELEASE_KEY_ALIAS" "$RELEASE_KEY_PASSWORD" "$RELEASE_STORE_PASSWORD" "$KEY_CYXBS_URL"
-        env:
-          BUGLY_APP_ID: ${{secrets.BUGLY_APP_ID}}
-          SOPHIX_APP_ID: ${{secrets.SOPHIX_APP_ID }}
-          SOPHIX_APP_SECRET: ${{secrets.SOPHIX_APP_SECRET}}
-          SOPHIX_RSA: ${{secrets.SOPHIX_RSA}}
-          UM_APP_KEY: ${{secrets.UM_APP_KEY}}
-          UM_PUSH_SECRET: ${{secrets.UM_PUSH_SECRET}}
-          UM_SHARE_SINA_APP_KEY: ${{secrets.UM_SHARE_SINA_APP_KEY}}
-          UM_SHARE_SINA_APP_SECRET: ${{secrets.UM_SHARE_SINA_APP_SECRET}}
-          UM_SHARE_QQ_ZONE_APP_ID: ${{secrets.UM_SHARE_QQ_ZONE_APP_ID}}
-          UM_SHARE_QQ_ZONE_APP_SECRET: ${{secrets.UM_SHARE_QQ_ZONE_APP_SECRET}}
-          amap_apikey: ${{secrets.amap_apikey}}
-          RELEASE_KEY_ALIAS: ${{secrets.RELEASE_KEY_ALIAS}}
-          RELEASE_KEY_PASSWORD: ${{secrets.RELEASE_KEY_PASSWORD}}
-          RELEASE_STORE_PASSWORD: ${{secrets.RELEASE_STORE_PASSWORD}}
-          KEY_CYXBS_URL: ${{secrets.KEY_CYXBS_URL}}
-
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*') }}
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Build with Gradle
-        run: ./gradlew cyxbs-application:test:channelRelease --no-configuration-cache
-
-      - name: Archive production artifacts
-        uses: actions/upload-artifact@v7
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-android
+      - name: 构建供成员下载的 test Release 真机包
+        run: ./gradlew :cyxbs-applications:test:channelRelease --no-configuration-cache
+      - uses: actions/upload-artifact@v7
+        id: upload
         with:
           name: CyxbsMobile-test
           path: cyxbs-applications/test/build/channel/*official*.apk
+          if-no-files-found: error
           retention-days: 15
+          overwrite: true
 
-  send_message:
-    if: always()
+  android_test:
+    uses: ./.github/workflows/android-test.yml
+
+  ios_test:
+    uses: ./.github/workflows/ios-test.yml
+
+  pr_checks:
+    # 只汇总构建与测试。失败时仍发送具体结果和已生成的下载链接。
+    if: ${{ !cancelled() }}
+    needs: [build, android_test, ios_test]
     runs-on: ubuntu-latest
-    needs: build
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.11'
-
-      - name: Install python dependence
-        run: pip install beautifulsoup4
-
-      - name: Send lark message
-        run: python ./.github/scripts/send_lark_message.py "${{needs.build.result}}" "$LARK_BOT_APP_ID" "$LARK_BOT_APP_SECRET" "$GITHUB_RUN_ID" "$TITLE" "$BODY"
+          persist-credentials: false
+          sparse-checkout: .github/scripts/notifications
+      - name: 检查下载包和双端自动化结果
         env:
-          LARK_BOT_APP_ID: ${{secrets.LARK_BOT_APP_ID}}
-          LARK_BOT_APP_SECRET: ${{secrets.LARK_BOT_APP_SECRET}}
-          TITLE: ${{ github.event.pull_request.title }}
-          BODY: ${{ github.event.pull_request.body }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"
+      - name: 飞书汇总检查结果
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          LARK_BOT_APP_ID: ${{ secrets.LARK_BOT_APP_ID }}
+          LARK_BOT_APP_SECRET: ${{ secrets.LARK_BOT_APP_SECRET }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: python3 .github/scripts/notifications/lark.py finish
