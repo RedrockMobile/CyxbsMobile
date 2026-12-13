@@ -105,9 +105,11 @@ def run_android(base_url, port, student, serial, app_apk, test_apk):
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            check=True,
+            # 进程异常退出时也要先输出 instrumentation 的原始错误。
+            check=False,
         )
         print(result.stdout, end="", flush=True)
+        result.check_returncode()
         # adb 有时在用例失败时仍返回 0，检查 AndroidJUnitRunner 的最终结果。
         if not any(line.strip() == "OK (1 test)" for line in result.stdout.splitlines()):
             raise SystemExit(1)

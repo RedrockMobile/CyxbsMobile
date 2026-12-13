@@ -103,6 +103,17 @@ flowchart TD
 
 两端都会查看整学期和第 1、2、6、7 周的课表，并打开课程详情。模拟器测试无需 Apple API 密钥，也不占用 Xcode Cloud 构建额度。
 
+Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → android-emulator-failure** 下载诊断附件，保留 7 天。日常和发版 PR 共用这套采集流程。
+
+| 文件 | 排查用途 |
+| --- | --- |
+| `stage.txt` | `update` 表示线上更新或下载检查失败，`mock` 表示登录或课表测试失败 |
+| `screenshot.png`、`hierarchy.xml` | 对照屏幕和控件树查看是否有系统弹窗。Mock 用例优先保存断言失败时的画面 |
+| `foreground.txt`、`exit-info.txt` | 确认前台 Activity、窗口焦点和应用进程退出原因 |
+| `logcat.txt` | 从安装前记录应用异常、系统崩溃和进程切换。用 `crash` 标签查看 CrashMonitor 捕获的 Error 日志 |
+
+模拟器启动失败或 adb 断开时，可能只有部分文件。此时先查看 Actions 中模拟器步骤的日志。
+
 iOS 构建和测试在同一个 `simulator` 任务中依次执行，日志可以分别展开。第一步用 `build-for-testing` 编译 Release 应用和 UI 测试包。构建成功后，第二步才启动 Mock 后端，用 `test-without-building` 在同一台模拟器上运行已编译的用例。
 
 日常和发版 PR 的 iOS 控制台显示警告、错误和用例结果。到 Actions 运行页的 **Artifacts → ios-simulator-logs** 下载构建和测试原始日志，保留 7 天。构建失败时只会有已生成的日志。`ios-build.log` 包含 Xcode 构建耗时统计，控制台也会显示 Gradle 总耗时和任务缓存命中数。
@@ -180,7 +191,7 @@ python3 .github/mock-test/run.py ios --action test-without-building \
 ├── workflows/                   # 上表中的 7 个工作流
 ├── actions/setup-android/       # JDK 21、Python 3.11 和 Gradle 缓存
 ├── scripts/
-│   ├── android/                 # 签名、构建、更新检查
+│   ├── android/                 # 签名、构建、更新检查、模拟器测试和失败诊断
 │   │   └── publish/             # 官网发布、Bugly 上传
 │   ├── ios/                     # Xcode Cloud、TestFlight、App Store 提审
 │   ├── release/                 # 标题、文案、版本及产物校验

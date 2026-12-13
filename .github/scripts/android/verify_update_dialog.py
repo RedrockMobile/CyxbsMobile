@@ -240,8 +240,8 @@ def verify(apk: Path, require_16kb: bool = False) -> None:
     print("已安装 ARM64 Release 包，primaryCpuAbi=arm64-v8a")
     adb("shell", "am", "force-stop", PACKAGE)
     # 先启动登录页，待界面就绪后再触发更新，避免冷启动导航与弹窗布局争用。
-    adb("shell", "am", "start", "-W", "-n", MAIN_ACTIVITY,
-        "-a", "android.intent.action.MAIN", timeout=60)
+    print(adb("shell", "am", "start", "-W", "-n", MAIN_ACTIVITY,
+              "-a", "android.intent.action.MAIN", timeout=60))
 
     deadline = time.monotonic() + 30
     observed: set[str] = set()
@@ -258,8 +258,8 @@ def verify(apk: Path, require_16kb: bool = False) -> None:
         if not update_requested:
             if observed:
                 # 只等待应用窗口出现，不识别或点击协议按钮；数据仍由应用请求线上接口。
-                adb("shell", "am", "start", "-W", "-p", PACKAGE,
-                    "-a", UPDATE_ACTION, timeout=60)
+                print(adb("shell", "am", "start", "-W", "-p", PACKAGE,
+                          "-a", UPDATE_ACTION, timeout=60))
                 update_requested = True
                 deadline = time.monotonic() + 30
             time.sleep(1)
@@ -271,10 +271,8 @@ def verify(apk: Path, require_16kb: bool = False) -> None:
             return
         time.sleep(1)
 
-    raise RuntimeError(
-        "release 包未显示完整更新弹窗；当前应用可见文本："
-        + repr(sorted(observed)[:30])
-    )
+    reason = "已请求更新，未显示完整更新弹窗" if update_requested else "未读到应用界面文本，尚未请求更新"
+    raise RuntimeError(f"Release 包{reason}；当前应用可见文本：{sorted(observed)[:30]!r}")
 
 
 def main() -> None:

@@ -9,14 +9,34 @@ import androidx.test.uiautomator.Condition
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import org.junit.Rule
 import org.junit.Test
-import java.io.ByteArrayOutputStream
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import java.io.File
 import java.util.regex.Pattern
 
 /** 在 Android 模拟器上验证整学期、抽样周和课程详情。 */
 class CourseFlowTest {
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
   private val device = UiDevice.getInstance(instrumentation)
+
+  /** 在 Runner 关闭被测 Activity 前保存失败现场，避免 adb 只能截到桌面。 */
+  @get:Rule
+  val failureReport: TestWatcher = object : TestWatcher() {
+    /** 各项采集互不影响，失败时保留原始断言，由宿主机补采。 */
+    override fun failed(e: Throwable, description: Description) {
+      val directory = instrumentation.targetContext.externalCacheDir ?: return
+      runCatching { device.takeScreenshot(File(directory, "failure.png")) }
+      runCatching {
+        val activities = device.executeShellCommand("dumpsys activity activities")
+        File(directory, "failure.txt").writeText(activities.lineSequence()
+          .filter { it.contains("ResumedActivity", ignoreCase = true) }
+          .joinToString("\n"))
+      }
+      runCatching { device.dumpWindowHierarchy(File(directory, "failure.xml")) }
+    }
+  }
 
   /** 点击实际页面，等待目标控件出现后再执行下一步。 */
   @Test
@@ -105,11 +125,9 @@ class CourseFlowTest {
     }, 20_000L)) { "切周后控件未停稳：$selector" }
   }
 
-  /** 返回稳定标识对应的控件，超时时把选择器写入测试报告。 */
+  /** 控件超时只输出选择器，完整层级由失败附件提供。 */
   private fun find(selector: BySelector): UiObject2 =
     checkNotNull(device.wait(Until.findObject(selector), 20_000L)) {
-      val hierarchy = ByteArrayOutputStream()
-      device.dumpWindowHierarchy(hierarchy)
-      "等待控件超时：$selector\n$hierarchy"
+      "等待控件超时：$selector"
     }
 }

@@ -90,6 +90,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Verify update dialog and course flow on Android emulator
+        id: emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ steps.emulator_api.outputs.api-level }}
@@ -99,13 +100,17 @@ jobs:
           target: google_apis_ps16k
           arch: x86_64
           channel: stable
-          # 先用真实接口检查更新，再在相同模拟器重置 App 并切换到临时后端。
-          script: >-
-            python3 .github/scripts/android/verify_update_dialog.py
-            --apk ui-test-artifacts/pro-release.apk --require-16kb
-            && python3 .github/mock-test/run.py android
-            --app-apk ui-test-artifacts/pro-release.apk
-            --test-apk ui-test-artifacts/course-mock-test.apk
+          # Action 返回前会关闭模拟器，必须在测试脚本内完成现场采集。
+          script: python3 .github/scripts/android/run_emulator_tests.py
+      - name: 保存 Android 模拟器失败现场
+        if: failure() && steps.emulator.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-emulator-failure
+          path: ${{ runner.temp }}/android-emulator-failure/
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: warn
       - name: 提示模拟器检查失败原因
         if: failure()
         run: echo '::error::Android 模拟器检查失败：请查看上方日志，区分真实更新检查与 Mock 课表测试的失败步骤。'
