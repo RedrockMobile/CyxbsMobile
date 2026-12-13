@@ -121,9 +121,17 @@ def run_ios(args, derived_data, base_url=None, student=None):
     """按指定动作构建或测试同一 Release Scheme。分步执行时两次必须共用模拟器和 DerivedData。"""
     env = os.environ.copy()
     # 日志会作为 CI 附件保存，隐藏脚本环境变量。构建时保留各项耗时供排查。
-    log_options = ["-hideShellScriptEnvironment"]
+    build_options = ["-hideShellScriptEnvironment"]
     if args.action != "test-without-building":
-        log_options.append("-showBuildTimingSummary")
+        build_options.append("-showBuildTimingSummary")
+    if args.action == "build-for-testing" and env.get("GITHUB_ACTIONS") == "true":
+        # 只覆盖 GitHub 的 ARM64 模拟器。Podfile 默认会额外编译 Intel 架构。
+        build_options.extend([
+            "ARCHS=arm64", "ONLY_ACTIVE_ARCH=YES",
+            "COMPILATION_CACHE_ENABLE_CACHING=YES",
+            "COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES",
+            "CYXBS_GRADLE_PROFILE=YES",
+        ])
     if args.action != "build-for-testing":
         # Xcode 去掉 TEST_RUNNER_ 前缀后，将本次服务地址和学号传给 XCUITest。
         env["TEST_RUNNER_CYXBS_MOCK_TEST_BASE_URL"] = base_url
@@ -133,7 +141,7 @@ def run_ios(args, derived_data, base_url=None, student=None):
             "xcodebuild", "-workspace", str(IOS_WORKSPACE),
             "-scheme", "CyxbsMockTests", "-configuration", "Release",
             "-destination", args.destination,
-            "-derivedDataPath", derived_data, "-parallel-testing-enabled", "NO", *log_options, args.action,
+            "-derivedDataPath", derived_data, "-parallel-testing-enabled", "NO", *build_options, args.action,
         ],
         cwd=IOS_WORKSPACE.parent,
         env=env,

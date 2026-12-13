@@ -114,9 +114,15 @@ Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → andr
 
 模拟器启动失败或 adb 断开时，可能只有部分文件。此时先查看 Actions 中模拟器步骤的日志。
 
-iOS 构建和测试在同一个 `simulator` 任务中依次执行，日志可以分别展开。第一步用 `build-for-testing` 编译 Release 应用和 UI 测试包。构建成功后，第二步才启动 Mock 后端，用 `test-without-building` 在同一台模拟器上运行已编译的用例。
+iOS 构建和测试在同一个 `simulator` 任务中依次执行，日志可以分别展开。第一步用 `build-for-testing` 只编译 ARM64 模拟器所需的 Release 应用、依赖和 UI 测试包。构建成功后，第二步才启动 Mock 后端，用 `test-without-building` 在同一台模拟器上运行已编译的用例。本地开发和 Xcode Cloud 正式归档沿用各自的架构和优化设置。
 
-日常和发版 PR 的 iOS 控制台显示警告、错误和用例结果。到 Actions 运行页的 **Artifacts → ios-simulator-logs** 下载构建和测试原始日志，保留 7 天。构建失败时只会有已生成的日志。`ios-build.log` 包含 Xcode 构建耗时统计，控制台也会显示 Gradle 总耗时和任务缓存命中数。
+日常和发版 PR 的 Actions 摘要列出 Gradle 总耗时、Kotlin/Native 链接耗时、模拟器 Kotlin 编译任务和 Xcode 编译缓存的命中情况。到 **Artifacts → ios-simulator-logs** 下载诊断文件，保留 7 天。构建失败时只上传已生成的部分。
+
+| 文件 | 排查用途 |
+| --- | --- |
+| `gradle-profile/profile-*.html` | 解压后打开 **Task Execution**，按任务查看耗时和复用状态。并行任务的耗时不能直接相加。 |
+| `ios-build.log` | 查看 Xcode 耗时和 Gradle 详细日志。搜索任务名，对比两次构建的 `Build cache key`，或查看 `Caching disabled for task` 后的原因。 |
+| `ios-test.log` | 查看 XCUITest 执行结果。 |
 
 同一 PR 后续提交或重跑时可以复用 GitHub Actions 缓存。其他 PR 无法读取该 PR 写入的缓存。
 
@@ -124,7 +130,9 @@ iOS 构建和测试在同一个 `simulator` 任务中依次执行，日志可以
 | --- | --- |
 | Android 日常 PR 的 `test` 和 `pro` 构建 | Gradle 依赖和构建结果，跳过 Groovy 脚本缓存 |
 | Android 发版 PR 的 `build_release` | 仅下载的依赖和 Gradle 发行包，排除签名文件、编译脚本和任务输出 |
-| 日常和发版 PR 的 iOS 模拟器构建 | Gradle 依赖和构建结果，以及 `~/.konan/dependencies` 下的 LLVM 和 libffi |
+| iOS 模拟器的 Kotlin 构建 | Gradle 依赖和可缓存的任务输出，以及 `~/.konan/dependencies` 下的 LLVM 和 libffi |
+| CocoaPods 下载 | 按 `Podfile.lock` 保存下载缓存。锁文件变化时复用已有依赖，每次仍执行 `pod install --deployment`，应用模拟器补丁。 |
+| Swift 和 Clang 编译 | 只保存 `DerivedData/CompilationCache.noindex`。同一架构和 Xcode 构建版本下，原生工程变化时从上次快照恢复，由编译器按输入决定哪些结果可复用。 |
 
 发版 PR 只构建一次 `pro`。模拟器、内部群测试和合入后发布共用同一份 ARM64 正式包。独立的 UI 测试 APK 只负责运行用例，与正式包使用同一签名。[校验脚本](scripts/android/verify_test_apks.py) 会先核对版本、来源提交、文案和两个 APK 的 SHA256。若测试附件已过期，请重跑 `build_release` 和下游检查。
 
@@ -195,7 +203,7 @@ python3 .github/mock-test/run.py ios --action test-without-building \
 ├── scripts/
 │   ├── android/                 # 签名、构建、更新检查、模拟器测试和失败诊断
 │   │   └── publish/             # 官网发布、Bugly 上传
-│   ├── ios/                     # Xcode Cloud、TestFlight、App Store 提审
+│   ├── ios/                     # 编译统计、Xcode Cloud、TestFlight、App Store 提审
 │   ├── release/                 # 标题、文案、版本及产物校验
 │   └── notifications/           # 飞书通知和 PR 评论
 ├── mock-test/
