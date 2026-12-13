@@ -125,9 +125,8 @@ def run_ios(args, derived_data, base_url=None, student=None):
     if args.action != "test-without-building":
         build_options.append("-showBuildTimingSummary")
     if args.action == "build-for-testing" and env.get("GITHUB_ACTIONS") == "true":
-        # 只覆盖 GitHub 的 ARM64 模拟器。Podfile 默认会额外编译 Intel 架构。
+        # 模拟器架构由主工程和 Podfile 统一指定，CI 额外开启编译缓存和耗时统计。
         build_options.extend([
-            "ARCHS=arm64", "ONLY_ACTIVE_ARCH=YES",
             "COMPILATION_CACHE_ENABLE_CACHING=YES",
             "COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES",
             "CYXBS_GRADLE_PROFILE=YES",

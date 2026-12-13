@@ -114,7 +114,7 @@ Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → andr
 
 模拟器启动失败或 adb 断开时，可能只有部分文件。此时先查看 Actions 中模拟器步骤的日志。
 
-iOS 构建和测试在同一个 `simulator` 任务中依次执行，日志可以分别展开。第一步用 `build-for-testing` 只编译 ARM64 模拟器所需的 Release 应用、依赖和 UI 测试包。构建成功后，第二步才启动 Mock 后端，用 `test-without-building` 在同一台模拟器上运行已编译的用例。本地开发和 Xcode Cloud 正式归档沿用各自的架构和优化设置。
+iOS 构建和测试在同一个 `simulator` 任务中依次执行，日志可以分别展开。第一步用 `build-for-testing` 编译 Release 应用、依赖和 UI 测试包。构建成功后，第二步才启动 Mock 后端，用 `test-without-building` 在同一台模拟器上运行已编译的用例。本地和 GitHub CI 的模拟器都只编译 ARM64，由 Xcode 工程和 Podfile 统一配置。该设置不影响 Xcode Cloud 的真机归档。
 
 日常和发版 PR 的 Actions 摘要列出 Gradle 总耗时、Kotlin/Native 链接耗时、模拟器 Kotlin 编译任务和 Xcode 编译缓存的命中情况。到 **Artifacts → ios-simulator-logs** 下载诊断文件，保留 7 天。构建失败时只上传已生成的部分。
 
