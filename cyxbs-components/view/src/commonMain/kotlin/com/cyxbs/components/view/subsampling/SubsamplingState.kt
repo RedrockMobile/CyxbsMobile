@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -56,6 +57,7 @@ internal data class RenderSnapshot(
   val thumbnail: ImageBitmap? = null,
   val backgroundTiles: List<RenderedTile> = emptyList(),
   val foregroundTiles: List<RenderedTile> = emptyList(),
+  val isViewportFullyCovered: Boolean = false,
 )
 
 /**
@@ -171,11 +173,12 @@ class SubsamplingState internal constructor(
           }
 
           val coreVis = latestViewport.visibleNormalizedRect
-          val coreFullyCovered = currentTargetSpecs.isEmpty() || currentTargetSpecs.all { spec ->
+          val hasCoreSpecs = currentTargetSpecs.any { it.normalizedRect.overlaps(coreVis) }
+          val coreFullyCovered = hasCoreSpecs && currentTargetSpecs.all { spec ->
             !spec.normalizedRect.overlaps(coreVis) || loadedForeground.containsKey(spec.key)
           }
 
-          if (coreFullyCovered) {
+          if (coreFullyCovered || currentTargetSpecs.isEmpty()) {
             retainedBackground = emptyList()
           } else if (retainedBackground.isNotEmpty()) {
             val expanded = expandedVisibleRect(latestViewport)
@@ -187,13 +190,18 @@ class SubsamplingState internal constructor(
             thumbnail = thumbnail,
             backgroundTiles = retainedBackground,
             foregroundTiles = foregroundList,
+            isViewportFullyCovered = coreFullyCovered,
           )
-          if (renderSnapshot != newSnapshot) {
+          if (!isSameSnapshotFast(renderSnapshot, newSnapshot)) {
             renderSnapshot = newSnapshot
           }
         }
 
+        var levelDebounceJob: Job? = null
+
         fun clearHighResTiles(clearCache: Boolean) {
+          levelDebounceJob?.cancel()
+          levelDebounceJob = null
           for (job in activeJobs.values) {
             job.cancel()
           }
@@ -253,19 +261,18 @@ class SubsamplingState internal constructor(
               preloadMarginFraction = config.preloadMarginFraction,
             )
 
-            if (sampleSize != activeSampleSize) {
-              // 跨采样率层级缩放时保留旧层级清晰瓦片垫底，待新瓦片覆盖核心可见区后再退场，消除闪糊
-              if (loadedForeground.isNotEmpty() || retainedBackground.isNotEmpty()) {
-                val expanded = expandedVisibleRect(viewport)
-                retainedBackground = buildList {
-                  addAll(retainedBackground)
-                  addAll(loadedForeground.values)
-                }
-                  .filter { it.normalizedRect.overlaps(expanded) }
-                  .distinctBy { it.key }
-                  // 降序排列 sampleSize：更粗糙的旧层级先绘制垫底，更清晰的层级后绘制覆盖其上
-                  .sortedByDescending { it.key.sampleSize }
+            val sampleSizeChanged = sampleSize != activeSampleSize
+            if (sampleSizeChanged) {
+              // 跨采样率层级缩放时仅保留单一最近清晰层级垫底，避免快速连续缩放叠多层背景造成 GPU 过绘
+              val expanded = expandedVisibleRect(viewport)
+              val prevLayer = if (loadedForeground.isNotEmpty()) {
+                loadedForeground.values.filter { it.normalizedRect.overlaps(expanded) }
+              } else {
+                retainedBackground.filter { it.normalizedRect.overlaps(expanded) }
               }
+              retainedBackground = prevLayer
+              levelDebounceJob?.cancel()
+              levelDebounceJob = null
               for (job in activeJobs.values) {
                 job.cancel()
               }
@@ -297,6 +304,7 @@ class SubsamplingState internal constructor(
               }
             }
 
+            val missingSpecs = ArrayList<TileSpec>()
             for (spec in visibleSpecs) {
               val key = spec.key
               if (loadedForeground.containsKey(key)) continue
@@ -312,37 +320,63 @@ class SubsamplingState internal constructor(
                 continue
               }
 
-              if (activeJobs.containsKey(key)) continue
+              if (!activeJobs.containsKey(key)) {
+                missingSpecs.add(spec)
+              }
+            }
 
-              activeJobs[key] = launch {
-                val decoded = try {
-                  withContext(workerDispatcher) {
-                    createdDecoder.decodeRegion(spec.srcRect, key.sampleSize)
-                  }
-                } catch (ce: CancellationException) {
-                  throw ce
-                } catch (t: Throwable) {
-                  log(
-                    LOG_TAG,
-                    "Tile decode degraded: sampleSize=${key.sampleSize}, row=${key.row}, col=${key.col}, reason=${t::class.simpleName}: ${t.message}"
-                  )
-                  null
+            fun dispatchMissingTiles(specsToDecode: List<TileSpec>, expectedSampleSize: Int) {
+              for (spec in specsToDecode) {
+                val key = spec.key
+                if (key.sampleSize != activeSampleSize || loadedForeground.containsKey(key) || activeJobs.containsKey(key)) {
+                  continue
                 }
-
-                activeJobs.remove(key)
-                if (decoded != null && key.sampleSize == activeSampleSize) {
-                  val protectedKeys = currentTargetSpecs.mapTo(HashSet()) { it.key }
-                  memoryCache.put(key, decoded, protectedKeys = protectedKeys)
-                  if (key in protectedKeys) {
-                    loadedForeground[key] = RenderedTile(
-                      key = key,
-                      srcRect = spec.srcRect,
-                      normalizedRect = spec.normalizedRect,
-                      bitmap = decoded,
+                activeJobs[key] = launch {
+                  val decoded = try {
+                    withContext(workerDispatcher) {
+                      createdDecoder.decodeRegion(spec.srcRect, key.sampleSize)
+                    }
+                  } catch (ce: CancellationException) {
+                    throw ce
+                  } catch (t: Throwable) {
+                    log(
+                      LOG_TAG,
+                      "Tile decode degraded: sampleSize=${key.sampleSize}, row=${key.row}, col=${key.col}, reason=${t::class.simpleName}: ${t.message}"
                     )
-                    publishSnapshot()
+                    null
+                  }
+
+                  activeJobs.remove(key)
+                  if (decoded != null && key.sampleSize == expectedSampleSize && key.sampleSize == activeSampleSize) {
+                    val protectedKeys = currentTargetSpecs.mapTo(HashSet()) { it.key }
+                    memoryCache.put(key, decoded, protectedKeys = protectedKeys)
+                    if (key in protectedKeys) {
+                      loadedForeground[key] = RenderedTile(
+                        key = key,
+                        srcRect = spec.srcRect,
+                        normalizedRect = spec.normalizedRect,
+                        bitmap = decoded,
+                      )
+                      publishSnapshot()
+                    }
                   }
                 }
+              }
+            }
+
+            if (missingSpecs.isNotEmpty()) {
+              if (sampleSizeChanged || levelDebounceJob?.isActive == true) {
+                // 跨层级快速缩放时做 64ms 轻量防抖，避免不可中断的原生 decodeRegion 占满解码线程池
+                val targetSample = sampleSize
+                levelDebounceJob?.cancel()
+                levelDebounceJob = launch {
+                  delay(64L)
+                  if (activeSampleSize == targetSample) {
+                    dispatchMissingTiles(currentTargetSpecs, targetSample)
+                  }
+                }
+              } else {
+                dispatchMissingTiles(missingSpecs, sampleSize)
               }
             }
 
@@ -429,4 +463,23 @@ fun rememberSubsamplingState(
   }
 
   return state
+}
+
+private fun isSameSnapshotFast(a: RenderSnapshot, b: RenderSnapshot): Boolean {
+  if (a === b) return true
+  if (a.imageSize != b.imageSize ||
+    a.thumbnail !== b.thumbnail ||
+    a.isViewportFullyCovered != b.isViewportFullyCovered ||
+    a.backgroundTiles.size != b.backgroundTiles.size ||
+    a.foregroundTiles.size != b.foregroundTiles.size
+  ) {
+    return false
+  }
+  for (i in a.foregroundTiles.indices) {
+    if (a.foregroundTiles[i].key != b.foregroundTiles[i].key) return false
+  }
+  for (i in a.backgroundTiles.indices) {
+    if (a.backgroundTiles[i].key != b.backgroundTiles[i].key) return false
+  }
+  return true
 }

@@ -1,6 +1,7 @@
 package com.cyxbs.pages.map.model
 
 import com.cyxbs.components.config.serializable.defaultJson
+import com.cyxbs.components.utils.extensions.log
 import com.cyxbs.components.utils.network.HttpClientNoToken
 import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import io.github.vinceglb.filekit.FileKit
@@ -24,13 +25,16 @@ import okio.SYSTEM
 import okio.buffer
 import okio.use
 import kotlin.math.min
+import kotlin.time.TimeSource
 
+private const val MAP_IMAGE_LOG_TAG = "MapImageStore"
 private const val MAP_DIR_NAME = "map"
 private const val MANIFEST_FILE_NAME = "manifest.json"
 private const val MANIFEST_TMP_NAME = "manifest.json.tmp"
 private const val LEGACY_IMAGE_FILE_NAME = "map_image.jpg"
-private const val STREAM_BUFFER_SIZE = 32 * 1024
+private const val STREAM_BUFFER_SIZE = 128 * 1024
 private const val HEADER_PEEK_SIZE = 12
+private const val PROGRESS_EMIT_STEP = 0.01f
 
 internal actual fun createPlatformMapImageStore(): MapImageStore = FileMapImageStore()
 
@@ -83,18 +87,27 @@ internal class FileMapImageStore(
 
   override suspend fun readCached(): CachedMapImage? = withContext(Dispatchers.IO) {
     mutex.withLock {
+      val totalMark = TimeSource.Monotonic.markNow()
       cleanupLegacyFileOnce()
+      val manifestMark = TimeSource.Monotonic.markNow()
       val manifest = readManifestLocked() ?: run {
         if (fileSystem.exists(manifestFile)) {
           clearAllLocked()
         }
         return@withLock null
       }
+      val manifestReadMs = manifestMark.elapsedNow().inWholeMilliseconds
+      val validateMark = TimeSource.Monotonic.markNow()
       val imagePath = mapDir / manifest.fileName
       if (!isValidCachedImageLocked(imagePath, manifest.byteSize)) {
         clearAllLocked()
         return@withLock null
       }
+      val cacheValidateMs = validateMark.elapsedNow().inWholeMilliseconds
+      log(
+        MAP_IMAGE_LOG_TAG,
+        "readCached HIT: manifestReadMs=$manifestReadMs, cacheValidateMs=$cacheValidateMs, totalMs=${totalMark.elapsedNow().inWholeMilliseconds}, bytes=${manifest.byteSize}, version=${manifest.version}",
+      )
       CachedMapImage(
         source = SubsamplingImageSource.File(
           path = imagePath.toString(),
@@ -126,7 +139,17 @@ internal class FileMapImageStore(
     }
 
     try {
-      val meta = downloader(normalizedUrl, tmpFile, fileSystem, onProgress)
+      val totalMark = TimeSource.Monotonic.markNow()
+      var lastEmittedProgress = -1f
+      val throttledProgress: (Float) -> Unit = { progress ->
+        val clamped = progress.coerceIn(0f, 1f)
+        if (lastEmittedProgress < 0f || clamped >= 1f || clamped - lastEmittedProgress >= PROGRESS_EMIT_STEP) {
+          lastEmittedProgress = clamped
+          onProgress(clamped)
+        }
+      }
+      val meta = downloader(normalizedUrl, tmpFile, fileSystem, throttledProgress)
+      val commitMark = TimeSource.Monotonic.markNow()
       validateDownloadedMapImage(
         writtenBytes = meta.writtenBytes,
         contentLength = meta.contentLength,
@@ -146,6 +169,11 @@ internal class FileMapImageStore(
         writeManifestLocked(manifest)
         cleanupOtherFilesLocked(keepFileName = targetName)
       }
+      val commitMs = commitMark.elapsedNow().inWholeMilliseconds
+      log(
+        MAP_IMAGE_LOG_TAG,
+        "downloadAndCache DONE: bytes=${meta.writtenBytes}, commitMs=$commitMs, totalMs=${totalMark.elapsedNow().inWholeMilliseconds}, version=$version",
+      )
 
       SubsamplingImageSource.File(
         path = targetFile.toString(),
@@ -253,10 +281,13 @@ private suspend fun defaultStreamDownloadToFile(
   fileSystem: FileSystem,
   onProgress: (Float) -> Unit,
 ): StreamDownloadMeta {
+  val requestMark = TimeSource.Monotonic.markNow()
   return HttpClientNoToken.prepareMapImageStatement(normalizedUrl, onProgress).execute { response ->
+    val ttfbMs = requestMark.elapsedNow().inWholeMilliseconds
     ensureSuccessfulImageResponse(response.status)
     val contentLength = response.contentLength()
     val channel = response.bodyAsChannel()
+    val streamMark = TimeSource.Monotonic.markNow()
     val buffer = ByteArray(STREAM_BUFFER_SIZE)
     val headerBytes = ByteArray(HEADER_PEEK_SIZE)
     var headerLen = 0
@@ -278,6 +309,16 @@ private suspend fun defaultStreamDownloadToFile(
       }
       sink.flush()
     }
+    val streamMs = streamMark.elapsedNow().inWholeMilliseconds
+    val mbPerSec = if (streamMs > 0L) {
+      ((writtenBytes.toDouble() / (1024.0 * 1024.0)) / (streamMs.toDouble() / 1000.0) * 100.0).toLong() / 100.0
+    } else {
+      0.0
+    }
+    log(
+      MAP_IMAGE_LOG_TAG,
+      "streamDownload: ttfbMs=$ttfbMs, streamMs=$streamMs, bytes=$writtenBytes, contentLength=$contentLength, throughputMBps=$mbPerSec, bufferKB=${STREAM_BUFFER_SIZE / 1024}",
+    )
 
     StreamDownloadMeta(
       writtenBytes = writtenBytes,

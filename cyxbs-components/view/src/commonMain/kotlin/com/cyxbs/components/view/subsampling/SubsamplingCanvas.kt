@@ -33,20 +33,22 @@ fun SubsamplingCanvas(
       return@Canvas
     }
 
-    snapshot.thumbnail?.let { baseBitmap ->
-      drawImage(
-        image = baseBitmap,
-        dstOffset = IntOffset.Zero,
-        dstSize = IntSize(
-          width = canvasWidth.roundToInt().coerceAtLeast(1),
-          height = canvasHeight.roundToInt().coerceAtLeast(1),
-        ),
-        filterQuality = FilterQuality.Low,
-      )
-    }
+    if (!snapshot.isViewportFullyCovered) {
+      snapshot.thumbnail?.let { baseBitmap ->
+        drawImage(
+          image = baseBitmap,
+          dstOffset = IntOffset.Zero,
+          dstSize = IntSize(
+            width = canvasWidth.roundToInt().coerceAtLeast(1),
+            height = canvasHeight.roundToInt().coerceAtLeast(1),
+          ),
+          filterQuality = FilterQuality.Low,
+        )
+      }
 
-    for (tile in snapshot.backgroundTiles) {
-      drawAlignedTile(tile, imgWidth, imgHeight, canvasWidth, canvasHeight)
+      for (tile in snapshot.backgroundTiles) {
+        drawAlignedTile(tile, imgWidth, imgHeight, canvasWidth, canvasHeight)
+      }
     }
 
     for (tile in snapshot.foregroundTiles) {

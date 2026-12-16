@@ -11,9 +11,13 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import com.cyxbs.components.utils.extensions.log
 import kotlinx.coroutines.channels.Channel
 import java.io.ByteArrayInputStream
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.TimeSource
 
 internal actual suspend fun createPlatformRegionDecoder(
   source: SubsamplingImageSource,
@@ -25,15 +29,38 @@ private class AndroidRegionDecoder private constructor(
   private val rawSize: IntSize,
   private val rotationDegrees: Int,
   private val preferRgb565: Boolean,
-  private val allDecoders: List<BitmapRegionDecoder>,
+  private val source: SubsamplingImageSource,
+  private val maxPoolSize: Int,
+  firstDecoder: BitmapRegionDecoder,
 ) : RegionDecoder {
 
-  private val decoderPool = Channel<BitmapRegionDecoder>(capacity = allDecoders.size).apply {
-    for (decoder in allDecoders) {
-      trySend(decoder)
-    }
+  private val allDecoders = Collections.synchronizedList(mutableListOf(firstDecoder))
+  private val createdCount = AtomicInteger(1)
+  private val decoderPool = Channel<BitmapRegionDecoder>(capacity = maxPoolSize).apply {
+    trySend(firstDecoder)
   }
   private val closed = AtomicBoolean(false)
+
+  private suspend fun acquireDecoder(): BitmapRegionDecoder? {
+    decoderPool.tryReceive().getOrNull()?.let { return it }
+    if (!closed.get()) {
+      val current = createdCount.get()
+      if (current < maxPoolSize && createdCount.compareAndSet(current, current + 1)) {
+        val extra = runCatching { newNativeDecoder(source) }.getOrNull()
+        if (extra != null) {
+          if (closed.get()) {
+            if (!extra.isRecycled) extra.recycle()
+            return null
+          }
+          allDecoders.add(extra)
+          return extra
+        } else {
+          createdCount.decrementAndGet()
+        }
+      }
+    }
+    return decoderPool.receiveCatching().getOrNull()
+  }
 
   override suspend fun decodeRegion(region: IntRect, sampleSize: Int): ImageBitmap? {
     if (closed.get()) return null
@@ -44,7 +71,7 @@ private class AndroidRegionDecoder private constructor(
     )
     if (rawRect.width <= 0 || rawRect.height <= 0) return null
 
-    val decoder = decoderPool.receiveCatching().getOrNull() ?: return null
+    val decoder = acquireDecoder() ?: return null
     val decodedBitmap: Bitmap? = try {
       if (closed.get() || decoder.isRecycled) {
         null
@@ -81,10 +108,13 @@ private class AndroidRegionDecoder private constructor(
   override fun close() {
     if (!closed.compareAndSet(false, true)) return
     decoderPool.close()
-    for (decoder in allDecoders) {
-      if (!decoder.isRecycled) {
-        decoder.recycle()
+    synchronized(allDecoders) {
+      for (decoder in allDecoders) {
+        if (!decoder.isRecycled) {
+          decoder.recycle()
+        }
       }
+      allDecoders.clear()
     }
   }
 
@@ -93,29 +123,25 @@ private class AndroidRegionDecoder private constructor(
       source: SubsamplingImageSource,
       config: SubsamplingConfig,
     ): AndroidRegionDecoder {
+      val startMark = TimeSource.Monotonic.markNow()
       val rotationDegrees = readExifRotation(source)
       val poolCount = config.decoderParallelism.coerceIn(1, 4)
-      val decoders = ArrayList<BitmapRegionDecoder>(poolCount)
-      try {
-        repeat(poolCount) {
-          decoders.add(newNativeDecoder(source))
-        }
-        val first = decoders.first()
-        val rawSize = IntSize(first.width, first.height)
-        val displaySize = ExifOrientationTransform.rawToDisplaySize(rawSize, rotationDegrees)
-        return AndroidRegionDecoder(
-          imageSize = displaySize,
-          rawSize = rawSize,
-          rotationDegrees = rotationDegrees,
-          preferRgb565 = config.preferRgb565,
-          allDecoders = decoders,
-        )
-      } catch (t: Throwable) {
-        for (decoder in decoders) {
-          if (!decoder.isRecycled) decoder.recycle()
-        }
-        throw t
-      }
+      val first = newNativeDecoder(source)
+      val rawSize = IntSize(first.width, first.height)
+      val displaySize = ExifOrientationTransform.rawToDisplaySize(rawSize, rotationDegrees)
+      log(
+        "SubsamplingCanvas",
+        "AndroidRegionDecoder ready in ${startMark.elapsedNow().inWholeMilliseconds}ms (lazyPool=1/$poolCount, size=${displaySize.width}x${displaySize.height})",
+      )
+      return AndroidRegionDecoder(
+        imageSize = displaySize,
+        rawSize = rawSize,
+        rotationDegrees = rotationDegrees,
+        preferRgb565 = config.preferRgb565,
+        source = source,
+        maxPoolSize = poolCount,
+        firstDecoder = first,
+      )
     }
 
     private fun newNativeDecoder(source: SubsamplingImageSource): BitmapRegionDecoder {
