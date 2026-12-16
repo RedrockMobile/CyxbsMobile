@@ -34,7 +34,6 @@ private const val MANIFEST_TMP_NAME = "manifest.json.tmp"
 private const val LEGACY_IMAGE_FILE_NAME = "map_image.jpg"
 private const val STREAM_BUFFER_SIZE = 128 * 1024
 private const val HEADER_PEEK_SIZE = 12
-private const val PROGRESS_EMIT_STEP = 0.01f
 
 internal actual fun createPlatformMapImageStore(): MapImageStore = FileMapImageStore()
 
@@ -140,15 +139,7 @@ internal class FileMapImageStore(
 
     try {
       val totalMark = TimeSource.Monotonic.markNow()
-      var lastEmittedProgress = -1f
-      val throttledProgress: (Float) -> Unit = { progress ->
-        val clamped = progress.coerceIn(0f, 1f)
-        if (lastEmittedProgress < 0f || clamped >= 1f || clamped - lastEmittedProgress >= PROGRESS_EMIT_STEP) {
-          lastEmittedProgress = clamped
-          onProgress(clamped)
-        }
-      }
-      val meta = downloader(normalizedUrl, tmpFile, fileSystem, throttledProgress)
+      val meta = downloader(normalizedUrl, tmpFile, fileSystem, onProgress)
       val commitMark = TimeSource.Monotonic.markNow()
       validateDownloadedMapImage(
         writtenBytes = meta.writtenBytes,

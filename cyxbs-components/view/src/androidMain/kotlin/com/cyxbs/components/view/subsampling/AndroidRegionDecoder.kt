@@ -48,11 +48,18 @@ private class AndroidRegionDecoder private constructor(
       if (current < maxPoolSize && createdCount.compareAndSet(current, current + 1)) {
         val extra = runCatching { newNativeDecoder(source) }.getOrNull()
         if (extra != null) {
-          if (closed.get()) {
+          val added = synchronized(allDecoders) {
+            if (closed.get()) {
+              false
+            } else {
+              allDecoders.add(extra)
+              true
+            }
+          }
+          if (!added) {
             if (!extra.isRecycled) extra.recycle()
             return null
           }
-          allDecoders.add(extra)
           return extra
         } else {
           createdCount.decrementAndGet()

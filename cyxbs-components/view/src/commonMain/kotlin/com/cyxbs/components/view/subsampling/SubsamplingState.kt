@@ -57,7 +57,6 @@ internal data class RenderSnapshot(
   val thumbnail: ImageBitmap? = null,
   val backgroundTiles: List<RenderedTile> = emptyList(),
   val foregroundTiles: List<RenderedTile> = emptyList(),
-  val isViewportFullyCovered: Boolean = false,
 )
 
 /**
@@ -190,7 +189,6 @@ class SubsamplingState internal constructor(
             thumbnail = thumbnail,
             backgroundTiles = retainedBackground,
             foregroundTiles = foregroundList,
-            isViewportFullyCovered = coreFullyCovered,
           )
           if (!isSameSnapshotFast(renderSnapshot, newSnapshot)) {
             renderSnapshot = newSnapshot
@@ -263,14 +261,17 @@ class SubsamplingState internal constructor(
 
             val sampleSizeChanged = sampleSize != activeSampleSize
             if (sampleSizeChanged) {
-              // 跨采样率层级缩放时仅保留单一最近清晰层级垫底，避免快速连续缩放叠多层背景造成 GPU 过绘
-              val expanded = expandedVisibleRect(viewport)
-              val prevLayer = if (loadedForeground.isNotEmpty()) {
-                loadedForeground.values.filter { it.normalizedRect.overlaps(expanded) }
-              } else {
-                retainedBackground.filter { it.normalizedRect.overlaps(expanded) }
+              // 跨采样率层级缩放时保留旧层级清晰瓦片垫底，降序排列（粗层在下、细层在上），待新瓦片覆盖核心可见区后自动清空
+              if (loadedForeground.isNotEmpty() || retainedBackground.isNotEmpty()) {
+                val expanded = expandedVisibleRect(viewport)
+                retainedBackground = buildList {
+                  addAll(retainedBackground)
+                  addAll(loadedForeground.values)
+                }
+                  .filter { it.normalizedRect.overlaps(expanded) }
+                  .distinctBy { it.key }
+                  .sortedByDescending { it.key.sampleSize }
               }
-              retainedBackground = prevLayer
               levelDebounceJob?.cancel()
               levelDebounceJob = null
               for (job in activeJobs.values) {
@@ -365,8 +366,8 @@ class SubsamplingState internal constructor(
             }
 
             if (missingSpecs.isNotEmpty()) {
-              if (sampleSizeChanged || levelDebounceJob?.isActive == true) {
-                // 跨层级快速缩放时做 64ms 轻量防抖，避免不可中断的原生 decodeRegion 占满解码线程池
+              if (sampleSizeChanged) {
+                // 仅在真正跨层级时启动 64ms 防抖，避免不可中断的原生 decodeRegion 占满解码线程池
                 val targetSample = sampleSize
                 levelDebounceJob?.cancel()
                 levelDebounceJob = launch {
@@ -375,7 +376,8 @@ class SubsamplingState internal constructor(
                     dispatchMissingTiles(currentTargetSpecs, targetSample)
                   }
                 }
-              } else {
+              } else if (levelDebounceJob?.isActive != true) {
+                // 同层级拖动若防抖正在倒计时，不重置定时器，待其自然触发以免饥饿；否则立即派发
                 dispatchMissingTiles(missingSpecs, sampleSize)
               }
             }
@@ -469,7 +471,6 @@ private fun isSameSnapshotFast(a: RenderSnapshot, b: RenderSnapshot): Boolean {
   if (a === b) return true
   if (a.imageSize != b.imageSize ||
     a.thumbnail !== b.thumbnail ||
-    a.isViewportFullyCovered != b.isViewportFullyCovered ||
     a.backgroundTiles.size != b.backgroundTiles.size ||
     a.foregroundTiles.size != b.foregroundTiles.size
   ) {

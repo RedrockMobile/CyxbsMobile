@@ -122,10 +122,13 @@ internal fun validateDownloadedMapImage(
   }
 }
 
+private const val PROGRESS_EMIT_STEP = 0.01f
+
 internal suspend fun HttpClient.prepareMapImageStatement(
   normalizedUrl: String,
   onProgress: (Float) -> Unit,
 ): HttpStatement {
+  var lastEmittedProgress = -1f
   return prepareGet(normalizedUrl) {
     // 地图底图体积较大，局部放宽全局 10s requestTimeout，避免弱网下载必然超时
     timeout {
@@ -138,7 +141,10 @@ internal suspend fun HttpClient.prepareMapImageStatement(
       } else {
         0f
       }
-      onProgress(progress)
+      if (lastEmittedProgress < 0f || progress >= 1f || progress - lastEmittedProgress >= PROGRESS_EMIT_STEP) {
+        lastEmittedProgress = progress
+        onProgress(progress)
+      }
     }
   }
 }

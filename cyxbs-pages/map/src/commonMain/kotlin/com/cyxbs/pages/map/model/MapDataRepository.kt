@@ -34,31 +34,33 @@ object MapDataRepository {
    */
   private val jsonSettings = JsonSettingsFactory.get("map")
 
-  private var cachedMapInfo: MapInfo? = null
   private var cachedButtonInfo: ButtonInfo? = null
-  private var cachedCollectList: List<String>? = null
-  private var cachedSearchHistory: List<PlaceItem>? = null
   private val cachedPlaceDetails = mutableMapOf<String, PlaceDetails>()
 
   private val _mapInfoFlow = MutableStateFlow<MapInfo?>(null)
   val mapInfoFlow: StateFlow<MapInfo?> = _mapInfoFlow
 
+  internal fun clearMemoryCache() {
+    cachedButtonInfo = null
+    cachedPlaceDetails.clear()
+    _mapInfoFlow.value = null
+  }
+
   suspend fun saveMapInfo(mapInfo: MapInfo): Boolean {
-    cachedMapInfo = mapInfo
-    _mapInfoFlow.value = mapInfo
-    return jsonSettings.put(SETTING_KEY_MAP_INFO, mapInfo)
+    val saved = jsonSettings.put(SETTING_KEY_MAP_INFO, mapInfo)
+    if (saved) {
+      _mapInfoFlow.value = mapInfo
+    }
+    return saved
   }
 
   suspend fun getMapInfo(): MapInfo? {
-    cachedMapInfo?.let { return it }
     return jsonSettings.getOrNull<MapInfo>(SETTING_KEY_MAP_INFO)?.also {
-      cachedMapInfo = it
       _mapInfoFlow.value = it
     }
   }
 
   fun publishMapInfo(mapInfo: MapInfo) {
-    cachedMapInfo = mapInfo
     _mapInfoFlow.value = mapInfo
   }
 
@@ -109,50 +111,43 @@ object MapDataRepository {
   }
 
   /**
-   * 保存收藏信息
+   * 保存收藏信息（账号强相关，直写持久化避免切号/单测内存串态）
    */
   fun saveCollectList(list: List<String>) {
-    val snapshot = list.toList()
-    if (cachedCollectList == snapshot) return
-    cachedCollectList = snapshot
-    mapSettings.putString(SETTING_KEY_MAP_COLLECT_LIST, defaultJson.encodeToString<List<String>>(snapshot))
+    mapSettings.putString(SETTING_KEY_MAP_COLLECT_LIST, defaultJson.encodeToString<List<String>>(list))
   }
 
   /**
    * 拿取收藏信息
    */
   fun getCollectList(): List<String>? {
-    cachedCollectList?.let { return it }
     return mapSettings.getStringOrNull(SETTING_KEY_MAP_COLLECT_LIST)?.let { json ->
       runCatching {
         defaultJson.decodeFromString<List<String>>(json)
       }.onFailure {
         mapSettings.remove(SETTING_KEY_MAP_COLLECT_LIST)
       }.getOrNull()
-    }?.also { cachedCollectList = it }
+    }
   }
 
   /**
    * 保存搜索记录
    */
   fun saveSearchHistory(list: List<PlaceItem>) {
-    val snapshot = list.toList()
-    cachedSearchHistory = snapshot
-    mapSettings.putString(SETTING_KEY_MAP_SEARCH_HISTORY, defaultJson.encodeToString<List<PlaceItem>>(snapshot))
+    mapSettings.putString(SETTING_KEY_MAP_SEARCH_HISTORY, defaultJson.encodeToString<List<PlaceItem>>(list))
   }
 
   /**
    * 拿取搜索记录
    */
   fun getSearchHistory(): List<PlaceItem>? {
-    cachedSearchHistory?.let { return it }
     return mapSettings.getStringOrNull(SETTING_KEY_MAP_SEARCH_HISTORY)?.let { json ->
       runCatching {
         defaultJson.decodeFromString<List<PlaceItem>>(json)
       }.onFailure {
         mapSettings.remove(SETTING_KEY_MAP_SEARCH_HISTORY)
       }.getOrNull()
-    }?.also { cachedSearchHistory = it }
+    }
   }
 
 }

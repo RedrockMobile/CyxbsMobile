@@ -23,8 +23,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +57,7 @@ import com.cyxbs.pages.map.viewmodel.openMapNavigation
 import cyxbsmobile.cyxbs_pages.map.generated.resources.Res
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_detail_more
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_like
+import kotlinx.coroutines.flow.first
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_no_like
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_share
 import org.jetbrains.compose.resources.painterResource
@@ -297,10 +301,18 @@ private fun ImageBannerCompose(modifier: Modifier = Modifier, placeDetails: Plac
     modifier = modifier.fillMaxWidth().height(180.dp)
   ) {
     val viewmodel = viewModel { PlaceDetailViewModel() }
-    val isExpanded = viewmodel.bottomSheetState.isSettledAt(BottomSheetAnchor.Expanded)
+    val isExpanded by remember(viewmodel.bottomSheetState) {
+      derivedStateOf { viewmodel.bottomSheetState.isSettledAt(BottomSheetAnchor.Expanded) }
+    }
     val hasExpanded = remember(placeDetails.placeName) { mutableStateOf(false) }
-    if (isExpanded || viewmodel.bottomSheetState.expansionFraction > 0.05f) {
-      hasExpanded.value = true
+    LaunchedEffect(placeDetails.placeName, viewmodel.bottomSheetState) {
+      if (!hasExpanded.value) {
+        snapshotFlow {
+          viewmodel.bottomSheetState.isSettledAt(BottomSheetAnchor.Expanded) ||
+            viewmodel.bottomSheetState.expansionFraction > 0.05f
+        }.first { it }
+        hasExpanded.value = true
+      }
     }
     placeDetails.images?.takeIf { it.isNotEmpty() && hasExpanded.value }?.let { images ->
       val bannerPagerState = rememberBannerPagerState(
