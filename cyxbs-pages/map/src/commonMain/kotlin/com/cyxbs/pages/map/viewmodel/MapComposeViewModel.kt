@@ -261,6 +261,8 @@ class MapComposeViewModel : BaseViewModel() {
         mapInfo.value = it
         if (it != localMapInfo) {
           MapDataRepository.saveMapInfo(it)
+        } else {
+          MapDataRepository.publishMapInfo(it)
         }
         syncMapImage(it)
       } ?: run {
@@ -453,19 +455,20 @@ class MapComposeViewModel : BaseViewModel() {
   // 获取按钮信息
   fun getButtonInfo() {
     launchByViewModelScope {
-      MapDataRepository.getButtonInfo()?.let { buttonInfo ->
+      val localButtonInfo = MapDataRepository.getButtonInfo()
+      localButtonInfo?.let { buttonInfo ->
         buttonInfoItemList.clear()
         buttonInfoItemList.addAll(buttonInfo.buttonInfo)
       }
       MapRepository.getButtonInfo().getOrElse { throwable ->
         toast(NETWORK_ERROR_INFO)
-        MapDataRepository.getButtonInfo()
+        localButtonInfo
       }?.let { buttonInfo ->
         if (buttonInfo.buttonInfo != buttonInfoItemList.toList()) {
           buttonInfoItemList.clear()
           buttonInfoItemList.addAll(buttonInfo.buttonInfo)
         }
-        if (MapDataRepository.getButtonInfo() != buttonInfo) {
+        if (localButtonInfo != buttonInfo) {
           MapDataRepository.saveButtonInfo(buttonInfo)
         }
       }
@@ -528,35 +531,34 @@ class MapComposeViewModel : BaseViewModel() {
     var isFind = false
     var realOffset = Offset.Zero
     var placeId = anchorItemState.placeId
-    mapInfo.placeList.forEach { placeItem ->
-      if (!isFind) {
-        // 先寻找标签
-        val getOffset = calculateClickTagInMap(
+    outer@ for (placeItem in mapInfo.placeList) {
+      // 先寻找标签
+      val getOffset = calculateClickTagInMap(
+        currentOffset = originOffset,
+        placeItem = placeItem,
+        containerSize = mapContainer.value,
+        mapSize = IntSize(mapInfo.mapWidth, mapInfo.mapHeight)
+      )
+      if (getOffset != Offset.Zero) {
+        realOffset = getOffset
+        placeId = placeItem.placeId
+        isFind = true
+        break@outer
+      }
+      // 再寻找建筑
+      for (placeBuildingItem in placeItem.buildingList) {
+        val getOffsetFromBuilding = calculateClickBuildingInMap(
           currentOffset = originOffset,
           placeItem = placeItem,
+          placeBuildingItem = placeBuildingItem,
           containerSize = mapContainer.value,
           mapSize = IntSize(mapInfo.mapWidth, mapInfo.mapHeight)
         )
-        if (getOffset != Offset.Zero) {
-          realOffset = getOffset
+        if (getOffsetFromBuilding != Offset.Zero) {
+          realOffset = getOffsetFromBuilding
           placeId = placeItem.placeId
           isFind = true
-        } else {
-          // 再寻找建筑
-          placeItem.buildingList.forEach { placeBuildingItem ->
-            val getOffsetFromBuilding = calculateClickBuildingInMap(
-              currentOffset = originOffset,
-              placeItem = placeItem,
-              placeBuildingItem = placeBuildingItem,
-              containerSize = mapContainer.value,
-              mapSize = IntSize(mapInfo.mapWidth, mapInfo.mapHeight)
-            )
-            if (getOffsetFromBuilding != Offset.Zero) {
-              realOffset = getOffsetFromBuilding
-              placeId = placeItem.placeId
-              isFind = true
-            }
-          }
+          break@outer
         }
       }
     }

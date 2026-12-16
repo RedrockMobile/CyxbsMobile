@@ -45,6 +45,7 @@ import com.cyxbs.components.utils.compose.clickableSingle
 import com.cyxbs.components.utils.compose.dark
 import com.cyxbs.components.utils.compose.getWindowScreenSize
 import com.cyxbs.components.utils.extensions.ImageFromUrlCompose
+import com.cyxbs.components.view.ui.bottomsheet.BottomSheetAnchor
 import com.cyxbs.components.view.ui.bottomsheet.LocalBottomSheetScope
 import com.cyxbs.pages.map.model.bean.PlaceDetails
 import com.cyxbs.pages.map.util.clickAnimation
@@ -85,8 +86,9 @@ fun PlaceDetailBottomSheetContent() {
         modifier = Modifier.padding(24.dp),
       )
     } else {
+      val constraintSet = createConstraintSet()
       ConstraintLayout(
-        constraintSet = createConstraintSet(),
+        constraintSet = constraintSet,
         modifier = Modifier
           .fillMaxSize()
           .verticalScroll(scrollState)
@@ -155,7 +157,7 @@ private fun PlaceTitleCompose(modifier: Modifier = Modifier, placeDetails: Place
     modifier = modifier
       .width(300.dp)
       .padding(end = 15.dp)
-      .basicMarquee(iterations = Int.MAX_VALUE),
+      .basicMarquee(iterations = 1),
     text = placeDetails.placeName,
     fontWeight = FontWeight.Bold,
     fontSize = 23.sp,
@@ -177,7 +179,7 @@ private fun PlaceAttributeListCompose(modifier: Modifier = Modifier, placeDetail
         val item = placeAttribute[index]
         val textColor = 0XFF778AA9.dark(0XFFA1A1A2)
         Text(
-          modifier = modifier
+          modifier = Modifier
             .padding(top = 10.dp, bottom = 8.dp, end = 12.dp)
             .clickAnimation()
             .border(
@@ -294,7 +296,13 @@ private fun ImageBannerCompose(modifier: Modifier = Modifier, placeDetails: Plac
   Box(
     modifier = modifier.fillMaxWidth().height(180.dp)
   ) {
-    placeDetails.images?.let { images ->
+    val viewmodel = viewModel { PlaceDetailViewModel() }
+    val isExpanded = viewmodel.bottomSheetState.isSettledAt(BottomSheetAnchor.Expanded)
+    val hasExpanded = remember(placeDetails.placeName) { mutableStateOf(false) }
+    if (isExpanded || viewmodel.bottomSheetState.expansionFraction > 0.05f) {
+      hasExpanded.value = true
+    }
+    placeDetails.images?.takeIf { it.isNotEmpty() && hasExpanded.value }?.let { images ->
       val bannerPagerState = rememberBannerPagerState(
         pageCount = images.size,
         isScrollInfinite = images.size >= 3
@@ -303,11 +311,12 @@ private fun ImageBannerCompose(modifier: Modifier = Modifier, placeDetails: Plac
         pageCount = images.size,
         pagerState = bannerPagerState,
         modifier = Modifier.fillMaxSize(),
-        isAutoScroll = true,
+        isAutoScroll = isExpanded,
         scrollTime = 3000L,
         scrollDuration = 2000,
         contentPadding = PaddingValues(horizontal = 20.dp),
-        pageSpacing = 4.dp
+        pageSpacing = 4.dp,
+        beyondViewportPageCount = 1,
       ) { index, virtualIndex ->
         ImageFromUrlCompose(
           url = images[index],
@@ -382,7 +391,7 @@ private fun DetailAboutListCompose(modifier: Modifier = Modifier, placeDetails: 
       tags.forEach { tag ->
         val textColor = 0XFF234780.dark(0XFFA1A1A2)
         Text(
-          modifier = modifier
+          modifier = Modifier
             .padding(bottom = 12.dp, end = 12.dp)
             .clickAnimation()
             .border(
@@ -404,10 +413,12 @@ private fun DetailAboutListCompose(modifier: Modifier = Modifier, placeDetails: 
 @Composable
 private fun createConstraintSet(): ConstraintSet {
   val windowSize = getWindowScreenSize()
-  return ConstraintSet {
-    PlaceDetailConstraintSet(
-      scope = this,
-      windowSize = windowSize
-    ).createConstrain()
+  return remember(windowSize) {
+    ConstraintSet {
+      PlaceDetailConstraintSet(
+        scope = this,
+        windowSize = windowSize
+      ).createConstrain()
+    }
   }
 }

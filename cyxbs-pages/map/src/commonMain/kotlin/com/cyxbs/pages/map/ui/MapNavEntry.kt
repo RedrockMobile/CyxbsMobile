@@ -78,6 +78,7 @@ import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_search_edit_text_i
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_unlock
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_vr
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_vr_description
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.take
@@ -105,11 +106,19 @@ class MapNavEntry : AppNavEntry<MapNavArgument>() {
     val viewmodel = viewModel { MapComposeViewModel() } // wasm 无法反射 new 对象，这里需要提供 factory
     MapScreen(argument)
     MapProgressDialog()
-    DownloadFailedDialog(argument)
+    if (viewmodel.downloadFailedDialogState.value) {
+      DownloadFailedDialog(argument)
+    }
     MapUpdateDialog()
-    UploadPhotoDialog(viewmodel.uploadPhotoDialogState, viewmodel.uploadPlaceId.value)
-    UploadPhotoResult(viewmodel.uploadPhotoResultState)
-    UploadingPhotoProgressDialog()
+    if (viewmodel.uploadPhotoDialogState.value) {
+      UploadPhotoDialog(viewmodel.uploadPhotoDialogState, viewmodel.uploadPlaceId.value)
+    }
+    if (viewmodel.uploadPhotoResultState.value) {
+      UploadPhotoResult(viewmodel.uploadPhotoResultState)
+    }
+    if (viewmodel.uploadingPhotoState.value) {
+      UploadingPhotoProgressDialog()
+    }
   }
 }
 
@@ -508,6 +517,7 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
   // 初次加载的focus地点
   LaunchedEffect(Unit) {
     launch {
+      var eventJob: Job? = null
       viewmodel.mapUiEvent.collect { event ->
         when (event) {
           is MapUiEvent.SearchToPlace -> showPlaceDetail(event.placeId, false)
@@ -526,14 +536,17 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
           event is MapUiEvent.ShowAnchorList) {
           MapComposeViewModel.emitNavEvent(MapNavEvent.CollapseSearch)
         }
-        mapUiController.handleMapUiEvent(
-          event = event,
-          scope = this,
-          mapInfo = viewmodel.mapInfo.value,
-          maxScale = viewmodel.maxScale,
-          collectList = viewmodel.collectListState.toList(),
-          calculatePlaceOffset = viewmodel::calculatePlaceOffset,
-        )
+        eventJob?.cancel()
+        eventJob = launch {
+          mapUiController.handleMapUiEvent(
+            event = event,
+            scope = this,
+            mapInfo = viewmodel.mapInfo.value,
+            maxScale = viewmodel.maxScale,
+            collectList = viewmodel.collectListState.toList(),
+            calculatePlaceOffset = viewmodel::calculatePlaceOffset,
+          )
+        }
       }
     }
     launch {
@@ -541,8 +554,7 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
         .filter { it != IntSize.Zero }
         .take(1)
         .collect {
-          // 这里如果立即执行会导致图片加载很奇怪，推测是立即执行时布局还在调整，故这里延迟200ms
-          delay(200)
+          delay(16)
           viewmodel.mapInfo.value?.let {
             argument.placeSearch?.let { placeSearch ->
               viewmodel.placeSearch(placeSearch)

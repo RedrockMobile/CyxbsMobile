@@ -7,6 +7,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -80,7 +81,10 @@ class SubsamplingState internal constructor(
   val intrinsicSize: IntSize
     get() = (loadState as? SubsamplingLoadState.Ready)?.imageSize ?: IntSize.Zero
 
-  internal var renderSnapshot: RenderSnapshot by mutableStateOf(RenderSnapshot())
+  internal var renderSnapshot: RenderSnapshot by mutableStateOf(
+    value = RenderSnapshot(),
+    policy = referentialEqualityPolicy(),
+  )
     private set
 
   internal var isLifecycleActive: Boolean by mutableStateOf(true)
