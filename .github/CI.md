@@ -212,7 +212,7 @@ python3 .github/mock-test/run.py ios --action test-without-building \
 │   └── android/                 # 独立的 UI Automator 工程
 ├── PULL_REQUEST_TEMPLATE/
 │   └── release.md               # 发版 PR 模板
-├── README.md                    # CI 总览
+├── CI.md                        # CI 总览
 └── RELEASE.md                   # 移动端发版指南
 ```
 
