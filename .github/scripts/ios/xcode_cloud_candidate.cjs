@@ -1,5 +1,6 @@
 const { execFileSync } = require('node:child_process');
-const { appendFileSync, readFileSync } = require('node:fs');
+const { appendFileSync } = require('node:fs');
+const { join } = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { bundleId, request, required } = require('./app_store_connect.cjs');
 const { checkDistribution } = require('./rejection.cjs');
@@ -26,20 +27,11 @@ async function findRef(repositoryId, ref) {
   }
 }
 
-/** 从实际归档源码读取 App 和 Widget 的版本。日常包使用当前检出，补发时指定修复提交。 */
+/** 与 Xcode 构建共用 Gradle 版本解析。日常包使用当前检出，补发时指定修复提交。 */
 function archiveVersion(sha, cwd = process.cwd()) {
-  const path = 'cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOS.xcodeproj/project.pbxproj';
-  const project = sha
-    ? execFileSync('git', ['show', `${sha}:${path}`], { cwd, encoding: 'utf8' })
-    : readFileSync(path, 'utf8');
-  const versions = [...project.matchAll(/^\s*MARKETING_VERSION\s*=\s*([^;\s]+);/gm)]
-    .map(([, value]) => value);
-  if (!versions.length) throw new Error('未读取到 iOS 工程的 MARKETING_VERSION。');
-  const version = versions[0];
-  if (!versions.every(value => value === version)) {
-    throw new Error(`请将 iOS App 和 Widget 的 MARKETING_VERSION 统一为 ${version}。`);
-  }
-  return version;
+  const args = [join(__dirname, '../release/version.py'), 'ios'];
+  if (sha) args.push('--sha', sha);
+  return execFileSync('python3', args, { cwd, encoding: 'utf8' }).trim();
 }
 
 /** develop 只归档一次，日常外测包必须同时具备正式提审资格。 */

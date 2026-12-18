@@ -44,7 +44,8 @@ Xcode Cloud 的工作流保存在 Apple 服务端；仓库里的 shell 脚本不
 所有归档都具备商店提审资格。常规发版复用同一提交的日常包，联调 PR 只跑模拟器测试。拒审期间暂停日常归档和外测，[修复 PR](../../../.github/RELEASE_TROUBLESHOOTING.md#ios-拒审后补发) 合入后再触发 Cloud，核对修复提交后重新送审。
 
 - 关闭分支推送、PR 和定时自动触发，检查已有工作流是否也会构建同一提交。不要添加自动分发到测试组的 Post-action，GitHub 会先核对 Build。
-- App 和 Widget 均启用自动签名，使用上面的 Team ID 和 App Group。两者的 `MARKETING_VERSION` 保持一致。将产品 Settings 的 **Next Build Number** 设置为高于已有构建号的值，后续由 Cloud 递增。
+- App 和 Widget 均启用自动签名，使用上面的 Team ID 和 App Group。将产品 Settings 的 **Next Build Number** 设置为高于已有构建号的值，后续由 Cloud 递增。
+- Xcode 构建时从当前提交的 [gradle.properties](../../../gradle.properties) 读取 `cyxbs.versionName`，将去掉后缀的版本号写入 App 和 Widget 的构建目录。只改版本时直接重新构建即可。拒审补发沿用修复标签里的版本。
 - 不要设置 `OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED=YES`，否则会跳过 Kotlin 编译。请保留发布归档及 dSYM，供崩溃符号化使用。
 
 ## 本地验证

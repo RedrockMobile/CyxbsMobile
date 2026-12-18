@@ -1,9 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
-const { dirname, join } = require('node:path');
+const { join } = require('node:path');
 const { verifyHistory, verifyFix, pinFix, syncRelease, notifySyncConflict } = require('./fix.cjs');
 
 test('修复只接受原提交上的独立变更，禁止夹带 develop 新代码和版本预增', async t => {
@@ -18,12 +18,10 @@ test('修复只接受原提交上的独立变更，禁止夹带 develop 新代�
     return git('rev-parse', 'HEAD');
   };
   git('init', '-q', '-b', 'develop');
-  const project = 'cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOS.xcodeproj/project.pbxproj';
-  mkdirSync(dirname(join(cwd, project)), { recursive: true });
-  commit(project, 'MARKETING_VERSION = 7.0.0;');
-  const base = commit('gradle.properties', 'cyxbs.versionCode=94');
-  commit(project, 'MARKETING_VERSION = 7.0.1;');
-  const previous = commit('gradle.properties', 'cyxbs.versionCode=95');
+  const originalVersion = 'cyxbs.versionCode=94\ncyxbs.versionName=7.0.0-alpha';
+  const nextVersion = 'cyxbs.versionCode=95\ncyxbs.versionName=7.0.1-alpha';
+  const base = commit('gradle.properties', originalVersion);
+  const previous = commit('gradle.properties', nextVersion);
   git('branch', 'release', previous);
   const develop = commit('feature', '下一版新功能');
   git('update-ref', 'refs/remotes/origin/develop', develop);
@@ -76,11 +74,10 @@ test('修复只接受原提交上的独立变更，禁止夹带 develop 新代�
   const fix = await pinFix({ github, context }, cwd);
   assert.equal(fix.tag, 'ios-fix-pr-43-7.0.0-94');
   assert.equal(refs[0].ref, 'refs/tags/ios-fix-pr-43-7.0.0-94');
-  assert.equal(git('show', `${fix.tag}:gradle.properties`), 'cyxbs.versionCode=94');
-  assert.equal(git('show', 'release:gradle.properties'), 'cyxbs.versionCode=95');
+  assert.equal(git('show', `${fix.tag}:gradle.properties`), originalVersion);
+  assert.equal(git('show', 'release:gradle.properties'), nextVersion);
   assert.equal(fix.sha, fixed);
   assert.equal(fix.version, '7.0.0');
-  assert.equal(git('show', `release:${project}`), 'MARKETING_VERSION = 7.0.1;');
   // 同步完整合并记录后，下一次发版的 develop 必须包含 release 最新提交。
   github.rest.repos = { merge: async ({ base, head, commit_message }) => {
     assert.equal(base, 'develop');
@@ -91,7 +88,7 @@ test('修复只接受原提交上的独立变更，禁止夹带 develop 新代�
   } };
   assert.equal(await syncRelease({ github, context }), true);
   const synced = git('rev-parse', 'HEAD');
-  assert.equal(git('show', 'develop:gradle.properties'), 'cyxbs.versionCode=95');
+  assert.equal(git('show', 'develop:gradle.properties'), nextVersion);
   assert.equal(git('show', 'develop:feature'), '下一版新功能');
   assert.equal(git('show', 'develop:fix'), '修复登录问题');
   assert.equal(git('merge-base', 'develop', 'release'), pr.merge_commit_sha);
@@ -107,7 +104,7 @@ test('修复只接受原提交上的独立变更，禁止夹带 develop 新代�
   await assert.rejects(pinFix({ github, context }, cwd), /补发标题/);
   git('switch', '-q', '-c', 'ios-fix/pr43_7.0.0_94', fixed);
   // 再次拒审时基点已变为第一次补发的提交。
-  assert.throws(() => verifyHistory(fixed, commit('gradle.properties', 'cyxbs.versionCode=95'), cwd), /Gradle/);
+  assert.throws(() => verifyHistory(fixed, commit('gradle.properties', nextVersion), cwd), /Gradle/);
   git('merge', '-q', '--no-edit', develop);
   assert.throws(() => verifyHistory(base, 'HEAD', cwd), /只追加/);
 });

@@ -33,7 +33,9 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
           persist-credentials: false
-          sparse-checkout: .github/scripts/ios
+          sparse-checkout: |
+            .github/scripts/ios
+            .github/scripts/release
       - id: pin
         uses: actions/github-script@v9
         with:

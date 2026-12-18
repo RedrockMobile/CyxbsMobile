@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const { generateKeyPairSync, verify } = require('node:crypto');
 const { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -13,6 +14,25 @@ const { resubmitFix } = require('./publish.cjs');
 const repo = 'RedrockMobile/CyxbsMobile';
 const version = archiveVersion();
 const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+
+test('仅修改 Gradle 版本后，归档校验和 App、Widget 的版本同步变化，保留构建号', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'ios-version-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const script = join(__dirname, '../release/version.py');
+  const ios = join(__dirname, '../../../cyxbs-applications/pro/iosApp');
+  // 复用同一输出目录，模拟拉取新版本后不清理缓存直接构建。
+  for (const [name, expected] of [['7.0.1-alpha', '7.0.1'], ['7.1.0', '7.1.0']]) {
+    writeFileSync(join(cwd, 'gradle.properties'), `cyxbs.versionName=${name}\ncyxbs.versionCode=95\n`);
+    assert.equal(archiveVersion(undefined, cwd), expected);
+    for (const target of ['CyxbsMobile2019_iOS', 'CyxbsWidget']) {
+      const output = join(cwd, target + '.plist');
+      execFileSync('python3', [script, 'ios', '--plist', join(ios, target, 'Info.plist'), output], { cwd });
+      const plist = readFileSync(output, 'utf8');
+      assert.equal(plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)/)?.[1], expected);
+      assert.ok(plist.includes('$(CURRENT_PROJECT_VERSION)'));
+    }
+  }
+});
 
 /** 将合入提交与 PR 源提交分开，防止日常构建误用合入前的源码。 */
 function pr(head, base, merged = false) {

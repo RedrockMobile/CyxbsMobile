@@ -44,7 +44,7 @@ flowchart TD
 | --- | --- |
 | 版本号 `X.Y.Z` | 大版本升 X，常规功能升 Y，修复或小改动升 Z |
 | Android | 版本号高于线上版本。标题中的构建号等于[线上 version_code](https://app.redrock.team/cyxbsAppUpdate.json) 加 1 |
-| iOS | 合入 `develop` 前将 App 和 Widget 的 `MARKETING_VERSION` 设为标题中的版本号。标题保留工程构建号，TestFlight 构建号由 Cloud 单独生成 |
+| iOS | App 和 Widget 从 [gradle.properties](../gradle.properties) 的 `cyxbs.versionName` 取版本号。例如 `7.0.1-alpha` 对应 `v7.0.1-95`。合入 `develop` 前确认版本号与计划一致，TestFlight 构建号由 Cloud 单独生成 |
 
 ## 核对、合入和发布
 
