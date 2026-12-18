@@ -2,6 +2,11 @@ name: iOS Release UI tests
 
 on:
   workflow_call:
+    inputs:
+      fix_sha:
+        description: 拒审补发时，指定合并 release 前的修复提交
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -13,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.fix_sha || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-java@v6
         with:

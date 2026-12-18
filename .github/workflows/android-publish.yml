@@ -50,13 +50,15 @@ jobs:
           matches = [pr for pr in json.loads((temp / 'pulls.json').read_text())
                      if pr.get('merge_commit_sha') == os.environ['GITHUB_SHA']
                      and pr['base']['ref'] == 'release'
-                     and pr['head']['ref'] == 'develop'
+                     and (pr['head']['ref'] == 'develop' or pr['head']['ref'].startswith('ios-fix/'))
                      and (pr['head'].get('repo') or {}).get('full_name') == os.environ['GITHUB_REPOSITORY']
                      and pr.get('merged_at')]
           if len(matches) != 1:
-              raise SystemExit('release push 必须对应唯一的 develop 合并 PR')
+              raise SystemExit('release push 必须对应唯一的发版合并 PR')
           pr = matches[0]
           plan = parse_release_pr(pr['title'], pr.get('body'))
+          if pr['head']['ref'] != 'develop' and plan['android'] is not None:
+              raise SystemExit('iOS 补发分支禁止发布 Android')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write(f"android={json.dumps(plan['android'] is not None)}\n")
               if plan['android'] is not None:

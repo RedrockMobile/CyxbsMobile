@@ -14,13 +14,12 @@ function required(name) {
 function token() {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
   const iat = Math.floor(Date.now() / 1000);
-  const header = encode({ alg: 'ES256', kid: required('XCODE_CLOUD_KEY_ID'), typ: 'JWT' });
-  const claims = encode({
-    iss: required('XCODE_CLOUD_ISSUER_ID'), iat, exp: iat + 600, aud: 'appstoreconnect-v1',
-  });
+  const header = encode({ alg: 'ES256', kid: required('ASC_KEY_ID'), typ: 'JWT' });
+  // Apple 要求个人密钥使用固定的 sub，不附带团队密钥的 iss。
+  const claims = encode({ sub: 'user', iat, exp: iat + 600, aud: 'appstoreconnect-v1' });
   const data = `${header}.${claims}`;
   const signature = sign('sha256', Buffer.from(data), {
-    key: required('XCODE_CLOUD_PRIVATE_KEY'),
+    key: required('ASC_PRIVATE_KEY'),
     dsaEncoding: 'ieee-p1363',
   });
   return `${data}.${signature.toString('base64url')}`;

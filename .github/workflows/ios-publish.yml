@@ -14,21 +14,160 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    # 只处理本仓库 develop 合入 release 的 PR。普通关闭和 Android 回写提交不会提审。
-    if: ${{ github.event.pull_request.merged && github.event.pull_request.head.ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository }}
+  # 合入后来源分支会被自动删除。将同步 release 前通过检查的修复提交固定为 Cloud 可读取的标签。
+  pin_fix:
+    if: >-
+      ${{ github.event.pull_request.merged && startsWith(github.event.pull_request.head.ref, 'ios-fix/') &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          endsWith(github.event.pull_request.title, '-ios') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      fix: ${{ steps.pin.outputs.result }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - id: pin
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { pinFix } = require('./.github/scripts/ios/fix.cjs');
+            return await pinFix({ github, context });
+
+  # iOS 单端发版也要同步合并历史。双端发版由 Android 同步，避免与版本回写竞争。
+  sync_release:
+    needs: pin_fix
+    if: >-
+      ${{ !cancelled() && github.event.pull_request.merged &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          endsWith(github.event.pull_request.title, '-ios') &&
+          (github.event.pull_request.head.ref == 'develop' || needs.pin_fix.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 复用已有 develop 写入权限的发布 App
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: 将 release 的合并提交同步到 develop
+        id: sync
+        uses: actions/github-script@v9
+        with:
+          github-token: ${{ steps.app.outputs.token }}
+          script: |
+            const { syncRelease } = require('./.github/scripts/ios/fix.cjs');
+            return await syncRelease({ github, context, core });
+      - name: 提醒修复 PR 作者和合并人处理冲突
+        if: steps.sync.outputs.result == 'false'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { notifySyncConflict } = require('./.github/scripts/ios/fix.cjs');
+            await notifySyncConflict({ github, context });
+            core.setFailed('合并冲突，请按修复 PR 的评论手动同步到 develop。');
+
+  archive_fix:
+    needs: pin_fix
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    environment: github-ios-distribution
+    outputs:
+      candidate: ${{ steps.archive.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+      - name: 核对 Apple 拒审状态并从修复标签归档
+        id: archive
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          XCODE_CLOUD_WORKFLOW_ID: ${{ vars.CYXBS_XCODE_CLOUD_WORKFLOW_ID }}
+          IOS_FIX: ${{ needs.pin_fix.outputs.fix }}
+        run: node .github/scripts/ios/fix.cjs
+
+  publish:
+    needs: [pin_fix, archive_fix]
+    # 普通发版只复用 develop 包，拒审补发必须等独立归档成功。
+    if: >-
+      ${{ !cancelled() && github.event.pull_request.merged &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          !endsWith(github.event.pull_request.title, '-android') &&
+          (github.event.pull_request.head.ref == 'develop' || needs.archive_fix.result == 'success') }}
+    runs-on: ubuntu-latest
+    environment: github-ios-distribution
+    timeout-minutes: 15
+    outputs:
+      review: ${{ steps.submit.outputs.review }}
+    steps:
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Submit the verified TestFlight build to App Review
+        id: submit
         env:
           GH_TOKEN: ${{ github.token }}
-          XCODE_CLOUD_KEY_ID: ${{ secrets.XCODE_CLOUD_KEY_ID }}
-          XCODE_CLOUD_ISSUER_ID: ${{ secrets.XCODE_CLOUD_ISSUER_ID }}
-          XCODE_CLOUD_PRIVATE_KEY: ${{ secrets.XCODE_CLOUD_PRIVATE_KEY }}
+          IOS_FIX: ${{ needs.pin_fix.outputs.fix }}
+          IOS_FIX_CANDIDATE: ${{ needs.archive_fix.outputs.candidate }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: node .github/scripts/ios/publish.cjs
+
+  # 登记评论或启用失败时可单独重跑，不会再次提审，也不需要 Apple 密钥。
+  track:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.review != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: write
+    # 与定时查询共用队列，防止上一版关停任务时覆盖新版的启用请求。
+    concurrency:
+      group: ios-app-store-review
+      queue: max
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 在发版 PR 记录已提审的版本和构建
+        id: record
+        uses: actions/github-script@v9
+        env:
+          REVIEW: ${{ needs.publish.outputs.review }}
+        with:
+          script: |
+            const { recordReview } = require('./.github/scripts/ios/review.cjs');
+            return await recordReview({ github, context }, JSON.parse(process.env.REVIEW));
+      - name: 启用 App Store 审核查询
+        if: steps.record.outputs.result == 'true'
+        uses: actions/github-script@v9
+        with:
+          # 只对幂等的启用请求重试，避免重复评论。
+          retries: 3
+          script: |
+            await github.rest.actions.enableWorkflow({ ...context.repo, workflow_id: 'ios-review.yml' });

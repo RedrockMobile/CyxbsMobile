@@ -1,4 +1,6 @@
 name: Release Candidate
+run-name: >-
+  ${{ format('release #{0} · {1}', github.event.pull_request.number, github.event.pull_request.title) }}
 
 on:
   pull_request:
@@ -20,6 +22,11 @@ concurrency:
 jobs:
   check_candidate_source:
     runs-on: ubuntu-latest
+    outputs:
+      fix_sha: ${{ steps.fix.outputs.result }}
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: Check whether the PR can run candidate tests
         env:
@@ -31,32 +38,63 @@ jobs:
             echo '::error::发版候选 PR 必须来自本仓库。'
             exit 1
           fi
-          if [ "$HEAD_REF" != develop ] && [ "$HEAD_REF" != release-test ]; then
-            echo '::error::发版候选 PR 必须来自 develop 或 release-test。'
+          # 修复分支的完整名称和补发标题由后面的 verifyFix 对照原拒审记录核验。
+          if [ "$HEAD_REF" != develop ] && [ "$HEAD_REF" != release-test ] && [[ "$HEAD_REF" != ios-fix/* ]]; then
+            echo '::error::仅允许 develop、release-test 或已拒审的修复分支（如 ios-fix/pr42_7.0.0_94）。'
             exit 1
           fi
           if [ "$IS_DRAFT" != false ]; then
             echo '::error::发版 PR 不能是草稿，请先标记为 Ready for review。'
             exit 1
           fi
+      # 读取目标分支上的校验脚本，不能让修复分支自行决定是否满足例外条件。
+      - uses: actions/checkout@v7
+        if: startsWith(github.head_ref, 'ios-fix/')
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 核对被拒的原 PR 和修复分支提交
+        id: fix
+        if: startsWith(github.head_ref, 'ios-fix/')
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { verifyFix } = require('./.github/scripts/ios/fix.cjs');
+            return (await verifyFix({ github, context })).sha;
+          result-encoding: string
 
   check_source:
     # release 的远端规则已要求这个检查。联调可继续跑，必需检查仍须明确失败。
     if: always()
-    needs: check_candidate_source
+    needs: [check_candidate_source, check_notes, check_ios_test, check_ios_build]
     runs-on: ubuntu-latest
     steps:
-      - name: Require develop for merging
+      - name: 核对发版来源和所需的 iOS 检查
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           SOURCE_RESULT: ${{ needs.check_candidate_source.result }}
+          IOS_SELECTED: ${{ needs.check_notes.outputs.ios }}
+          IOS_BUILD: ${{ needs.check_ios_build.result }}
+          IOS_TEST: ${{ needs.check_ios_test.result }}
         run: |
           if [ "$SOURCE_RESULT" != success ]; then
             echo '::error::来源检查未通过，请查看 check_candidate_source 日志。'
             exit 1
           fi
           if [ "$HEAD_REF" = release-test ]; then
-            echo '::error::release-test 仅用于联调，可以运行候选检查和 TestFlight 分发，禁止合入 release。'
+            echo '::error::release-test 只运行联调检查，禁止合入 release。'
+            exit 1
+          fi
+          # 修复包在合入后单独归档，不能使用 develop 的 TestFlight 包。
+          if [[ "$HEAD_REF" == ios-fix/* ]]; then
+            test "$IOS_SELECTED" = true && test "$IOS_TEST" = success || exit 1
+            exit 0
+          fi
+          # 复用远端必需检查，防止日常包尚未上传就合入，导致提审找不到对应 Build。
+          if [ "$IOS_SELECTED" = true ] && [ "$IOS_BUILD" != success ]; then
+            echo '::error::iOS 测试或 develop 的 TestFlight 构建核验未通过，请查看对应检查。'
             exit 1
           fi
 
@@ -131,9 +169,12 @@ jobs:
           PY
 
   ios_test:
-    needs: check_notes
+    needs: [check_candidate_source, check_notes]
     if: needs.check_notes.outputs.ios == 'true'
     uses: ./.github/workflows/ios-test.yml
+    with:
+      # 修复 PR 只测试最终送审的源码，排除为满足分支规则而合入的 release 版本回写。
+      fix_sha: ${{ needs.check_candidate_source.outputs.fix_sha }}
 
   check_version:
     needs: check_notes
@@ -362,74 +403,30 @@ jobs:
       - name: 确认 iOS 模拟器测试通过
         run: test "${{ needs.ios_test.result }}" = success
 
-  archive_ios:
-    needs: [check_notes, check_ios_test, check_artifact, check_update_dialog]
-    # 单发 iOS 时两个 Android 检查会跳过。双端发版必须先通过这两项检查才消耗 Cloud 额度。
-    if: >-
-      ${{ !cancelled() && needs.check_notes.result == 'success' &&
-          needs.check_ios_test.result == 'success' &&
-          (needs.check_notes.outputs.android == 'false' ||
-           (needs.check_artifact.result == 'success' && needs.check_update_dialog.result == 'success')) }}
+  check_ios_build:
+    # PR 只读日常 CI 的记录，不访问 Apple 发布环境。联调分支没有对应的 develop 归档。
+    needs: [check_notes, check_ios_test]
+    if: github.head_ref == 'develop' && needs.check_notes.outputs.ios == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 95
-    outputs:
-      run_id: ${{ steps.archive.outputs.run_id }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - name: 触发并等待 Xcode Cloud 正式归档
-        id: archive
-        env:
-          XCODE_CLOUD_WORKFLOW_ID: ${{ vars.CYXBS_XCODE_CLOUD_CANDIDATE_WORKFLOW_ID }}
-          XCODE_CLOUD_KEY_ID: ${{ secrets.XCODE_CLOUD_KEY_ID }}
-          XCODE_CLOUD_ISSUER_ID: ${{ secrets.XCODE_CLOUD_ISSUER_ID }}
-          XCODE_CLOUD_PRIVATE_KEY: ${{ secrets.XCODE_CLOUD_PRIVATE_KEY }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          RELEASE_VERSION: ${{ fromJSON(needs.check_notes.outputs.plan).version }}
-        run: node .github/scripts/ios/xcode_cloud_candidate.cjs archive
-
-  distribute_ios_testflight:
-    needs: [check_notes, archive_ios]
-    if: ${{ !cancelled() && needs.check_notes.outputs.ios == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    outputs:
-      build_number: ${{ steps.distribute.outputs.build_number }}
+    timeout-minutes: 135
     permissions:
+      actions: read
       contents: read
-      pull-requests: read
+    outputs:
+      build_number: ${{ steps.match.outputs.build_number }}
+      daily_run_id: ${{ steps.match.outputs.daily_run_id }}
     steps:
-      # 这是发版必需检查，归档失败或上游测试失败时明确报错，不能因跳过而放行。
-      - name: 确认本次正式归档已完成
-        run: test "${{ needs.archive_ios.result }}" = success
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - name: Distribute this PR build to the TestFlight internal group
-        id: distribute
+          sparse-checkout: .github/scripts/ios
+      - name: 等待并核对同一提交的 develop TestFlight 包
+        id: match
         env:
           GH_TOKEN: ${{ github.token }}
-          TESTFLIGHT_BETA_GROUP_ID: ${{ vars.CYXBS_TESTFLIGHT_BETA_GROUP_ID }}
-          XCODE_CLOUD_RUN_ID: ${{ needs.archive_ios.outputs.run_id }}
-          XCODE_CLOUD_KEY_ID: ${{ secrets.XCODE_CLOUD_KEY_ID }}
-          XCODE_CLOUD_ISSUER_ID: ${{ secrets.XCODE_CLOUD_ISSUER_ID }}
-          XCODE_CLOUD_PRIVATE_KEY: ${{ secrets.XCODE_CLOUD_PRIVATE_KEY }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-          RELEASE_VERSION: ${{ fromJSON(needs.check_notes.outputs.plan).version }}
-          RELEASE_TAG: ${{ fromJSON(needs.check_notes.outputs.plan).tag }}
-          RELEASE_NOTES: ${{ fromJSON(needs.check_notes.outputs.plan).ios }}
-        run: |
-          node .github/scripts/ios/xcode_cloud_candidate.cjs distribute
-          # 显示 Apple 接收的实际构建号，与用于提审的候选记录一致。
-          jq -er '.buildNumber | strings | select(length > 0) | "build_number=\(.)"' \
-            "$RUNNER_TEMP/testflight-build.json" >> "$GITHUB_OUTPUT"
+          RELEASE_PLAN: ${{ needs.check_notes.outputs.plan }}
+        run: node .github/scripts/ios/release_candidate.cjs
       - uses: actions/upload-artifact@v7
         with:
           name: ios-release-candidate
@@ -438,8 +435,8 @@ jobs:
           overwrite: true
 
   comment_artifacts:
-    # 评论允许来自本仓库的两个候选分支。联调分支的合入门禁不会影响评论。
-    needs: [check_candidate_source, check_notes, check_version, build_release, check_artifact, check_update_dialog, check_ios_test, archive_ios, distribute_ios_testflight]
+    # 来源检查通过后才更新评论。联调分支禁止合入，但仍可查看检查结果。
+    needs: [check_candidate_source, check_notes, check_version, build_release, check_artifact, check_update_dialog, check_ios_test, check_ios_build]
     if: ${{ always() && !cancelled() && needs.check_candidate_source.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -465,9 +462,9 @@ jobs:
           ARTIFACT_RESULT: ${{ needs.check_artifact.result }}
           UI_TEST_RESULT: ${{ needs.check_update_dialog.result }}
           IOS_TEST_RESULT: ${{ needs.check_ios_test.result }}
-          IOS_ARCHIVE_RESULT: ${{ needs.archive_ios.result }}
-          TESTFLIGHT_RESULT: ${{ needs.distribute_ios_testflight.result }}
-          IOS_BUILD_NUMBER: ${{ needs.distribute_ios_testflight.outputs.build_number }}
+          IOS_BUILD_RESULT: ${{ needs.check_ios_build.result }}
+          IOS_BUILD_NUMBER: ${{ needs.check_ios_build.outputs.build_number }}
+          IOS_DAILY_RUN_ID: ${{ needs.check_ios_build.outputs.daily_run_id }}
           RELEASE_PLAN: ${{ needs.check_notes.outputs.plan }}
         with:
           script: |

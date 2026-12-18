@@ -1,0 +1,88 @@
+name: iOS App Store Review
+
+on:
+  schedule:
+    # 避开整点高峰，每小时第 17 分钟检查一次。
+    - cron: '17 * * * *'
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ios-app-store-review
+  queue: max
+
+jobs:
+  pending:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      review: ${{ steps.find.outputs.review }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 查找最新一份含 iOS 的正式发版 PR
+        id: find
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { pendingReview } = require('./.github/scripts/ios/review.cjs');
+            const review = await pendingReview({ github, context });
+            if (review) core.setOutput('review', review);
+
+  notify:
+    needs: pending
+    # 没有待审记录时不进入发布环境，也不读取 Apple 密钥。
+    if: needs.pending.outputs.review != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: github-ios-distribution
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      finished: ${{ steps.check.outputs.result }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 查询 App Store 正式审核结果并通知 PR 作者和合并人
+        id: check
+        uses: actions/github-script@v9
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          REVIEW: ${{ needs.pending.outputs.review }}
+        with:
+          script: |
+            const { notifyReview } = require('./.github/scripts/ios/review.cjs');
+            return await notifyReview({ github, context }, JSON.parse(process.env.REVIEW));
+
+  # 首次部署没有待审记录时自行停用。查询或通知失败则保留下一轮重试。
+  stop:
+    needs: [pending, notify]
+    if: >-
+      ${{ !cancelled() && needs.pending.result == 'success' &&
+          (needs.pending.outputs.review == '' || needs.notify.outputs.finished == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 确认没有新的待审构建后停用定时查询
+        uses: actions/github-script@v9
+        with:
+          retries: 3
+          script: |
+            const { stopIfIdle } = require('./.github/scripts/ios/review.cjs');
+            await stopIfIdle({ github, context });

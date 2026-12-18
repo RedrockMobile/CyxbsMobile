@@ -1,0 +1,98 @@
+# 发版排障
+
+[返回正常发版流程](RELEASE.md) · [PR 检查失败](#pr-检查失败) · [发布任务失败](#发布任务失败) · [iOS 拒审后补发](#ios-拒审后补发) · [同步到 develop 失败](#同步到-develop-失败)
+
+## iOS 拒审后补发
+
+打开拒审评论中的 **App Store Connect → App 审核**，先看[审核员留言](https://developer.apple.com/cn/help/app-store-connect/manage-submissions-to-app-review/reply-to-app-review-messages)。普通拒审 `REJECTED` 仅凭状态无法判断原因。
+
+```mermaid
+flowchart TD
+    START["查看审核员留言"] --> NEED{"需要换包吗？"}
+    NEED -->|仅补材料| INFO["修改资料或回复审核员"]
+    INFO --> SAME["在 Apple 后台用原构建重新提交并跟进"]
+    NEED -->|改代码或构建无效| BRANCH["在拒审评论勾选创建 iOS 修复分支"]
+    BRANCH --> FIX["在原版本上修复并推送"]
+    FIX --> PR["点击评论中的链接，向 release 发起 iOS 补发 PR"]
+    PR --> UPDATE["完成修复后用 Update branch 合入最新 release"]
+    UPDATE --> PASS{"模拟器测试和审批都通过？"}
+    PASS -->|否| CHECK["请查看本页「PR 检查失败」"]
+    PASS -->|是| MERGE["用 Create a merge commit 合入 release"]
+    MERGE --> CLOUD["Cloud 按修复标签归档并重新送审"]
+    MERGE --> SYNC["CI 同时将合并提交同步到 develop"]
+    SYNC -->|冲突| HELP["请查看下节「iOS 修复同步冲突」"]
+```
+
+| Apple 状态 | 下一步 |
+| --- | --- |
+| `METADATA_REJECTED` | 检查截图、描述和审核资料。仅需补材料时按 [Apple 的重新提交步骤](https://developer.apple.com/cn/help/app-store-connect/manage-submissions-to-app-review/manage-a-submission-with-unresolved-issues)处理，无需新建 PR |
+| `INVALID_BINARY` | 查看构建处理消息，修复后重新打包 |
+| `REJECTED` | 按留言选择上图路径。有疑问时先回复审核员确认 |
+
+**需要换包时**，实际分支、提交和标题以机器人评论为准。以下以原发版 PR #42、补发 PR #43 为例。
+
+| 步骤 | 操作或预期结果 |
+| --- | --- |
+| 1. 建分支 | 有写权限的成员勾选「创建 iOS 修复分支」。无法勾选时，按评论中的原包提交 SHA 手动创建 `ios-fix/pr42_7.0.0_94` |
+| 2. 改代码 | 只修复拒审问题，保留构建号 `94`。不要合入新版 `develop` 或修改 `gradle.properties`、CI 发布脚本 |
+| 3. 提补发 PR | `ios-fix/pr42_7.0.0_94 → release`，标题 `v7.0.0-94-ios`，填 iOS 文案。已发布的 Android 不重复发布 |
+| 4. 更新并合入 | 最后选择 **Update branch → Update with merge commit**。CI 测试更新前的修复提交，检查和审批通过后合入 |
+| 5. 看结果 | 标签 `ios-fix-pr-43-7.0.0-94` 固定了测过的修复提交。Cloud 跳过外测，直接补发。重新提审后在 #43 跟踪审核结果 |
+
+拒审期间，`develop` 暂停 iOS 新归档、外测和正式提审。模拟器测试及 Android 单端发布照常运行。若补发时同步失败，转到[同步冲突流程](#ios-修复同步冲突)。
+
+## iOS 修复同步冲突
+
+**补发继续，已送审的包不变。** 在机器人指定的独立同步分支解决冲突，保留本地修复分支和未推送的提交。
+
+```mermaid
+flowchart TD
+    NOTICE["补发 PR 收到同步冲突提醒"] --> READY{"远端已有同步分支？"}
+    READY -->|有| SWITCH["拉取并切换到同步分支"]
+    READY -->|没有| CREATE["按评论中的 release 合并 SHA 创建同步分支"]
+    SWITCH --> MERGE["在同步分支合入 origin/develop"]
+    CREATE --> MERGE
+    MERGE --> RESOLVE["逐个解决冲突，验证修复和新版功能"]
+    RESOLVE --> PUSH["提交并推送同步分支"]
+    PUSH --> PR["点击评论链接，向 develop 发起同步 PR"]
+    PR --> JOIN["检查和审批通过后用 Create a merge commit 合入"]
+    JOIN --> RETRY["回到补发 PR，只重跑 sync_release"]
+    RETRY --> DONE(["任务通过，完成同步"])
+```
+
+| 步骤 | 操作或预期结果 |
+| --- | --- |
+| 1. 切换分支 | 保存本地改动，复制补发 PR 评论里的命令。示例同步分支为 `sync/ios-fix/pr42_7.0.0_94`。远端创建失败时用评论里的备用命令 |
+| 2. 处理冲突 | 命令执行到 `git merge origin/develop` 后，用 `git status` 找出冲突文件。在 IDE 逐个解决，保留新版功能和构建号（例如 `95`），验证本次修复仍然生效 |
+| 3. 提交并推送 | 将已解决的文件加入暂存区，执行 `git merge --continue`，再用评论中的命令推送 |
+| 4. 合入同步 PR | 确认方向为 `sync/ios-fix/pr42_7.0.0_94 → develop`。选择 **Create a merge commit**，保留 `release` 合并历史，避免下次发版被严格检查拦截 |
+| 5. 确认完成 | 回到补发 PR #43 的 [iOS App Store Publish](workflows/ios-publish.yml)，单独重跑 `sync_release`。任务通过即可，无需重新归档或提审 |
+
+## PR 检查失败
+
+| 失败位置 | 如何处理 |
+| --- | --- |
+| 来源、标题或文案 | 按[发版 PR 规则](RELEASE.md#填写发版-pr)核对目标、标题和所选平台的文案。`release-test` 只允许联调 |
+| 补发 PR 未跟上 `release` | 完成修复后再执行 **Update branch**。最后一次提交只能合并最新 `release`，不能夹带修改 |
+| Android 版本检查 | 确认版本高于线上，构建号为线上加 1 |
+| 模拟器测试 | 查看失败步骤和测试附件，按 [CI 测试说明](CI.md#双端自动化测试)复现 |
+| iOS 日常包缺失或版本不符 | 核对同一提交的 [iOS Daily TestFlight](workflows/ios-daily.yml) 归档及 App、Widget 版本。归档成功后重跑发版检查。若要改代码，先合入 `develop` 生成新包 |
+
+## 发布任务失败
+
+| 失败位置 | 如何处理 |
+| --- | --- |
+| TestFlight 外测申请 | 检查测试资料、合规信息和上一包审核状态。只重跑 `distribute`，已有更新提交时旧包跳过外测 |
+| Apple 未接受提审 | 按日志补齐资料、协议或[密钥配置](CI.md#ios-发布配置)，重跑失败任务。若 Apple 已完成审核并拒绝，按[拒审流程](#ios-拒审后补发)处理 |
+| 审核通知 | 启用失败时核对默认分支和 `actions: write` 权限，单独重跑 `track`。查询或评论失败会在下个小时重试 |
+| Android 候选产物缺失或不匹配 | 比对原 PR、合并提交、候选工作流与附件保留状态。禁止换用其他 APK |
+| 官网或 GitHub Release 发布失败 | 核对原提交、版本、文案、标签和文件校验值。修复后重跑原合并提交的 [Android Release Publish](workflows/android-publish.yml)。不要覆盖同名 Release 或用同一构建号另开 PR |
+| Bugly mapping 补传失败 | 已发布的版本不受影响。核对密钥和日志，必要时从 GitHub Release 下载对应 mapping 手动补传 |
+
+## 同步到 develop 失败
+
+| 情况 | 如何处理 |
+| --- | --- |
+| 补发 PR 收到冲突提醒 | 按 [iOS 修复同步冲突](#ios-修复同步冲突)操作 |
+| iOS 同步权限或网络错误 | 检查[发布 App 配置](CI.md#发布配置)，修复后只重跑 `sync_release` |
+| Android 版本回写或同步失败 | 已成功的发布结果保留。先检查两个分支的版本、提交和冲突，处理后重跑原合并提交的 Android 发布任务 |

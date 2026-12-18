@@ -44,11 +44,10 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
     downloads.push('', 'Actions 下载的是 ZIP，内部群安装请下载第一项并解压。');
   }
   if (plan?.ios) {
-    checks.push(
-      ['iOS GitHub 模拟器测试', process.env.IOS_TEST_RESULT],
-      ['iOS Xcode Cloud 正式归档', process.env.IOS_ARCHIVE_RESULT],
-      ['iOS TestFlight 分发', process.env.TESTFLIGHT_RESULT],
-    );
+    checks.push(['iOS GitHub 模拟器测试', process.env.IOS_TEST_RESULT]);
+    if (eventPr.head.ref === 'develop') {
+      checks.push(['iOS 核对 develop 的 TestFlight 包', process.env.IOS_BUILD_RESULT]);
+    }
   }
   const statusLabels = {
     success: '✅ 通过', failure: '❌ 失败', cancelled: '⏹️ 已取消', skipped: '⏭️ 已跳过',
@@ -56,7 +55,7 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
   const lines = [marker, '## 发版候选确认', ''];
   // 联调 PR 的测试结果用于确认候选包，正式合入仍由 check_source 拦截。
   if (eventPr.head.ref === 'release-test') {
-    lines.push('**此 PR 用于联调。iOS 流程到 TestFlight 为止，禁止合入 release。**', '');
+    lines.push('**此 PR 仅用于联调，禁止合入 release。**', '');
   }
   if (plan) {
     lines.push(checks.every(([, result]) => result === 'success')
@@ -76,6 +75,21 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
       if (!notes) continue;
       // 原样复述文案。用 Markdown 缩进代码块避免其中的 @ 和 Markdown 改变评论显示。
       lines.push('', `### ${title}`, '', ...notes.split(/\r?\n/).map(line => `    ${line}`));
+    }
+    // 归档成功只表示 Build 可供提审。外测可能还在申请、等待审核或已跳过。
+    if (plan.ios && eventPr.head.ref === 'develop') {
+      lines.push('', '### iOS 真机测试', '');
+      if (process.env.IOS_BUILD_RESULT === 'success') {
+        const dailyUrl = `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${process.env.IOS_DAILY_RUN_ID}`;
+        lines.push(`外测开放后，在 **TestFlight → 掌上重邮** 安装 **${iosVersion}**，或在「之前的构建版本」中按编号选择。`,
+          `暂时找不到这个包时，请查看 [develop 的外测任务](${dailyUrl}) 和 Apple 审核状态。正式提审只复用已核对的 Build。`);
+      } else {
+        lines.push('尚未确认这个提交的 TestFlight 包，请检查 iOS 模拟器测试和日常归档结果，勿用旧包代替。');
+      }
+    } else if (plan.ios && eventPr.head.ref.startsWith('ios-fix/')) {
+      lines.push('', '本次只补发被拒的 iOS 版本。合入后 Xcode Cloud 按修复提交归档并直接送审，GitHub 同时将修复同步到 develop。发生冲突时会在这里提醒开发手动同步。');
+    } else if (plan.ios) {
+      lines.push('', '联调分支只跑 iOS 模拟器测试，不上传 TestFlight。');
     }
     lines.push('', '### 检查结果', '');
     for (const [label, result] of checks) {

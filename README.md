@@ -25,7 +25,7 @@
 ⚠️注:
 
 - Android 以 `cyxbs-applications:test` 模块作为日常开发打包模块
-  - [PR 自动化测试](.github/README.md#日常-pr)使用 `pro` Release 模拟器包。正式发版时使用由每届副站或部长保管的签名文件。
+  - [PR 自动化测试](.github/CI.md#日常-pr)使用 `pro` Release 模拟器包。正式发版时使用由每届副站或部长保管的签名文件。
 - iOS 正式项目在 [cyxbs-applications/pro/iosApp](cyxbs-applications/pro/iosApp)，`:cyxbs-applications:multiplatform` 下 `iosApp` 仅临时测试使用。
 
 ### Android 命令行构建
@@ -56,7 +56,7 @@ Debug 包由 Gradle 直接生成，路径为 `cyxbs-applications/test/build/outp
 
 ## CI 与发版
 
-- [CI 总览](.github/README.md) · 触发条件、双端测试、下载包和 Web 部署
+- [CI 总览](.github/CI.md) · 触发条件、双端测试、下载包和 Web 部署
 - [移动端发版指南](.github/RELEASE.md) · 平台选择、发版文案、TestFlight 和正式发布
 - [创建发版 PR](https://github.com/RedrockMobile/CyxbsMobile/compare/release...develop?quick_pull=1&template=release.md&title=vX.Y.Z-N)
 
