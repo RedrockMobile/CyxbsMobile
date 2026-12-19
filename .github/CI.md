@@ -94,6 +94,8 @@ flowchart TD
 
 含 iOS 的正式发版需要模拟器测试和归档计划核验都通过，`check_source` 才允许合入。拒审修复只需通过 iOS 模拟器测试和来源校验。`release-test` 只做联调，不匹配日常包，`check_source` 会阻止合入。
 
+标题决定发版平台。`check_notes` 对每个选中的平台优先校验单独发版文案，留空时才校验通用发版文案。填写示例见[填写发版 PR](RELEASE.md#填写发版-pr)。
+
 ## 合入后发布
 
 ```mermaid

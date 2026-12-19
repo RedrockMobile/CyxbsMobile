@@ -88,10 +88,10 @@ def fetch_online_version(output: Path) -> None:
 
 
 def validate_release_notes(body: str) -> str:
-    """校验发版 PR 正文并返回去掉首尾空白的文案，上限与 App Store 一致。"""
+    """校验单个平台最终使用的文案，去掉首尾空白后计数并返回。"""
     notes = body.strip()
     if not 30 <= len(notes) <= 4000:
-        raise ValueError("PR 正文必须填写 30 至 4000 字符的用户可见更新文案")
+        raise ValueError(f"实际发布的文案须为 30～4000 个字符，当前为 {len(notes)} 个字符")
     return notes
 
 
