@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Condition
 import androidx.test.uiautomator.Until
 import androidx.test.uiautomator.UiDevice
@@ -48,16 +49,37 @@ internal class UpdateFlow(private val phone: Phone) {
     check(browser.isNotEmpty() && browser != "android" && browser != context.packageName) {
       "未找到默认浏览器：$resolved"
     }
-    val button = checkNotNull(device.findObjects(By.pkg(context.packageName).text("立即更新")).singleOrNull()) {
-      "更新弹窗必须有且仅有一个立即更新按钮"
-    }
-    check(button.isEnabled && !button.visibleBounds.isEmpty) { "立即更新按钮不可用" }
-    button.click()
+    clickUpdate(title)
     verifyBrowser(browser, url)
 
     // 浏览器跳转成功也可能只拿到错误页。仅请求 ZIP 文件头，不保存或安装线上 APK。
     readUrl(encodeUrl(url), "bytes=0-3") {
       check(DataInputStream(it).readInt() == 0x504b0304) { "下载地址未返回 APK/ZIP 文件头" }
+    }
+  }
+
+  /** 等更新按钮停稳再点击。只有原弹窗持续处于前台时才重试，最多额外点击三次。 */
+  private fun clickUpdate(title: BySelector) {
+    val selector = By.pkg(context.packageName).text("立即更新")
+    var lastBounds: android.graphics.Rect? = null
+    for (attempt in 1..4) {
+      // 跳转可能恰好发生在两次点击之间。重新定位，不在浏览器启动时等待旧按钮重新出现。
+      val buttons = device.findObjects(selector)
+      if (attempt > 1 && (buttons.isEmpty() || device.currentPackageName != context.packageName)) return
+      val target = checkNotNull(buttons.singleOrNull()) { "更新弹窗必须有且仅有一个立即更新按钮" }
+      val button = if (target.visibleBounds == lastBounds) target else phone.settledObject(selector)
+      val bounds = button.visibleBounds
+      check(button.isEnabled && !bounds.isEmpty) { "立即更新按钮不可用" }
+      lastBounds = bounds
+      println("第 ${attempt} 次点击立即更新，位置 $bounds")
+      button.click()
+
+      // 浏览器可能先显示启动页或首次使用引导，离开弹窗后只由 verifyBrowser 检查跳转结果。
+      if (attempt == 4) return
+      val leftDialog = device.wait(Condition<UiDevice, Boolean> {
+        it.currentPackageName != context.packageName || !it.hasObject(title)
+      }, 2_000)
+      if (leftDialog) return
     }
   }
 

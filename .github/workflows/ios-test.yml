@@ -107,10 +107,13 @@ jobs:
             cp -R build/reports/profile "$RUNNER_TEMP/gradle-profile"
           fi
           python3 .github/scripts/ios/build_summary.py | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: 打包应用与测试程序
+      - name: 打包应用、测试程序和 Mock 后端
         working-directory: ${{ runner.temp }}/DerivedData/Build/Products
-        # tar 保留可执行权限、签名和符号链接，排除中间产物及 dSYM。
-        run: tar -cf "$RUNNER_TEMP/ios-ui.tar" CyxbsMockTests_*.xctestrun Release-iphonesimulator/*.app
+        # 只带上同一提交的 Mock 脚本和数据，两个模拟器任务解包后即可运行，无需再检出仓库。
+        run: |
+          tar -cf "$RUNNER_TEMP/ios-ui.tar" CyxbsMockTests_*.xctestrun Release-iphonesimulator/*.app \
+            -C "$GITHUB_WORKSPACE/.github" mock-test/run.py mock-test/scenarios.py \
+            mock-test/schedules.py mock-test/fixtures/course.json
       - uses: actions/upload-artifact@v7
         with:
           name: ios-ui
@@ -144,39 +147,35 @@ jobs:
           - suite: schedules
             title: 事务和清单
     steps:
-      - name: 提前启动独立 iPhone 模拟器
+      - name: 设置简体中文（中国）并提前启动 iPhone 模拟器
         run: |
-          # boot 发起启动即返回，系统初始化与检出脚本、下载和解包重叠。
           device=$(xcrun simctl create CyxbsTests com.apple.CoreSimulator.SimDeviceType.iPhone-17)
           echo "DEVICE_ID=$device" >> "$GITHUB_ENV"
+          # 新设备会继承宿主机语言。首次开机前只修改该设备的全局偏好，避免改语言后再重启。
+          prefs="$HOME/Library/Developer/CoreSimulator/Devices/$device/data/Library/Preferences/.GlobalPreferences.plist"
+          plutil -replace AppleLanguages -json '["zh-Hans-CN"]' "$prefs"
+          plutil -replace AppleLocale -string zh_CN "$prefs"
+          # boot 发起启动即返回，系统初始化与下载和解包重叠。
           xcrun simctl boot "$device"
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.fix_sha || github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-          sparse-checkout: .github/mock-test
       - uses: actions/download-artifact@v8
         with:
           name: ios-ui
           path: ${{ runner.temp }}
-      - name: 解包并将模拟器系统切换为简体中文（中国）
+      - name: 解包并核对模拟器系统语言和地区
         run: |
           products="$RUNNER_TEMP/DerivedData/Build/Products"
           mkdir -p "$products"
           tar -xf "$RUNNER_TEMP/ios-ui.tar" -C "$products"
-          xcrun simctl bootstatus "$DEVICE_ID" -b
-          # 写入本组临时设备的全局偏好并重启，确保系统进程和被测应用使用相同语言。
-          xcrun simctl spawn "$DEVICE_ID" defaults write NSGlobalDomain AppleLanguages -array zh-Hans-CN
-          xcrun simctl spawn "$DEVICE_ID" defaults write NSGlobalDomain AppleLocale -string zh_CN
-          xcrun simctl shutdown "$DEVICE_ID"
-          xcrun simctl bootstatus "$DEVICE_ID" -b
+          # 从运行中的系统回读，确认首次启动实际采用了预设值。
+          xcrun simctl bootstatus "$DEVICE_ID"
           xcrun simctl spawn "$DEVICE_ID" defaults read NSGlobalDomain AppleLanguages | grep -F 'zh-Hans-CN'
           xcrun simctl spawn "$DEVICE_ID" defaults read NSGlobalDomain AppleLocale | grep -Fx 'zh_CN'
       - name: 运行本组 UI 测试
         shell: bash
+        working-directory: ${{ runner.temp }}/DerivedData/Build/Products
         run: |
           set -o pipefail
-          python3 .github/mock-test/run.py ios --action test-without-building --suite ${{ matrix.suite }} \
+          python3 mock-test/run.py ios --action test-without-building --suite ${{ matrix.suite }} \
             --destination "id=$DEVICE_ID" --derived-data "$RUNNER_TEMP/DerivedData" 2>&1 \
             | tee "$RUNNER_TEMP/ios-test.log" | xcbeautify --quiet --is-ci
       - name: 保存本组测试日志
