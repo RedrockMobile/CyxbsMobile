@@ -347,7 +347,7 @@ class TokenPluginTest {
     } finally { client.close() }
   }
 
-  /** 登录时主站连接超时，登录后的课表和日程读写都应复用备用地址并携带当前账户凭据。 */
+  /** 登录时主站连接超时，登录后的设备上报、课表和日程读写都应复用备用地址并携带当前账户凭据。 */
   @Test
   fun loginFailoverCarriesOverToCourseAndSchedule() = runSuspendTest {
     val primary = END_POINT_REDROCK_PROD
@@ -373,6 +373,7 @@ class TokenPluginTest {
     }
     try {
       login.post("$primary/magipoke/token")
+      client.post("$primary/magipoke/token/record")
       client.post("$primary/magipoke-jwzx/kebiao")
       val schedule = "/magipoke-todo/schedule"
       client.post("$primary$schedule/sync") { requireAccountSession(service.session) }
@@ -385,7 +386,7 @@ class TokenPluginTest {
       assertEquals(1, lookups)
       assertEquals(listOf(
         "POST $primary/magipoke/token", "POST $backup/magipoke/token",
-        "POST $backup/magipoke-jwzx/kebiao",
+        "POST $backup/magipoke/token/record", "POST $backup/magipoke-jwzx/kebiao",
         "POST $backup$schedule/sync", "POST $backup$schedule",
         "PUT $backup$schedule", "DELETE $backup$schedule",
       ), sends)
