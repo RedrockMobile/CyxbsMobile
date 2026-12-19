@@ -16,7 +16,7 @@ def verify_test_artifacts(directory, metadata, head, notes):
     if (directory / "release-notes.txt").read_text().strip() != notes.strip():
         raise ValueError("ARM64 候选包的更新文案与 PR 不一致")
 
-    app, _ = candidate_files(directory / "UI-SHA256SUMS", metadata["tag"])
+    app, _, _ = candidate_files(directory / "UI-SHA256SUMS", metadata["tag"])
     apks = (app, directory / "android-ui-test.apk")
     for apk in apks:
         if not apk.is_file() or not apk.stat().st_size:

@@ -81,7 +81,7 @@ flowchart TD
     BODY --> NOTES
     NOTES -->|含 Android| VERSION["Android / Check Release Version"]
     VERSION --> ARM["Android / Build Release APK<br/>含同签名的 UI 测试 APK"]
-    ARM --> FILES["Android / Check Release Artifacts<br/>校验正式 APK 和 mapping"]
+    ARM --> FILES["Android / Check Release Artifacts<br/>校验正式 APK、mapping 和 AppNav.md"]
     ARM --> AT["Android 3 组并行测试"]
     NOTES -->|含 iOS| IT["iOS / Build Release Simulator App<br/>2 组并行测试"]
     FILES --> CHECK{"所选平台检查通过？"}

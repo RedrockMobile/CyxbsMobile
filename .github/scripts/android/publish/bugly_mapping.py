@@ -26,7 +26,7 @@ def upload_mapping(artifacts: Path, expected_head: str, tool: Path | None = None
             raise ValueError(f"缺少 GitHub Actions Secret {name}，无法上传 Bugly mapping")
         credentials[name] = value
     metadata = check_artifact(artifacts, expected_head)
-    _, mapping = candidate_files(artifacts / "SHA256SUMS", metadata["tag"])
+    _, mapping, _ = candidate_files(artifacts / "SHA256SUMS", metadata["tag"])
     with tempfile.TemporaryDirectory(prefix="cyxbs-bugly-") as temporary:
         directory = Path(temporary)
         if tool is None:

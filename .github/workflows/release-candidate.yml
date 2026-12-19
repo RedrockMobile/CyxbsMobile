@@ -229,7 +229,7 @@ jobs:
                   value = json.loads((temp / filename).read_text(encoding='utf-8'))
                   output.write(f'{key}={json.dumps(value)}\n')
               output.write('release_base=' + (temp / 'release-base.sha').read_text().strip() + '\n')
-              # 产物名面向发版者展示版本和用途；来源 SHA 仍写入包内并在消费时核对。
+              # 文件名用于展示，来源提交由 release-head.sha 记录并在测试和发布前核对。
               output.write(f"github_release_title={metadata['tag']}\n")
               output.write(f"ui_test_artifact_name=android-ui-test-{metadata['tag']}\n")
           PY
@@ -247,6 +247,7 @@ jobs:
       artifact_sizes: ${{ steps.artifacts.outputs.sizes }}
       apk_artifact_name: ${{ steps.package.outputs.apk_name }}
       mapping_artifact_name: ${{ steps.package.outputs.mapping_name }}
+      app_nav_artifact_name: ${{ steps.package.outputs.app_nav_name }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -288,11 +289,12 @@ jobs:
           RELEASE_TAG: ${{ needs.check_android_release_version.outputs.github_release_title }}
         run: |
           ./gradlew :cyxbs-applications:pro:channelRelease --no-configuration-cache
-          # APK 和 mapping 共用一次打包完成时的北京时间，避免跨分钟后无法配对。
+          # APK、mapping 和路由表共用打包完成时的北京时间，避免跨分钟后无法配对。
           build_id="$RELEASE_TAG-$(TZ=Asia/Shanghai date +%Y%m%d-%H%M)"
           # 群测和发布沿用 .Apk，避免 QQ 自动改名。
           echo "apk_name=CyxbsMobile-$build_id.Apk" >> "$GITHUB_OUTPUT"
           echo "mapping_name=proguardMapping-$build_id.txt" >> "$GITHUB_OUTPUT"
+          echo "app_nav_name=AppNav-$build_id.md" >> "$GITHUB_OUTPUT"
       # UI Automator 的独立 APK 必须与正式包同签名，才能在应用进程内运行。
       - name: 构建同签名的 UI 测试 APK
         run: ./gradlew -p .github/mock-test/android assembleDebug --no-configuration-cache
@@ -300,6 +302,7 @@ jobs:
         env:
           APK_NAME: ${{ steps.package.outputs.apk_name }}
           MAPPING_NAME: ${{ steps.package.outputs.mapping_name }}
+          APP_NAV_NAME: ${{ steps.package.outputs.app_nav_name }}
         run: |
           python - <<'PY'
           import os
@@ -314,12 +317,17 @@ jobs:
           output.mkdir()
           shutil.copy2(apks[0], output / os.environ['APK_NAME'])
           shutil.copy2(mapping, output / os.environ['MAPPING_NAME'])
+          # channelRelease 会按本次注入的正式版本生成路由表，合入后直接发布这份文件。
+          shutil.copy2('cyxbs-applications/pro/AppNav.md', output / os.environ['APP_NAV_NAME'])
           for name in ('release-metadata.json', 'release-base.sha', 'release-head.sha', 'online-release.json'):
-              shutil.copy2(Path('${{ runner.temp }}') / name, output / name)
+              shutil.copy2(Path(os.environ['RUNNER_TEMP']) / name, output / name)
           shutil.copy2('build-logic/release-notes.txt', output / 'release-notes.txt')
           PY
           cd release-artifacts
-          sha256sum *.Apk proguardMapping-*.txt > SHA256SUMS
+          sha256sum "$APK_NAME" "$MAPPING_NAME" "$APP_NAV_NAME" > SHA256SUMS
+          # 只打包六份发布校验文件。发布时直接复用此 ZIP，避免重跑重新压缩导致哈希变化。
+          python -m zipfile -c release-metadata.zip release-metadata.json release-base.sha \
+            release-head.sha online-release.json release-notes.txt SHA256SUMS
           # 测试附件只存测试程序和校验信息，模拟器从正式附件下载同一份 ARM64 APK。
           cp ../.github/mock-test/android/build/outputs/apk/debug/cyxbs-mock-android-debug.apk android-ui-test.apk
           sha256sum *.Apk android-ui-test.apk > UI-SHA256SUMS
@@ -333,17 +341,28 @@ jobs:
           archive: false
           if-no-files-found: error
           overwrite: true
-      # 正式 APK 和 mapping 分开下载，发布校验文件随 mapping 保存。
+      - uses: actions/upload-artifact@v7
+        id: app_nav_artifact
+        with:
+          name: ${{ steps.package.outputs.app_nav_name }}
+          path: release-artifacts/${{ steps.package.outputs.app_nav_name }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@v7
         id: mapping_artifact
         with:
           name: ${{ steps.package.outputs.mapping_name }}
-          path: |
-            release-artifacts/proguardMapping-*.txt
-            release-artifacts/*.json
-            release-artifacts/*.sha
-            release-artifacts/release-notes.txt
-            release-artifacts/SHA256SUMS
+          path: release-artifacts/${{ steps.package.outputs.mapping_name }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+      # 元数据和正式包保留相同时间，不依赖仅保留一天的 UI 测试附件。
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-metadata.zip
+          path: release-artifacts/release-metadata.zip
+          archive: false
           if-no-files-found: error
           overwrite: true
       - name: 展示正式产物文件与下载入口
@@ -351,26 +370,30 @@ jobs:
         env:
           APK_NAME: ${{ steps.package.outputs.apk_name }}
           MAPPING_NAME: ${{ steps.package.outputs.mapping_name }}
+          APP_NAV_NAME: ${{ steps.package.outputs.app_nav_name }}
           APK_ARTIFACT_URL: ${{ steps.apk_artifact.outputs.artifact-url }}
           MAPPING_ARTIFACT_URL: ${{ steps.mapping_artifact.outputs.artifact-url }}
+          APP_NAV_ARTIFACT_URL: ${{ steps.app_nav_artifact.outputs.artifact-url }}
         run: |
           python - <<'PY'
           import json
           import os
           from pathlib import Path
           from notifications.artifact_size import format_size
-          # 统计原文件大小，排除 UI 测试和 mapping 压缩包内附带的校验文件。
+          # UI 测试附件只统计测试 APK 本身的大小。
           apk, mapping = os.environ['APK_NAME'], os.environ['MAPPING_NAME']
-          files = {'apk': apk, 'mapping': mapping, 'ui_test': 'android-ui-test.apk'}
+          app_nav = os.environ['APP_NAV_NAME']
+          files = {'apk': apk, 'mapping': mapping, 'app_nav': app_nav, 'ui_test': 'android-ui-test.apk'}
           sizes = {key: format_size(Path('release-artifacts') / name) for key, name in files.items()}
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               print(f"sizes={json.dumps(sizes)}", file=output)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
               summary.write('## 正式 ARM64 产物\n\n')
-              summary.write('内部群测试直接下载安装包即可。mapping 和发布校验文件打包为 ZIP。\n\n')
+              summary.write('内部群测试直接下载安装包即可。下列三个文件均可直接下载，无需解压。\n\n')
               summary.write('| 类型 | 原文件大小 | 下载入口 |\n| --- | ---: | --- |\n')
               summary.write(f"| 安装包 | {sizes['apk']} | [{apk}]({os.environ['APK_ARTIFACT_URL']}) |\n")
               summary.write(f"| 混淆文件 | {sizes['mapping']} | [{mapping}]({os.environ['MAPPING_ARTIFACT_URL']}) |\n")
+              summary.write(f"| 路由表 | {sizes['app_nav']} | [{app_nav}]({os.environ['APP_NAV_ARTIFACT_URL']}) |\n")
           PY
       - uses: actions/upload-artifact@v7
         with:
@@ -404,11 +427,20 @@ jobs:
         with:
           name: ${{ needs.build_android_release.outputs.mapping_artifact_name }}
           path: release-artifacts
-      - name: Check APK ABI, mapping and checksums
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build_android_release.outputs.app_nav_artifact_name }}
+          path: release-artifacts
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-metadata.zip
+          skip-decompress: true
+          path: release-artifacts
+      - name: Check APK ABI, mapping, AppNav.md and checksums
         run: python .github/scripts/release/verify.py artifact --directory release-artifacts --head '${{ github.event.pull_request.head.sha }}'
       - name: 提示产物检查失败原因
         if: failure()
-        run: echo '::error::产物检查失败：正式 APK、混淆文件、SHA256 或 arm64 ABI 不符合要求；具体原因见上方日志。'
+        run: echo '::error::产物检查失败，请查看上方日志中的正式 APK、混淆文件、AppNav.md、SHA256 或 arm64 ABI 检查结果。'
 
   android_test:
     name: Android
@@ -501,6 +533,7 @@ jobs:
           IOS_APP_SIZE: ${{ needs.ios_test.outputs.app_size }}
           APK_ARTIFACT_NAME: ${{ needs.build_android_release.outputs.apk_artifact_name }}
           MAPPING_ARTIFACT_NAME: ${{ needs.build_android_release.outputs.mapping_artifact_name }}
+          APP_NAV_ARTIFACT_NAME: ${{ needs.build_android_release.outputs.app_nav_artifact_name }}
           UI_TEST_ARTIFACT_NAME: ${{ needs.check_android_release_version.outputs.ui_test_artifact_name }}
           ANDROID_VERSION_RESULT: ${{ needs.check_android_release_version.result }}
           ANDROID_BUILD_RESULT: ${{ needs.build_android_release.result }}

@@ -23,30 +23,44 @@ def sha256_file(path: Path) -> str:
     return hasher.hexdigest()
 
 
-def candidate_names(names: list[str], tag: str) -> tuple[str, str]:
-    """按版本选取最新一次构建应有的 APK 和 mapping 文件名，调用方核对两份产物是否齐全。"""
+def candidate_names(names: list[str], tag: str) -> tuple[str, str, str]:
+    """从指定版本的最新批次推导 APK、mapping 和路由表的文件名，调用方核对所需文件。"""
     build = rf"({re.escape(tag)}-[0-9]{{8}}-[0-9]{{4}})"
     builds = []
     for name in names:
-        match = re.fullmatch(rf"CyxbsMobile-{build}\.Apk", name) or re.fullmatch(rf"proguardMapping-{build}\.txt", name)
+        match = (re.fullmatch(rf"CyxbsMobile-{build}\.Apk", name)
+                 or re.fullmatch(rf"proguardMapping-{build}\.txt", name)
+                 or re.fullmatch(rf"AppNav-{build}\.md", name))
         if match:
             builds.append(match.group(1))
     if not builds:
         raise ValueError(f"找不到 {tag} 的候选产物")
     # 同版本的北京时间按 yyyyMMdd-HHmm 排序。最新批次缺文件时让校验失败，避免退回旧包。
     latest = max(builds)
-    return f"CyxbsMobile-{latest}.Apk", f"proguardMapping-{latest}.txt"
+    return f"CyxbsMobile-{latest}.Apk", f"proguardMapping-{latest}.txt", f"AppNav-{latest}.md"
 
 
-def candidate_files(checksums: Path, tag: str) -> tuple[Path, Path]:
-    """从校验清单推导同次构建的两个路径，UI 测试清单只需使用 APK 路径。"""
+def candidate_files(checksums: Path, tag: str) -> tuple[Path, Path, Path]:
+    """从校验清单推导同次构建的三个路径，UI 测试清单只需使用 APK 路径。"""
     names = [line.partition("  ")[2] for line in checksums.read_text(encoding="utf-8").splitlines()]
-    apk, mapping = candidate_names(names, tag)
-    return checksums.parent / apk, checksums.parent / mapping
+    apk, mapping, app_nav = candidate_names(names, tag)
+    return checksums.parent / apk, checksums.parent / mapping, checksums.parent / app_nav
+
+
+def extract_release_metadata(directory: Path) -> None:
+    """检查并解压候选目录中的六份元数据，保留原始 ZIP 供正式发布和重跑校验。"""
+    expected = {"release-metadata.json", "release-base.sha", "release-head.sha",
+                "online-release.json", "release-notes.txt", "SHA256SUMS"}
+    with zipfile.ZipFile(directory / "release-metadata.zip") as archive:
+        # 先核对完整文件列表，避免解压时覆盖单独下载的正式 APK、mapping 或路由表。
+        names = archive.namelist()
+        if len(names) != len(expected) or set(names) != expected:
+            raise ValueError("release-metadata.zip 中的发版校验文件缺失、重复或包含额外文件")
+        archive.extractall(directory, members=names)
 
 
 def check_artifact(directory: Path, expected_head: str) -> dict:
-    """核对候选包版本、来源提交、SHA256、ABI 与 mapping。"""
+    """核对候选包来源、ABI、路由表版本及各附件的 SHA256。"""
     metadata = json.loads((directory / "release-metadata.json").read_text(encoding="utf-8"))
     name = metadata.get("versionName")
     code = metadata.get("versionCode")
@@ -57,8 +71,8 @@ def check_artifact(directory: Path, expected_head: str) -> dict:
     if (directory / "release-head.sha").read_text(encoding="utf-8").strip() != expected_head:
         raise ValueError("候选产物的 PR 提交不匹配")
 
-    apk, mapping = candidate_files(directory / "SHA256SUMS", metadata["tag"])
-    expected = {apk.name, mapping.name}
+    apk, mapping, app_nav = candidate_files(directory / "SHA256SUMS", metadata["tag"])
+    expected = {apk.name, mapping.name, app_nav.name}
     checksums = (directory / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
     actual = set()
     for line in checksums:
@@ -72,7 +86,11 @@ def check_artifact(directory: Path, expected_head: str) -> dict:
             raise ValueError(f"候选产物哈希不匹配：{filename}")
         actual.add(filename)
     if actual != expected:
-        raise ValueError("APK 与混淆文件必须各有一份哈希记录")
+        raise ValueError("APK、混淆文件与 AppNav.md 必须各有一份哈希记录")
+    # 仓库里也有开发版路由表，防止误将它作为正式版附件发布。
+    routes = app_nav.read_text(encoding="utf-8").splitlines()
+    if f"- versionCode: {code}" not in routes or f"- versionName: {name}" not in routes:
+        raise ValueError("AppNav.md 的版本与候选 APK 不一致")
     with zipfile.ZipFile(apk) as archive:
         abis = {entry.split("/")[1] for entry in archive.namelist()
                 if entry.startswith("lib/") and entry.endswith(".so")}
@@ -191,8 +209,8 @@ def verify_github_release(release: dict, artifacts: Path, target: str) -> None:
             or release.get("name") != metadata["tag"]
             or (release.get("body") or "").strip() != notes):
         raise ValueError("已有 GitHub Release 的标题、版本、目标提交或更新内容不匹配")
-    apk, mapping = candidate_files(artifacts / "SHA256SUMS", metadata["tag"])
-    expected = {apk.name, mapping.name, "cyxbsAppUpdate.json"}
+    apk, mapping, app_nav = candidate_files(artifacts / "SHA256SUMS", metadata["tag"])
+    expected = {apk.name, mapping.name, app_nav.name, "release-metadata.zip", "cyxbsAppUpdate.json"}
     assets = {asset["name"]: asset for asset in release.get("assets", [])}
     if set(assets) != expected:
         raise ValueError("已有 GitHub Release 的附件不匹配")
@@ -228,8 +246,10 @@ def main() -> None:
     github.add_argument("--target", required=True)
     args = parser.parse_args()
     if args.command == "artifact":
+        extract_release_metadata(args.directory)
         print(json.dumps(check_artifact(args.directory, args.head), ensure_ascii=False))
     elif args.command == "merge":
+        extract_release_metadata(args.artifacts)
         pr = json.loads(args.pr.read_text(encoding="utf-8"))
         result = verify_merged_release(args.root, pr, args.artifacts,
                                        os.environ["GITHUB_SHA"], os.environ["GITHUB_REPOSITORY"])

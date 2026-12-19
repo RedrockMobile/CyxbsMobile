@@ -53,12 +53,22 @@ flowchart TD
 | 阶段 | 发版人要做什么 |
 | --- | --- |
 | 检查完成 | 查看 PR 的 **发版候选确认** 评论，核对标题、各端实际文案和检查结果。**构建产物** 表按所选平台列出大小和下载地址，iOS 模拟器应用只展示大小 |
-| Android 测试 | 从评论第一项直接下载 ARM64 正式 `.Apk` 安装包。APK 和 mapping 文件名末尾共用打包完成时的北京时间，例如 `CyxbsMobile-v7.0.1-95-20261219-1550.Apk` 和 `proguardMapping-v7.0.1-95-20261219-1550.txt`。发布时沿用这个时间。仅 UI 测试附件和 mapping 需要解压。表中列出原文件大小 |
+| Android 测试 | 从 PR 评论直接下载 ARM64 正式 `.Apk`、mapping 或路由表。三个文件名共用打包完成时的北京时间，发布时沿用。只有 UI 测试附件需要解压 |
 | iOS 测试 | 日常外测需在合入 `develop` 前勾选。临近发版时，请等 `release` PR 成功提审后再勾选，避免外测影响正式送审。正式发版无需提前外测 |
 | 合入 | 确认来源分支已跟上最新 `release`，审批通过后选择 **Create a merge commit** |
 | Android 发布后 | 从 GitHub Release 下载正式 `.Apk` 发到掌上重邮交流群，删除旧版群文件。CI 会同步下一版版本号 |
 | iOS 提审后 | 每小时查询审核状态，结果在原 PR @ 作者和合并人。审核通过后自动发布 |
 
-Android 发版时，CI 会把 `cyxbsAppUpdate.json` 和 APK 一起上传到 GitHub Release，`apk_url` 指向该版本标签下的 APK。官网查询失败时，客户端依次通过各代理读取 `releases/latest/download/cyxbsAppUpdate.json`，全部失败后再通过各代理查询 Release API，最后直连 GitHub。以 `https://github.com/` 开头的链接沿用查询成功的代理下载，其他下载地址原样保留。
+Android 发版后，GitHub Release 提供以下附件。
+
+| 文件名示例 | 用途 |
+| --- | --- |
+| `CyxbsMobile-v7.0.1-95-20261219-1550.Apk` | ARM64 正式安装包 |
+| `proguardMapping-v7.0.1-95-20261219-1550.txt` | 还原混淆堆栈 |
+| `AppNav-v7.0.1-95-20261219-1550.md` | 查看该版本的路由 |
+| `release-metadata.zip` | 核对版本、文案、来源提交、线上版本快照和文件哈希 |
+| `cyxbsAppUpdate.json` | 客户端查询更新 |
+
+`cyxbsAppUpdate.json` 中的 `apk_url` 指向该版本标签下的 APK。官网查询失败时，客户端依次通过各代理读取 `releases/latest/download/cyxbsAppUpdate.json`，全部失败后再通过各代理查询 Release API，最后直连 GitHub。以 `https://github.com/` 开头的链接沿用查询成功的代理下载，其他下载地址原样保留。
 
 只想联调时，用 `release-test → release` 发起 PR。联调禁止合入，iOS 只跑模拟器测试，完成后关闭 PR。

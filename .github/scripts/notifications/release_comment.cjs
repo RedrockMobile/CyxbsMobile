@@ -38,6 +38,7 @@ module.exports = async function postReleaseSummary({ github, context, core }) {
       ['**Android ARM64 正式 APK（内部群测试用）**', sizes.apk, process.env.APK_ARTIFACT_NAME],
       ['Android UI 测试 APK（仅自动化测试用，保留一天）', sizes.ui_test, process.env.UI_TEST_ARTIFACT_NAME],
       ['Android ARM64 mapping 混淆文件', sizes.mapping, process.env.MAPPING_ARTIFACT_NAME],
+      ['Android 路由表', sizes.app_nav, process.env.APP_NAV_ARTIFACT_NAME],
     ]) {
       const matches = artifacts.filter(item => name && item.name === name && !item.expired);
       const url = matches.length === 1 ? `${runUrl}/artifacts/${matches[0].id}` : null;
@@ -109,7 +110,7 @@ module.exports = async function postReleaseSummary({ github, context, core }) {
     }
     if (hasApkDownload) {
       lines.push('', '⚠️ **安装包仅供内部群测试，请勿外传，以免影响数据统计。**',
-        '请直接下载表中的 ARM64 正式 APK（`.Apk`）。UI 测试附件和 mapping 为 ZIP。');
+        '请直接下载表中的 ARM64 正式 APK（`.Apk`）。仅 UI 测试附件需要解压。');
     }
   } else {
     lines.push('**发版标题或文案检查未通过，请查看 CI 日志。**');

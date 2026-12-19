@@ -146,11 +146,11 @@ jobs:
                   json.loads((temp / 'candidate-jobs.json').read_text())['jobs']}
           if any(jobs.get(name) != 'success' for name in required):
               raise SystemExit('候选产物所在 CI 的必需检查未全部成功')
-          # 同一次运行可能重跑多次，先按时间确定最新批次，再检查 APK 和 mapping 各有一份且未过期。
+          # 按北京时间匹配同批 APK、mapping 和路由表，再用元数据中的校验清单核对三份文件。
           artifacts = json.loads((temp / 'artifacts.json').read_text())['artifacts']
           names = candidate_names([item['name'] for item in artifacts], os.environ['RELEASE_TAG'])
           ids = []
-          for name in names:
+          for name in (*names, 'release-metadata.zip'):
               matches = [item for item in artifacts if item['name'] == name and not item['expired']]
               if len(matches) != 1:
                   raise SystemExit(f'候选产物缺失、过期或不唯一：{name}')
@@ -160,13 +160,15 @@ jobs:
               print(f"run_id={run['id']}", file=output)
               print(f"artifact_ids={','.join(ids)}", file=output)
           PY
-      - name: 下载同一次构建的候选 APK、mapping 和发布元数据
+      - name: 下载同一次构建的候选 APK、mapping、AppNav.md 和发布元数据
         uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.candidate.outputs.run_id }}
           artifact-ids: ${{ steps.candidate.outputs.artifact_ids }}
           merge-multiple: true
+          # 保留原始 ZIP 供 GitHub Release 直接发布，校验时再解压一份。
+          skip-decompress: true
           path: release-artifacts
       - name: Verify exact PR artifact and merge commit
         run: |
@@ -259,7 +261,7 @@ jobs:
           else
             # 标题沿用已有 Release 的版本号和构建号格式，与候选 tag 一致。
             gh release create "$TAG" release-artifacts/*.Apk release-artifacts/proguardMapping-*.txt \
-              release-artifacts/cyxbsAppUpdate.json \
+              release-artifacts/AppNav-*.md release-artifacts/release-metadata.zip release-artifacts/cyxbsAppUpdate.json \
               --repo "$GITHUB_REPOSITORY" --title "$TAG" \
               --notes-file release-artifacts/release-notes.txt --target "$RELEASE_COMMIT"
           fi
