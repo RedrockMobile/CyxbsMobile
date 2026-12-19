@@ -70,9 +70,12 @@ internal fun createBackupPlugin(
   baseUrl: () -> String = ::getBaseUrl,
 ): ClientPlugin<Unit> {
   val production = Url(END_POINT_REDROCK_PROD)
+  val configUrl = Url(BASE_NORMAL_BACKUP_GET)
   return createClientPlugin("BackupPlugin") {
     on(Send) { request ->
       val primary = request.url.build()
+      // 配置接口也走无登录态客户端。同域时必须绕过切换，否则查询失败后会等待自己完成。
+      if (primary == configUrl) return@on proceed(request)
       if (baseUrl() != END_POINT_REDROCK_PROD || primary.protocol != production.protocol ||
         primary.host != production.host || primary.port != production.port
       ) return@on proceed(request)

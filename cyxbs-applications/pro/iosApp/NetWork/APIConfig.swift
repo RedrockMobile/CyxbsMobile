@@ -19,9 +19,9 @@ extension APIConfig {
         var host: String {
             switch self {
             case .BE_PROD:
-                return "be-prod.redrock.cqupt.edu.cn"
+                return "be-prod.redrock.team"
             case .BE_DEV:
-                return "be-dev.redrock.cqupt.edu.cn"
+                return "be-dev.redrock.team"
             }
         }
         
