@@ -1,11 +1,12 @@
-"""在同一台 CI 模拟器上依次检查线上更新和 Mock UI 场景，失败时在关机前保存现场。"""
+"""每个 CI 任务只在自己的模拟器上运行一组检查，失败时在关机前保存现场。"""
 
+import argparse
 import os
 from pathlib import Path
 import subprocess
 import sys
 
-from verify_update_dialog import PACKAGE
+from verify_update_dialog import PACKAGE, verify_16kb_emulator
 
 
 def capture(*args: str) -> bytes:
@@ -19,7 +20,7 @@ def capture(*args: str) -> bytes:
 
 def save_failure(directory: Path, stage: str) -> None:
     """保存失败画面和前台窗口。用例进程已退出时优先取回 JUnit 在断言失败时留下的文件。"""
-    print(f"Android {stage} 检查失败，诊断附件见 android-emulator-failure", flush=True)
+    print(f"Android {stage} 检查失败，诊断附件见 android-emulator-failure-{stage}", flush=True)
     (directory / "stage.txt").write_text(stage, encoding="utf-8")
     screen = capture("exec-out", "screencap", "-p")
     activities = capture("shell", "dumpsys", "activity", "activities")
@@ -27,7 +28,7 @@ def save_failure(directory: Path, stage: str) -> None:
     foreground = [line.strip() for line in (activities + windows).splitlines()
                   if any(key in line for key in (b"ResumedActivity", b"mCurrentFocus", b"mFocusedApp"))]
     hierarchy = b""
-    if stage == "mock":
+    if stage != "update":
         # 用例启动前已清空应用数据，文件只可能来自本次运行。
         cache = f"/sdcard/Android/data/{PACKAGE}/cache"
         # shell -T 保留二进制内容与远端退出码，避免把文件不存在的错误当作截图。
@@ -50,7 +51,10 @@ def save_failure(directory: Path, stage: str) -> None:
 
 
 def main() -> int:
-    """从安装前开始记录跨进程日志，按顺序运行两项检查，返回首个失败命令的退出码。"""
+    """从安装前记录当前组的跨进程日志，采集失败现场后保留该组退出码。"""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("suite", choices=("update", "courses", "schedules"))
+    suite = parser.parse_args().suite
     serial = subprocess.check_output(["adb", "get-serialno"], text=True).strip()
     if not serial.startswith("emulator-"):
         raise SystemExit("Android CI 只允许在模拟器上采集诊断信息")
@@ -58,11 +62,11 @@ def main() -> int:
     directory = Path(os.environ["RUNNER_TEMP"]) / "android-emulator-failure"
     directory.mkdir(exist_ok=True)
     apk = "ui-test-artifacts/pro-release.apk"
-    checks = {
-        "update": [".github/scripts/android/verify_update_dialog.py", "--apk", apk, "--require-16kb"],
-        "mock": [".github/mock-test/run.py", "android", "--app-apk", apk,
-                 "--test-apk", "ui-test-artifacts/course-mock-test.apk"],
-    }
+    if suite == "update":
+        command = [".github/scripts/android/verify_update_dialog.py", "--apk", apk]
+    else:
+        command = [".github/mock-test/run.py", "android", "--app-apk", apk,
+                   "--test-apk", "ui-test-artifacts/course-mock-test.apk", "--suite", suite]
     # 应用进程可能重启或切换到 :crash，不能按 PID 过滤。
     with (directory / "logcat.txt").open("wb") as output:
         logcat = subprocess.Popen([
@@ -71,12 +75,16 @@ def main() -> int:
             "ActivityManager:I", "ActivityTaskManager:I", "WindowManager:W", "ndk_translation:V", "*:S",
         ], stdout=output)
         try:
-            for stage, command in checks.items():
-                result = subprocess.run([sys.executable, "-u", *command])
-                if result.returncode:
-                    save_failure(directory, stage)
-                    return result.returncode
-            return 0
+            # 分组不再共用更新检查的设备，每台 CI 模拟器都要满足同一环境要求。
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                verify_16kb_emulator()
+            result = subprocess.run([sys.executable, "-u", *command])
+            if result.returncode:
+                save_failure(directory, suite)
+            return result.returncode
+        except (RuntimeError, subprocess.SubprocessError):
+            save_failure(directory, suite)
+            raise
         finally:
             logcat.terminate()
             logcat.wait()

@@ -11,7 +11,7 @@ async function updateComment({ github, context }, marker, body) {
   }
 }
 
-/** 日常和发版 PR 共用产物表。未上传的模拟器应用只展示大小，不生成下载链接。 */
+/** 日常和发版 PR 共用产物表。仅供模拟器测试的临时包只展示大小。 */
 function artifactTable(entries) {
   return [
     '### 构建产物', '',
@@ -28,7 +28,7 @@ async function reportDailyArtifacts({ github, context, core }, results) {
   const build = results.build.outputs;
   const table = artifactTable([
     ['Android test 真机下载包', build.app_size, build.apk_name, build.apk_url],
-    ['Android pro ARM64 自动化测试包', results.android_test.outputs.app_size],
+    ['Android pro ARM64 自动化测试包', results.build_pro.outputs.app_size],
     ['iOS Release 模拟器应用（含 Widget）', results.ios_test.outputs.app_size],
   ]);
   await core.summary.addRaw(table).write();

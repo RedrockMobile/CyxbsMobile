@@ -95,7 +95,7 @@ jobs:
             exit 0
           fi
           # 必须确认同一提交的可复用包，或记录合入后重新归档的计划。
-          if [ "$IOS_SELECTED" = true ] && [ "$IOS_BUILD" != success ]; then
+          if [[ "$IOS_SELECTED" == true && ( "$IOS_TEST" != success || "$IOS_BUILD" != success ) ]]; then
             echo '::error::iOS 测试或正式归档计划核验未通过，请查看对应检查。'
             exit 1
           fi
@@ -129,7 +129,8 @@ jobs:
           PY
 
   check_notes:
-    needs: check_title
+    # 文案解析会自行校验标题和平台，可与独立的标题检查同时运行。
+    needs: check_candidate_source
     runs-on: ubuntu-latest
     outputs:
       android: ${{ steps.notes.outputs.android }}
@@ -171,7 +172,8 @@ jobs:
           PY
 
   ios_test:
-    needs: [check_candidate_source, check_notes]
+    name: iOS
+    needs: [check_candidate_source, check_title, check_notes]
     if: needs.check_notes.outputs.ios == 'true'
     uses: ./.github/workflows/ios-test.yml
     with:
@@ -180,7 +182,7 @@ jobs:
       release_tag: ${{ fromJSON(needs.check_notes.outputs.plan).tag }}
 
   check_version:
-    needs: check_notes
+    needs: [check_title, check_notes]
     if: needs.check_notes.outputs.android == 'true'
     runs-on: ubuntu-latest
     outputs:
@@ -401,6 +403,7 @@ jobs:
         run: echo '::error::产物检查失败：正式 APK、混淆文件、SHA256 或 arm64 ABI 不符合要求；具体原因见上方日志。'
 
   android_test:
+    name: Android
     needs: [check_notes, build_release, check_version]
     if: needs.check_notes.outputs.android == 'true'
     uses: ./.github/workflows/android-test.yml
@@ -416,7 +419,7 @@ jobs:
     if: ${{ !cancelled() && needs.check_notes.outputs.android == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - name: 确认 Android 更新、下载和课表测试通过
+      - name: 确认 Android 更新、课表和日程三组均通过
         run: test "${{ needs.android_test.result }}" = success
 
   check_ios_test:
@@ -424,12 +427,13 @@ jobs:
     if: ${{ !cancelled() && needs.check_notes.outputs.ios == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - name: 确认 iOS 模拟器测试通过
+      - name: 确认 iOS 构建和两个模拟器分组均通过
         run: test "${{ needs.ios_test.result }}" = success
 
   check_ios_build:
     # PR 只读日常 CI 的记录，不访问 Apple 发布环境。联调分支没有对应的 develop 归档。
-    needs: [check_notes, check_ios_test]
+    # 归档计划只依赖提交和版本，可与模拟器构建、测试并行。
+    needs: [check_title, check_notes]
     if: github.head_ref == 'develop' && needs.check_notes.outputs.ios == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 135

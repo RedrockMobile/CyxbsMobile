@@ -91,7 +91,7 @@ internal class Phone(val device: UiDevice) {
       val settled = bounds != null && bounds == previous
       previous = bounds
       target.takeIf { settled }
-    }, 20_000L)) { "切周后控件未停稳：$selector" }
+    }, 20_000L)) { "控件未停稳：$selector" }
   }
 
   /** 控件超时只输出选择器，完整层级由失败附件提供。 */

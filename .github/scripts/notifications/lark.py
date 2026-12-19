@@ -8,7 +8,12 @@ from urllib import request
 
 
 CHAT_ID = "oc_8648209479f03f44c878f642c73d64d1"
-CHECKS = {"build": "Android 下载包", "android_test": "Android 自动化", "ios_test": "iOS 自动化"}
+CHECKS = {
+    "build": "Android 下载包",
+    "build_pro": "Android pro 构建",
+    "android_test": "Android 自动化",
+    "ios_test": "iOS 自动化",
+}
 STATUS = {"success": "通过", "failure": "失败", "cancelled": "已取消", "skipped": "已跳过"}
 
 

@@ -48,10 +48,27 @@ class AppFlowTest {
     context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
   }
 
-  /** 首次登录、退出重登是固定前置，独立场景按种子排序，最后验证原进程联网补传。 */
+  /** 每组先清数据登录，再按临时后端选定的场景顺序操作。 */
   @Test
   fun exercise() = with(phone) {
     login()
+    val cases = plan.getJSONArray("cases")
+    for (i in 0 until cases.length()) {
+      val name = cases.getString(i)
+      println("UI 场景 $name")
+      when (name) {
+        "relogin" -> relogin()
+        "courses" -> CourseFlow(phone).verify()
+        "todo" -> schedules.todo()
+        "affair" -> schedules.affair()
+        "sync" -> verifyNetworkRecovery()
+        else -> error(name)
+      }
+    }
+  }
+
+  /** 课表组验证退出再登录，日程组独立登录。 */
+  private fun relogin() = with(phone) {
     find(By.text(Pattern.compile("我的|Profile"))).click()
     // 当前首页课表浮层覆盖设置节点，等换页动画结束再点设置行。
     settledObject(By.text(Pattern.compile("我的|Profile")))
@@ -63,18 +80,6 @@ class AppFlowTest {
     find(By.text("是否退出登录？"))
     find(By.text("确定")).click()
     login()
-    val order = plan.getJSONArray("order")
-    for (i in 0 until order.length()) {
-      val name = order.getString(i)
-      println("UI 场景 $name")
-      when (name) {
-        "courses" -> CourseFlow(phone).verify()
-        "todo" -> schedules.todo()
-        "affair" -> schedules.affair()
-        else -> error(name)
-      }
-    }
-    verifyNetworkRecovery()
   }
 
   /** 仅在临时模拟器断开系统网络。adb reverse 仍能访问本机，因此同时让日程接口拒绝写入。
@@ -124,7 +129,7 @@ class AppFlowTest {
   private fun login() = with(phone) {
     val consent = By.text("同意并继续")
     var button = device.wait(Until.findObject(consent), 5_000L)
-    // Mock 测试前执行了 pm clear，系统可能再次显示更新检查时已关闭的兼容提示。
+    // 每组独立启动新模拟器，首次登录都可能被系统的 16 KB 兼容提示遮挡。
     if (button == null && dismissPageSizeWarning()) {
       button = device.wait(Until.findObject(consent), 5_000L)
     }

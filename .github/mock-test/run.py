@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.parse import urlsplit
 
-from scenarios import make_plan
+from scenarios import SUITES, make_plan
 from schedules import Schedules
 
 
@@ -71,7 +71,7 @@ def request_handler(responses, plan):
     return MockRequestHandler
 
 
-def run_android(base_url, port, student, serial, app_apk, test_apk):
+def run_android(base_url, port, student, serial, app_apk, test_apk, cases):
     """安装 pro Release 和独立测试 APK，然后在重置的模拟器上执行用例。"""
     adb = ["adb", "-s", serial] if serial else ["adb"]
     serial = subprocess.check_output([*adb, "get-serialno"], text=True).strip()
@@ -112,7 +112,8 @@ def run_android(base_url, port, student, serial, app_apk, test_apk):
     subprocess.run([*adb, "reverse", "--no-rebind", endpoint, endpoint], check=True)
     try:
         # Android 的 instrumentation 与 App 共进程。重新启动 Runner 保留 Room 和账号，模拟恢复联网后冷启动。
-        for phase in ("exercise", "recover", "merge"):
+        phases = ("exercise", "recover", "merge") if "sync" in cases else ("exercise",)
+        for phase in phases:
             print(f"Android UI · {phase}", flush=True)
             result = subprocess.run(
                 [
@@ -138,7 +139,7 @@ def run_android(base_url, port, student, serial, app_apk, test_apk):
 
 
 def run_ios(args, derived_data, base_url=None, student=None):
-    """按指定动作构建或测试同一 Release Scheme。分步执行时两次必须共用模拟器和 DerivedData。"""
+    """构建 Release 测试包，或在独立模拟器上按随包的 xctestrun 运行，无需重新安装 Pods。"""
     env = os.environ.copy()
     # 日志会作为 CI 附件保存，隐藏脚本环境变量。构建时保留各项耗时供排查。
     build_options = ["-hideShellScriptEnvironment"]
@@ -150,19 +151,27 @@ def run_ios(args, derived_data, base_url=None, student=None):
             "COMPILATION_CACHE_ENABLE_CACHING=YES",
             "COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES",
             "CYXBS_GRADLE_PROFILE=YES",
+            # 仅传给本次模拟器编译的 Gradle 进程，不修改本地和 Cloud 共用的版本文件。
+            "GRADLE_OPTS=-Dorg.gradle.project.kotlin.native.binary.enableReleaseBinaryCache=true "
+            "-Dorg.gradle.project.kotlin.internal.native.enableReleaseBinaryCache=true",
         ])
     if args.action != "build-for-testing":
         # Xcode 去掉 TEST_RUNNER_ 前缀后，将本次服务地址和学号传给 XCUITest。
         env["TEST_RUNNER_CYXBS_MOCK_TEST_BASE_URL"] = base_url
         env["TEST_RUNNER_CYXBS_MOCK_TEST_STUDENT"] = student
+    if args.action == "test-without-building":
+        # 构建机和测试机路径不同，xctestrun 使用相对于 Build/Products 的测试宿主和应用。
+        workdir = Path(derived_data).resolve() / "Build/Products"
+        test_run, = workdir.glob("CyxbsMockTests_*.xctestrun")
+        target = ["-xctestrun", str(test_run)]
+    else:
+        workdir = IOS_WORKSPACE.parent
+        target = ["-workspace", str(IOS_WORKSPACE), "-scheme", "CyxbsMockTests",
+                  "-configuration", "Release", "-derivedDataPath", str(Path(derived_data).resolve())]
     subprocess.run(
-        [
-            "xcodebuild", "-workspace", str(IOS_WORKSPACE),
-            "-scheme", "CyxbsMockTests", "-configuration", "Release",
-            "-destination", args.destination,
-            "-derivedDataPath", derived_data, "-parallel-testing-enabled", "NO", *build_options, args.action,
-        ],
-        cwd=IOS_WORKSPACE.parent,
+        ["xcodebuild", *target, "-destination", args.destination,
+         "-parallel-testing-enabled", "NO", *build_options, args.action],
+        cwd=workdir,
         env=env,
         check=True,
     )
@@ -180,20 +189,21 @@ def main():
     ios.add_argument("--destination", required=True, help="xcodebuild 测试目标，例如 id=<模拟器 UUID>")
     ios.add_argument("--action", choices=("test", "build-for-testing", "test-without-building"),
                      default="test", help="默认构建并测试，CI 分两步执行")
-    ios.add_argument("--derived-data", help="分步构建和测试时共用的 DerivedData 目录")
+    ios.add_argument("--derived-data", help="构建输出目录或测试包解压后的 DerivedData 目录")
     for command in (android, ios):
-        command.add_argument("--seed", type=int, help="复现独立场景顺序和课表长按选区")
+        command.add_argument("--suite", choices=SUITES, default="all", help="选择测试分组，默认运行全部")
+        command.add_argument("--seed", type=int, help="复现课表长按选区")
     args = parser.parse_args()
 
     if args.platform == "ios" and args.action != "test":
         if not args.derived_data:
-            ios.error("分步执行时须通过 --derived-data 指定同一构建目录")
+            ios.error("分步执行时须通过 --derived-data 指定构建产物目录")
         # 构建阶段不需要测试数据或 HTTP 服务，直接生成应用和 UI 测试包。
         if args.action == "build-for-testing":
             return run_ios(args, args.derived_data)
 
     fixture = json.loads((HERE / "fixtures/course.json").read_text(encoding="utf-8"))
-    plan = make_plan(fixture["responses"], args.seed if args.seed is not None else secrets.randbits(32))
+    plan = make_plan(fixture["responses"], args.seed if args.seed is not None else secrets.randbits(32), args.suite)
     with ThreadingHTTPServer(("127.0.0.1", 0), request_handler(fixture["responses"], plan)) as server:
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
@@ -202,7 +212,7 @@ def main():
         student = fixture["studentNumber"]
         try:
             if args.platform == "android":
-                run_android(base_url, port, student, args.serial, args.app_apk, args.test_apk)
+                run_android(base_url, port, student, args.serial, args.app_apk, args.test_apk, plan["cases"])
             elif args.derived_data:
                 run_ios(args, args.derived_data, base_url, student)
             else:

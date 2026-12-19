@@ -13,6 +13,23 @@
     self.plan = [self request:@"plan"];
     [self.app launch];
     [self login];
+    for (NSString *name in self.plan[@"cases"]) {
+        [XCTContext runActivityNamed:name block:^(id<XCTActivity> activity) {
+            if ([name isEqualToString:@"relogin"]) [self relogin];
+            else if ([name isEqualToString:@"courses"]) [self verifyCourses];
+            else if ([name isEqualToString:@"affair"]) [self verifyAffair];
+            else if ([name isEqualToString:@"todo"]) [self verifyTodo];
+            else if ([name isEqualToString:@"sync"]) [self verifySync];
+            else XCTFail(@"未知场景 %@", name);
+        }];
+    }
+#else
+    XCTSkip(@"真机不允许使用模拟账号");
+#endif
+}
+
+/// 账号组验证退出重登，日程组使用自己的全新模拟器登录一次即可。
+- (void)relogin {
     // 课表抽屉在首页上层，部分系统无法直接读取下层的「设置」行。
     [[[self.app.staticTexts matchingPredicate:[NSPredicate predicateWithFormat:@"label IN %@", @[@"我的", @"Profile"]]] firstMatch] tap];
     [self tapX:0.2 y:self.app.frame.size.width * 1.33 / self.app.frame.size.height];
@@ -20,18 +37,6 @@
     [self element:@"是否退出登录？" type:XCUIElementTypeAny];
     [[self element:@"确定" type:XCUIElementTypeAny] tap];
     [self login];
-    for (NSString *name in self.plan[@"order"]) {
-        [XCTContext runActivityNamed:name block:^(id<XCTActivity> activity) {
-            if ([name isEqualToString:@"courses"]) [self verifyCourses];
-            else if ([name isEqualToString:@"affair"]) [self verifyAffair];
-            else if ([name isEqualToString:@"todo"]) [self verifyTodo];
-            else XCTFail(@"未知场景 %@", name);
-        }];
-    }
-    [self verifySync];
-#else
-    XCTSkip(@"真机不允许使用模拟账号");
-#endif
 }
 
 /// 首次安装和退出后均从登录页操作，通过同一份 fixture 校验账号是否正确。

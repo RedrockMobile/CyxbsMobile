@@ -5,7 +5,7 @@ on:
     outputs:
       app_size:
         description: Release 模拟器应用大小，含 Widget
-        value: ${{ jobs.simulator.outputs.app_size }}
+        value: ${{ jobs.build.outputs.app_size }}
     inputs:
       release_tag:
         description: 发版 PR 在模拟器验证的目标版本，日常测试留空
@@ -20,7 +20,8 @@ permissions:
   contents: read
 
 jobs:
-  simulator:
+  build:
+    name: 构建 Release 模拟器包
     runs-on: macos-26
     timeout-minutes: 120
     outputs:
@@ -65,6 +66,12 @@ jobs:
           echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
           # 只在原生工程变化时保存新快照，避免每次改 Android 都重复上传。
           echo "project=$(git rev-parse HEAD:cyxbs-applications/pro/iosApp)" >> "$GITHUB_OUTPUT"
+      - name: 复用 Kotlin/Native Release 依赖编译缓存
+        uses: actions/cache@v5
+        with:
+          # 仅保存模拟器 Release 的依赖编译结果，不保存编译器、应用或真机产物。
+          path: ~/.konan/kotlin-native-prebuilt-macos-aarch64-*/klib/cache/ios_simulator_arm64-optSTATIC-user-pl
+          key: konan-release-v1-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gradle/libs.versions.toml') }}
       - name: 复用 Swift 和 Clang 编译缓存
         uses: actions/cache@v5
         with:
@@ -78,11 +85,9 @@ jobs:
         run: |
           # 让 xcodebuild 的失败穿过日志管道，避免格式化成功掩盖构建失败。
           set -o pipefail
-          # 每次使用新设备，确保没有已登录账号或缓存的课表。
-          device=$(xcrun simctl create CyxbsTests com.apple.CoreSimulator.SimDeviceType.iPhone-17)
-          echo "device=$device" >> "$GITHUB_OUTPUT"
+          # 构建机不启动设备，测试机通过 xctestrun 复用同一次构建。
           python3 .github/mock-test/run.py ios --action build-for-testing \
-            --destination "id=$device" --derived-data "$RUNNER_TEMP/DerivedData" 2>&1 \
+            --destination "generic/platform=iOS Simulator" --derived-data "$RUNNER_TEMP/DerivedData" 2>&1 \
             | tee "$RUNNER_TEMP/ios-build.log" | xcbeautify --quiet --is-ci
       - name: 统计 iOS Release 模拟器应用大小
         id: size
@@ -102,25 +107,77 @@ jobs:
             cp -R build/reports/profile "$RUNNER_TEMP/gradle-profile"
           fi
           python3 .github/scripts/ios/build_summary.py | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: 在 iPhone 模拟器上测试登录、课表、事务和清单
-        shell: bash
-        env:
-          DEVICE_ID: ${{ steps.build.outputs.device }}
-        run: |
-          set -o pipefail
-          # 同一 Runner 上复用上一步的模拟器和编译产物，测试阶段才启动 Mock 后端。
-          python3 .github/mock-test/run.py ios --action test-without-building \
-            --destination "id=$DEVICE_ID" --derived-data "$RUNNER_TEMP/DerivedData" 2>&1 \
-            | tee "$RUNNER_TEMP/ios-test.log" | xcbeautify --quiet --is-ci
-      - name: 保存 iOS 构建与测试原始日志
+      - name: 打包应用与测试程序
+        working-directory: ${{ runner.temp }}/DerivedData/Build/Products
+        # tar 保留可执行权限、签名和符号链接，排除中间产物及 dSYM。
+        run: tar -cf "$RUNNER_TEMP/ios-ui.tar" CyxbsMockTests_*.xctestrun Release-iphonesimulator/*.app
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-ui
+          path: ${{ runner.temp }}/ios-ui.tar
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - name: 保存 iOS 构建日志
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: ios-simulator-logs
+          name: ios-simulator-build
           path: |
             ${{ runner.temp }}/ios-build.log
-            ${{ runner.temp }}/ios-test.log
             ${{ runner.temp }}/gradle-profile/
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
+  simulator:
+    name: 测试 · ${{ matrix.title }}
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: courses
+            title: 登录与课表
+          - suite: schedules
+            title: 事务、清单与同步
+    steps:
+      - name: 提前启动独立 iPhone 模拟器
+        run: |
+          # boot 发起启动即返回，系统初始化与检出脚本、下载和解包重叠。
+          device=$(xcrun simctl create CyxbsTests com.apple.CoreSimulator.SimDeviceType.iPhone-17)
+          echo "DEVICE_ID=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.fix_sha || github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/mock-test
+      - uses: actions/download-artifact@v8
+        with:
+          name: ios-ui
+          path: ${{ runner.temp }}
+      - name: 解包并等待模拟器就绪
+        run: |
+          products="$RUNNER_TEMP/DerivedData/Build/Products"
+          mkdir -p "$products"
+          tar -xf "$RUNNER_TEMP/ios-ui.tar" -C "$products"
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+      - name: 运行本组 UI 测试
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 .github/mock-test/run.py ios --action test-without-building --suite ${{ matrix.suite }} \
+            --destination "id=$DEVICE_ID" --derived-data "$RUNNER_TEMP/DerivedData" 2>&1 \
+            | tee "$RUNNER_TEMP/ios-test.log" | xcbeautify --quiet --is-ci
+      - name: 保存本组测试日志
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-simulator-${{ matrix.suite }}
+          path: ${{ runner.temp }}/ios-test.log
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true

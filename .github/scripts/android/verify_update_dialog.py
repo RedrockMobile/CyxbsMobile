@@ -225,10 +225,19 @@ def verify_download(root: ET.Element, info: dict) -> None:
     raise RuntimeError(f"点击立即更新后未在浏览器打开线上下载地址；前台组件 {component!r}，地址 {actual_url!r}")
 
 
+def verify_16kb_emulator() -> None:
+    """各分组独立开机，分别验证设备实际页大小和 ARM64 转译能力。"""
+    page_size = adb("shell", "getconf", "PAGE_SIZE").strip()
+    supported = adb("shell", "getprop", "ro.product.cpu.abilist").strip()
+    if page_size != "16384" or "arm64-v8a" not in supported.split(","):
+        raise RuntimeError(f"模拟器须支持 16 KB 和 ARM64，实际 PAGE_SIZE={page_size}，ABI={supported}")
+    print(f"模拟器 PAGE_SIZE={page_size}，ABI={supported}")
+
+
 def verify(apk: Path, require_16kb: bool = False) -> None:
     """安装 ARM64 包，通过现有测试 Intent 检查真实线上更新弹窗。
 
-    CI 传入 require_16kb 核对模拟器页大小，本地也可用普通 ARM64 模拟器复现页面操作。
+    单独运行时可传入 require_16kb 核对模拟器页大小，默认也可用普通 ARM64 模拟器复现页面操作。
     adb 继承 ANDROID_SERIAL，调用方应指定目标模拟器，避免操作其他已连接设备。
     全新安装停留在登录页，不操作协议弹窗或游客入口；更新 Intent 由 Activity 接收。
     """
@@ -243,13 +252,8 @@ def verify(apk: Path, require_16kb: bool = False) -> None:
     if abis != {"arm64-v8a"}:
         raise RuntimeError(f"Release 包的 ABI 必须只有 arm64-v8a，实际为 {sorted(abis)}")
 
-    # 镜像架构与被测应用不同，开机后核对系统实际提供的页大小和 ARM64 转译能力。
     if require_16kb:
-        page_size = adb("shell", "getconf", "PAGE_SIZE").strip()
-        supported = adb("shell", "getprop", "ro.product.cpu.abilist").strip()
-        if page_size != "16384" or "arm64-v8a" not in supported.split(","):
-            raise RuntimeError(f"模拟器须支持 16 KB 和 ARM64，实际 PAGE_SIZE={page_size}，ABI={supported}")
-        print(f"模拟器 PAGE_SIZE={page_size}，ABI={supported}")
+        verify_16kb_emulator()
 
     online = fetch_online_update()
     adb("install", "-r", str(apk), timeout=120)

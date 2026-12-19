@@ -27,6 +27,8 @@ internal class ScheduleFlow(private val phone: Phone) {
 
   /** 标题和备注是两个独立字段；保存后等详情切回只读状态。 */
   private fun fill(title: String, note: String? = null, link: Boolean = false, newTodo: Boolean = false) = with(phone) {
+    // 只读详情也会暴露两个输入框，必须等编辑页出现才允许写入。
+    find(By.desc("保存"))
     find(fields)
     val inputs = device.findObjects(fields).sortedBy { it.visibleBounds.top }
     check(inputs.size == 2) { "预期标题和备注两个输入框" }
@@ -77,7 +79,7 @@ internal class ScheduleFlow(private val phone: Phone) {
   /** 调整已有事务。同步冲突测试不能改备注，否则会覆盖模拟远端写入。 */
   fun edit(old: String, title: String, link: Boolean = false) = with(phone) {
     settledObject(By.descStartsWith("$old，")).click()
-    find(edit).click()
+    settledObject(edit).click()
     fill(title, if (link) "Updated" else null, link)
     dismiss()
     find(By.descStartsWith("$title，"))
@@ -121,7 +123,7 @@ internal class ScheduleFlow(private val phone: Phone) {
     fill("Task", "Before", newTodo = true)
     awaitServer("Task", "Before")
     settledObject(By.text("Task")).click()
-    find(edit).click()
+    settledObject(edit).click()
     fill("Finished", "After")
     awaitServer("Finished", "After")
     dismiss()

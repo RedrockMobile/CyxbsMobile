@@ -1,14 +1,20 @@
-"""生成双端共用的用例顺序、时间范围与课表预期，保持请求数据不变。"""
+"""定义双端测试分组，生成每次运行的时间范围与课表预期。"""
 
 import random
 from collections import defaultdict
 
 
-def make_plan(responses, seed):
-    """仅打乱可独立清理的场景。同步用例跨进程，始终在最后执行。"""
+# 每组都从首次登录开始。同步跨进程保留本地数据，必须是日程组最后一个场景。
+SUITES = {
+    "courses": ["relogin", "courses"],
+    "schedules": ["todo", "affair", "sync"],
+}
+SUITES["all"] = SUITES["courses"] + SUITES["schedules"]
+
+
+def make_plan(responses, seed, suite):
+    """CI 每组独立运行，本地默认串行跑全套。随机种子只决定长按选区。"""
     rng = random.Random(seed)
-    order = ["courses", "todo", "affair"]
-    rng.shuffle(order)
     body = responses["POST /magipoke-jwzx/kebiao"]["body"]
     weeks = defaultdict(list)
     for item in body["data"]:
@@ -29,6 +35,6 @@ def make_plan(responses, seed):
         first = rng.choice([1, 2, 3, 5, 6, 7])
         last = rng.randint(first + 1, 4 if first <= 3 else 8)
         slots[case] = dict(day=rng.choice(sorted({"周六", "周日"} - occupied)), first=first, last=last)
-    plan = dict(seed=seed, order=order, slots=slots, weeks=weeks, current=current)
-    print(f"UI seed={seed} 顺序={order} → offline → recover → merge 选区={slots}", flush=True)
+    plan = dict(seed=seed, cases=SUITES[suite], slots=slots, weeks=weeks, current=current)
+    print(f"UI seed={seed} 分组={suite} 选区={slots}", flush=True)
     return plan

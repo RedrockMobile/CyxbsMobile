@@ -9,7 +9,7 @@ flowchart LR
     PR["发起或更新 PR"] -->|目标为 develop 或 alpha/*| DAILY["生成下载包<br/>并行测试 Android 和 iOS"]
     PR -->|目标为 release| RC["按标题选择平台<br/>生成候选包并测试"]
     DAILY -->|PR 已勾选外测并合入 develop 后| DT["Xcode Cloud 构建并上传外测包"]
-    RC -->|develop 含 iOS 且检查通过| TF["确定复用日常包或合入后归档"]
+    RC -->|develop 含 iOS| TF["并行核对日常包复用计划"]
     PUSH["推送到 develop"] --> WEB["部署 GitHub Pages"]
     MERGE["develop 合入 release"] -->|含 Android| APK["发布到官网和 GitHub Release"]
     MERGE -->|含 iOS| STORE["提交 App Store 审核"]
@@ -39,12 +39,11 @@ flowchart LR
 ```mermaid
 flowchart TD
     PR["日常 PR 或手动运行"] --> APK["Android test Release<br/>ARM64 真机包"]
-    PR --> ANDROID["Android pro ARM64 Release<br/>16 KB 模拟器"]
-    PR --> IOS["iOS Release<br/>iPhone 模拟器"]
+    PR --> ANDROID["构建 Android pro ARM64 Release"]
+    PR --> IOS["构建 iOS Release 模拟器包"]
     APK --> UPLOAD["上传下载包，保留 15 天"]
-    ANDROID --> UPDATE["检查线上更新弹窗和下载地址"]
-    UPDATE --> AT["清空应用数据，执行 UI 测试"]
-    IOS --> IT["执行 UI 测试"]
+    ANDROID --> AT["3 组并行测试"]
+    IOS --> IT["2 组并行测试"]
     UPLOAD --> RESULT["pr_checks 汇总下载包和双端测试"]
     RESULT -->|通过且合入 develop| ASK{"合入前已勾选外测？"}
     ASK -->|否| END["不启动 Cloud"]
@@ -65,7 +64,7 @@ GitHub 并行生成 Android 下载包、运行 Android 和 iOS 模拟器测试�
 
 连续合入时，CI 会检查最新提交。已开始的 Cloud 归档会继续执行。`archive` 保存上传记录后，`distribute` 只向外部测试员分发最新提交。外测申请失败可以单独重跑 `distribute`，不需要重新归档。
 
-成员可以从 PR 评论、飞书消息或 Actions 运行页的 **Artifacts** 直接下载真机包。文件名末尾是打包完成时的北京时间，例如 `CyxbsMobile-test-20261219-1550.apk`。日常 CI 用同一份测试证书签名 `pro` ARM64 包和独立测试 APK。这两个包只在模拟器上运行，不会上传。
+成员可以从 PR 评论、飞书消息或 Actions 运行页的 **Artifacts** 直接下载真机包。文件名末尾是打包完成时的北京时间，例如 `CyxbsMobile-test-20261219-1550.apk`。日常 CI 用同一份测试证书签名 `pro` ARM64 包和独立测试 APK。这两个包通过临时附件 `android-ui` 传给模拟器，保留 1 天。
 
 任一任务失败或意外跳过，`pr_checks` 就会失败。飞书的开始通知和结果通知都不计入检查。要让失败的检查阻止合入，请在目标分支的保护规则中将 `pr_checks` 设为必需检查。
 
@@ -74,24 +73,26 @@ GitHub 并行生成 Android 下载包、运行 Android 和 iOS 模拟器测试�
 ```mermaid
 flowchart TD
     PR["develop、release-test 或 ios-fix → release"] --> SOURCE["检查来源分支和草稿状态"]
-    SOURCE --> GATE["check_source<br/>允许 develop 和已验证的拒审修复合入"]
-    SOURCE --> NOTES["校验标题和所选平台的文案"]
+    SOURCE --> TITLE["校验标题"]
+    SOURCE --> BODY["校验所选平台的文案"]
+    TITLE --> NOTES["按标题选择平台"]
+    BODY --> NOTES
     NOTES -->|含 Android| VERSION["检查线上版本"]
     VERSION --> ARM["构建 ARM64 正式包和同签名的 UI 测试 APK"]
     ARM --> FILES["校验正式 APK 和 mapping"]
-    ARM --> AT["Android 更新和 UI 测试"]
-    NOTES -->|含 iOS| IT["iOS UI 测试"]
+    ARM --> AT["Android 3 组并行测试"]
+    NOTES -->|含 iOS| IT["构建 iOS 模拟器包<br/>2 组并行测试"]
     FILES --> CHECK{"所选平台检查通过？"}
     AT --> CHECK
-    IT -->|develop| TF["核对版本和日常包，记录复用或重打计划"]
-    IT -->|release-test 或 ios-fix| CHECK
+    NOTES -->|develop 且含 iOS| TF["核对版本和日常包，记录复用或重打计划"]
+    IT --> CHECK
     TF --> CHECK
     CHECK --> REPORT["更新 PR 评论，列出检查结果和测试方式"]
 ```
 
 双端发版时，GitHub 并行运行 Android 检查和 iOS 模拟器测试。发版 PR 全程不使用 Apple 密钥。模拟器按发版标题测试。版本相同才等待当前提交的日常归档，无需等待外测审核。PR 评论会列出复用的 Build 或合入后重打的原因。归档记录与来源不符时，检查失败。
 
-`check_source` 会等正式发版的 iOS 构建核验通过才允许合入。`release-test` 只做联调，不匹配日常包，`check_source` 会阻止合入。版本号、文案、产物下载和必需检查见[移动端发版指南](RELEASE.md)。
+含 iOS 的正式发版需要模拟器测试和归档计划核验都通过，`check_source` 才允许合入。拒审修复只需通过 iOS 模拟器测试和来源校验。`release-test` 只做联调，不匹配日常包，`check_source` 会阻止合入。
 
 ## 合入后发布
 
@@ -132,14 +133,27 @@ flowchart TD
 
 ## 双端自动化测试
 
-日常 PR 和发版 PR 共用两个测试工作流。每个任务都会启动自己的[临时 HTTP 后端](mock-test/run.py)，从[同一份课表数据](mock-test/fixtures/course.json)读取学号和接口响应。脚本自动分配端口并在测试结束后关闭服务。
+日常和发版 PR 共用下面的流程。每端只构建一次，每组使用独立模拟器。某一组失败时，其他组继续跑完。
 
-| 平台 | 运行环境 | 测试步骤 |
+```mermaid
+flowchart LR
+    subgraph Android
+        A["pro ARM64 Release<br/>+ UI 测试 APK"] --> U["线上更新弹窗和下载"]
+        A --> AC["登录、重登与课表"]
+        A --> AS["清单、事务与离线同步"]
+    end
+    subgraph iOS
+        I["Release 模拟器应用<br/>+ XCUITest"] --> IC["登录、重登与课表"]
+        I --> IS["清单、事务与离线同步"]
+    end
+```
+
+| 平台 | 运行环境 | 构建产物如何复用 |
 | --- | --- | --- |
-| Android | Ubuntu，Medium Phone（1080×2400，420 dpi），Google APIs 16 KB x86_64 镜像 | 先用真实接口检查更新，再通过 [UI Automator](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/AppFlowTest.kt) 验证登录、课表、事务和清单 |
-| iOS | GitHub macOS，正式工程的 `CyxbsMockTests` Scheme | 在新建的 iPhone 模拟器上通过 [XCUITest](../cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOSUITests/) 验证登录、课表、事务和清单 |
+| Android | Ubuntu，Medium Phone（1080×2400，420 dpi），Google APIs 16 KB x86_64 镜像 | 每组下载同一份 ARM64 包，[UI Automator](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/AppFlowTest.kt) 使用配套测试 APK |
+| iOS | GitHub macOS，正式工程的 `CyxbsMockTests` Scheme | [XCUITest](../cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOSUITests/) 通过 `ios-ui` 附件复用应用、测试程序和 `xctestrun`，保留 1 天。启动模拟器的同时下载并解包 |
 
-两端各自运行，不依赖另一台设备或 Apple API 密钥。先清数据登录、退出重登，再按随机顺序执行独立场景。场景内部的操作顺序固定。
+仅 Android 更新组访问线上接口。其他组从首次登录开始，各自启动[临时 HTTP 后端](mock-test/run.py)，共用[课表数据](mock-test/fixtures/course.json)。关联操作在同一设备上按顺序执行。
 
 | 场景 | 检查内容 |
 | --- | --- |
@@ -150,22 +164,22 @@ flowchart TD
 
 Android 首次离线新增会切换模拟器飞行模式，恢复网络后在原进程检查补传。iOS 通过临时后端返回 503 模拟服务中断，恢复后重启应用检查补传。
 
-复现失败时，在下方运行命令末尾加上日志中 `UI seed=` 对应的值，例如 `--seed 5`。种子控制顺序和拖动选区，运行时的日期取自模拟器。
+复现失败时，在下方运行命令末尾加上日志中 `UI seed=` 对应的值，例如 `--seed 5`。种子只控制拖动选区，运行时的日期取自模拟器。
 
-Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → android-emulator-failure** 下载诊断附件，保留 7 天。日常和发版 PR 共用这套采集流程。
+Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → android-emulator-failure-分组名** 下载诊断附件，保留 7 天。日常和发版 PR 共用这套采集流程。
 
 | 文件 | 排查用途 |
 | --- | --- |
-| `stage.txt` | `update` 表示线上更新或下载检查失败，`mock` 表示应用 UI 场景失败 |
+| `stage.txt` | `update` 表示线上更新或下载检查失败，`courses` 和 `schedules` 分别对应课表和日程 |
 | `screenshot.png`、`hierarchy.xml` | 对照屏幕和控件树查看是否有系统弹窗。Mock 用例优先保存断言失败时的画面 |
 | `foreground.txt`、`exit-info.txt` | 确认前台 Activity、窗口焦点和应用进程退出原因 |
 | `logcat.txt` | 从安装前记录应用异常、系统崩溃和进程切换。用 `crash` 标签查看 CrashMonitor 捕获的 Error 日志 |
 
 模拟器启动失败或 adb 断开时，可能只有部分文件。此时先查看 Actions 中模拟器步骤的日志。
 
-iOS 构建和测试在同一个 `simulator` 任务中依次执行，日志可以分别展开。第一步用 `build-for-testing` 编译 Release 应用、依赖和 UI 测试包。构建成功后，第二步才启动 Mock 后端，用 `test-without-building` 在同一台模拟器上运行已编译的用例。本地和 GitHub CI 的模拟器都只编译 ARM64，由 Xcode 工程和 Podfile 统一配置。真机归档使用 Xcode Cloud 的环境和依赖，不读取 GitHub 缓存。
+iOS 的 `build` 任务用 `build-for-testing` 编译一次 Release 应用和 UI 测试包。构建成功后，两个 `simulator` 任务并行启动，各自在独立模拟器上用 `test-without-building` 执行本组用例。本地和 GitHub CI 的模拟器都只编译 ARM64。真机归档使用 Xcode Cloud 的环境和依赖，不读取 GitHub 缓存。
 
-日常和发版 PR 的 Actions 摘要列出 Gradle 总耗时、Kotlin/Native 链接耗时、模拟器 Kotlin 编译任务和 Xcode 编译缓存的命中情况。到 **Artifacts → ios-simulator-logs** 下载诊断文件，保留 7 天。构建失败时只上传已生成的部分。
+日常和发版 PR 的 Actions 摘要列出 Gradle 总耗时、Kotlin/Native 链接耗时、模拟器 Kotlin 编译任务和 Xcode 编译缓存的命中情况。到 **Artifacts** 下载构建日志 `ios-simulator-build` 和分组日志 `ios-simulator-courses`、`ios-simulator-schedules`，保留 7 天。构建失败时只上传已生成的部分。
 
 | 文件 | 排查用途 |
 | --- | --- |
@@ -180,6 +194,7 @@ iOS 构建和测试在同一个 `simulator` 任务中依次执行，日志可以
 | Android 日常 PR 的 `test` 和 `pro` 构建 | Gradle 依赖和构建结果，跳过 Groovy 脚本缓存 |
 | Android 发版 PR 的 `build_release` | 仅下载的依赖和 Gradle 发行包，排除签名文件、编译脚本和任务输出 |
 | iOS 模拟器的 Kotlin 构建 | Gradle 依赖和可缓存的任务输出，以及 `~/.konan/dependencies` 下的 LLVM 和 libffi |
+| Kotlin/Native Release 依赖 | 仅 GitHub 模拟器构建启用。按架构、Xcode 构建版本和依赖版本表保存编译缓存。本地默认构建和 Cloud 真机归档保持原配置。 |
 | CocoaPods 下载 | 按 `Podfile.lock` 保存下载缓存。锁文件变化时复用已有依赖，每次仍执行 `pod install --deployment`，按目标平台切换依赖。 |
 | Swift 和 Clang 编译 | 只保存 `DerivedData/CompilationCache.noindex`。同一平台、架构和 Xcode 构建版本下，原生工程变化时从上次快照恢复，由编译器按输入决定哪些结果可复用。 |
 
@@ -187,8 +202,8 @@ iOS 构建和测试在同一个 `simulator` 任务中依次执行，日志可以
 
 | 工作流 | 测试任务 | 发版 PR 对应的检查 |
 | --- | --- | --- |
-| [android-test.yml](workflows/android-test.yml) | `android_test` | `check_update_dialog`，同时检查线上更新和课表测试结果 |
-| [ios-test.yml](workflows/ios-test.yml) | `ios_test` | `check_ios_test`，汇总模拟器测试结果 |
+| [android-test.yml](workflows/android-test.yml) | `android_test` | `check_update_dialog`，汇总更新、课表和日程三组结果 |
+| [ios-test.yml](workflows/ios-test.yml) | `ios_test` | `check_ios_test`，汇总课表和日程两组结果 |
 
 <details>
 <summary>Android 线上更新检查与本地复现</summary>
@@ -199,7 +214,7 @@ CI 在最新稳定 Android 主版本中，选择同时提供 SDK 和 `google_api
 
 模拟器通过转译运行 ARM64 应用。CI 在安装前核对页大小为 16384 字节，系统支持 `arm64-v8a`，安装后再核对应用实际选用的 ABI。转译测试不能覆盖 ARM64 真机的全部行为。
 
-如果 Android 启动应用时提示 16 KB 不兼容，更新检查会在 GitHub Actions 中发出警告，记录系统列出的库，点击“不再提示”后继续测试。清空应用数据后，课表测试也会处理同一个提示。在兼容模式下通过功能测试，不能证明 APK 已适配 16 KB。
+如果 Android 启动应用时提示 16 KB 不兼容，更新检查会在 GitHub Actions 中发出警告，记录系统列出的库，点击“不再提示”后继续测试。课表和日程组也会独立处理同一个提示。在兼容模式下通过功能测试，不能证明 APK 已适配 16 KB。
 
 本地已有签名配置时，可用 `./gradlew :cyxbs-applications:pro:assembleRelease --no-configuration-cache` 构建 ARM64 包。
 
@@ -230,14 +245,14 @@ IS_SIMULATOR=1 sh cyxbs-applications/pro/iosApp/ci_scripts/install_pods.sh
 python3 .github/mock-test/run.py ios --destination "id=<iPhone 模拟器 UUID>"
 ```
 
-要按 CI 的方式分步运行，请让两次命令使用相同的模拟器和构建目录。
+分步运行时，测试只需要构建目录中的 `Build/Products`。双端都可用 `--suite courses` 或 `--suite schedules` 选择分组，省略时在同一台模拟器依次跑完。
 
 ```sh
 destination="id=<iPhone 模拟器 UUID>"
 derived_data=$(mktemp -d)
 python3 .github/mock-test/run.py ios --action build-for-testing \
-  --destination "$destination" --derived-data "$derived_data" &&
-python3 .github/mock-test/run.py ios --action test-without-building \
+  --destination "generic/platform=iOS Simulator" --derived-data "$derived_data" &&
+python3 .github/mock-test/run.py ios --action test-without-building --suite courses \
   --destination "$destination" --derived-data "$derived_data"
 ```
 
@@ -285,7 +300,7 @@ python3 .github/mock-test/run.py ios --action test-without-building \
 │   └── notifications/           # 飞书通知和 PR 评论
 ├── mock-test/
 │   ├── run.py                   # 临时后端和双端测试入口
-│   ├── scenarios.py             # 随机顺序、选区和逐周预期
+│   ├── scenarios.py             # 场景分组、随机选区和逐周预期
 │   ├── schedules.py             # 日程写入、服务恢复和远端修改
 │   ├── fixtures/course.json     # 学号和模拟接口响应
 │   └── android/                 # 独立的 UI Automator 工程

@@ -2,13 +2,10 @@ name: Android Release UI tests
 
 on:
   workflow_call:
-    outputs:
-      app_size:
-        description: 日常 PR 的 pro ARM64 安装包大小
-        value: ${{ jobs.emulator.outputs.app_size }}
     inputs:
       apk_artifact:
-        description: 发版 PR 直接下载 ARM64 正式包，日常 PR 在当前 Runner 构建
+        required: true
+        description: 发版 PR 的 ARM64 正式包或日常 PR 的测试签名 APK 组合
         type: string
       test_artifact:
         description: 与候选包同签名的 UI 测试 APK 和校验信息
@@ -25,38 +22,36 @@ permissions:
 
 jobs:
   emulator:
+    name: 测试 · ${{ matrix.title }}
     runs-on: ubuntu-latest
-    timeout-minutes: 180
-    outputs:
-      app_size: ${{ steps.size.outputs.app_size }}
+    timeout-minutes: 45
+    strategy:
+      # 更新检查走线上，其余组各自启动 Mock 服务，单组失败不取消其他诊断。
+      fail-fast: false
+      matrix:
+        include:
+          - suite: update
+            title: 线上更新与下载
+          - suite: courses
+            title: 登录与课表
+          - suite: schedules
+            title: 事务、清单与同步
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          # 分组只执行已构建的 APK，保留校验脚本和 Mock 数据即可。
+          sparse-checkout: |
+            .github/mock-test
+            .github/scripts/android
+            .github/scripts/release
 
-      # 日常 PR 的签名只供模拟器使用，pro 和测试 APK 均不上传。
-      - uses: ./.github/actions/setup-android
-        if: github.base_ref != 'release'
-      - name: 构建测试签名的 pro ARM64 Release 和独立测试 APK
-        if: github.base_ref != 'release'
-        run: |
-          python .github/scripts/android/signing.py test
-          bash .github/scripts/android/build_test_apks.sh
-      - name: 统计自动化测试使用的 pro 安装包大小
-        id: size
-        if: github.base_ref != 'release'
-        continue-on-error: true
-        run: python3 .github/scripts/notifications/artifact_size.py ui-test-artifacts/pro-release.apk >> "$GITHUB_OUTPUT"
-
-      # 发版必须测试当前候选包，缺少产物时不能退回到日常构建。
       - uses: actions/setup-java@v6
-        if: github.base_ref == 'release'
         with:
           distribution: temurin
           java-version: '21'
       - uses: actions/download-artifact@v8
-        if: github.base_ref == 'release'
         with:
           name: ${{ inputs.apk_artifact }}
           path: ui-test-artifacts
@@ -100,7 +95,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: 验证 Android 更新、登录、课表、事务和清单
+      - name: 运行本组模拟器检查
         id: emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -112,16 +107,16 @@ jobs:
           arch: x86_64
           channel: stable
           # Action 返回前会关闭模拟器，必须在测试脚本内完成现场采集。
-          script: python3 .github/scripts/android/run_emulator_tests.py
+          script: python3 .github/scripts/android/run_emulator_tests.py ${{ matrix.suite }}
       - name: 保存 Android 模拟器失败现场
         if: failure() && steps.emulator.outcome == 'failure'
         uses: actions/upload-artifact@v7
         with:
-          name: android-emulator-failure
+          name: android-emulator-failure-${{ matrix.suite }}
           path: ${{ runner.temp }}/android-emulator-failure/
           retention-days: 7
           overwrite: true
           if-no-files-found: warn
       - name: 提示模拟器检查失败原因
         if: failure()
-        run: echo '::error::Android 模拟器检查失败：请查看上方日志，区分真实更新检查与 Mock UI 测试的失败步骤。'
+        run: echo '::error::Android 模拟器检查失败：请查看本组日志及 android-emulator-failure-${{ matrix.suite }} 附件。'

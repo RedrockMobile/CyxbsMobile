@@ -25,7 +25,7 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
       ['Android 版本检查', process.env.VERSION_RESULT],
       ['Android ARM64 候选包和 UI 测试 APK 构建', process.env.BUILD_RESULT],
       ['Android ARM64 产物检查', process.env.ARTIFACT_RESULT],
-      ['Android 更新弹窗、下载与课表检测', process.env.UI_TEST_RESULT],
+      ['Android 更新、课表与日程测试', process.env.UI_TEST_RESULT],
     );
     const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
       ...repo, run_id: context.runId, per_page: 100,
@@ -47,7 +47,7 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
   }
   if (plan?.ios) {
     entries.push(['iOS Release 模拟器应用（含 Widget）', process.env.IOS_APP_SIZE]);
-    checks.push(['iOS GitHub 模拟器测试', process.env.IOS_TEST_RESULT]);
+    checks.push(['iOS 模拟器构建、课表与日程测试', process.env.IOS_TEST_RESULT]);
     if (eventPr.head.ref === 'develop') {
       checks.push(['iOS 核对正式归档计划', process.env.IOS_BUILD_RESULT]);
     }
