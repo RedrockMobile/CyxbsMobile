@@ -23,6 +23,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // 网络环境必须先于 CMP 初始化，避免恢复登录态时旧原生模块读取不到 baseURL。
         setupAlicloudSDK() // 设置网络环境和阿里云SDK
         IOSCrashMonitor.installKotlinHandler() // 初始化期间发生的未处理异常也能记录
+        // 初始化期间可能清掉上次的个人快照，先注册监听。
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(personalTasksWidgetSnapshotDidChange),
+            name: Notification.Name("PersonalTasksWidgetSnapshotDidChange"),
+            object: nil
+        )
         IOSAppKt.doInitApp(impl: KmpInterfaceImpl()) // Kotlin Multiplatform 工程初始化
         XBSBugly.buglyInit() // 设置bugly
         // Bugly 先安装原生 handler，再由诊断入口记录并转交，避免覆盖已有崩溃上报。
@@ -60,6 +67,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     // 当应用程序终止时调用的方法
     func applicationWillTerminate(_ application: UIApplication) {
         setupEnd() // 设置结束操作
+    }
+
+    /// 只请求重载自定义事项组件，不改变课表组件的刷新逻辑。
+    @objc private func personalTasksWidgetSnapshotDidChange() {
+        WidgetCenter.shared.reloadTimelines(ofKind: "CyxbsPersonalTasksWidget")
     }
 
     /// 收到课表最终快照提交事件后请求刷新所有本应用的小组件；实际刷新时机由系统决定。

@@ -8,6 +8,8 @@ import com.cyxbs.pages.schedule.data.repository.UuidV7ScheduleIdGenerators
 import com.cyxbs.pages.schedule.domain.repository.ScheduleRepository
 import com.cyxbs.pages.schedule.domain.repository.createProductionScheduleRepositoryFactory
 import com.cyxbs.pages.schedule.domain.uuid.UuidV7Generator
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.time.Clock
 
 /**
@@ -32,6 +34,10 @@ object ScheduleRepositoryProvider {
    * 初始化。Logout/Tourist 只公开空事实，并由代理拒绝后续命令。平台若提供可靠网络状态，还会在离线恢复且
    * 当前账号确有本地临时提交时请求一次 Sync。
    */
+  // 只读 Widget 可以等待已有入口创建仓库，但不应为了渲染 Widget 提前启动账号同步。
+  private val repositoryState = MutableStateFlow<ScheduleRepository?>(null)
+  internal val initializedRepository = repositoryState.asStateFlow()
+
   val repository: ScheduleRepository by lazy {
     AccountSwitchingScheduleRepository(
       factory = createProductionScheduleRepositoryFactory(clock),
@@ -39,6 +45,7 @@ object ScheduleRepositoryProvider {
     ).also { repository ->
       repository.bindAccounts(IAccountService::class.impl().session)
       bindScheduleNetworkRecoverySync(repository, appCoroutineScope)
+      repositoryState.value = repository
     }
   }
 }

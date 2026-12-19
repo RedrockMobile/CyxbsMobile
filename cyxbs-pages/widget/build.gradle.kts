@@ -21,6 +21,11 @@ kotlin {
       implementation(libs.kotlinx.coroutines)
       implementation(libs.kotlinx.datetime)
     }
+    findByName("iosMain")?.dependencies {
+      implementation(projects.cyxbsComponents.account.api)
+      implementation(projects.cyxbsPages.schedule.api)
+      implementation(libs.kotlinx.serialization)
+    }
     androidMain.dependencies {
       implementation(libs.compose.activity)
       implementation(libs.androidx.glance)

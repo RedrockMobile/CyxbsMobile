@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A92200000000000000000003 /* PersonalTasksWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92200000000000000000001 /* PersonalTasksWidget.swift */; };
+		A92200000000000000000004 /* PersonalTasksWidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92200000000000000000002 /* PersonalTasksWidgetSnapshot.swift */; };
 		1451EA53282A09B800A5BB55 /* UserPublishModel.m in Sources */ = {isa = PBXBuildFile; fileRef = 1451EA52282A09B800A5BB55 /* UserPublishModel.m */; };
 		1451EA58282BAF0C00A5BB55 /* MessageDetailTitleView.m in Sources */ = {isa = PBXBuildFile; fileRef = 1451EA57282BAF0C00A5BB55 /* MessageDetailTitleView.m */; };
 		145AF3E5281BDA0000AABC53 /* NSString+UILabel.m in Sources */ = {isa = PBXBuildFile; fileRef = 145AF3E3281BDA0000AABC53 /* NSString+UILabel.m */; };
@@ -549,6 +551,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A92200000000000000000001 /* PersonalTasksWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalTasksWidget.swift; sourceTree = "<group>"; };
+		A92200000000000000000002 /* PersonalTasksWidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalTasksWidgetSnapshot.swift; sourceTree = "<group>"; };
 		1451EA51282A09B800A5BB55 /* UserPublishModel.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = UserPublishModel.h; sourceTree = "<group>"; };
 		1451EA52282A09B800A5BB55 /* UserPublishModel.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = UserPublishModel.m; sourceTree = "<group>"; };
 		1451EA56282BAF0C00A5BB55 /* MessageDetailTitleView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MessageDetailTitleView.h; sourceTree = "<group>"; };
@@ -1512,6 +1516,8 @@
 				1476CA332AFCD21600635848 /* CyxbsWidgetBundle.swift */,
 				1476CA342AFCD21600635848 /* CyxbsWidgetKind.swift */,
 				1476CA3A2AFCD21700635848 /* ScheduleProvider.swift */,
+				A92200000000000000000001 /* PersonalTasksWidget.swift */,
+				A92200000000000000000002 /* PersonalTasksWidgetSnapshot.swift */,
 				1476CA3F2AFCD21700635848 /* ScheduleSystemLarge */,
 				1476CA362AFCD21600635848 /* ScheduleTimelineEntry.swift */,
 				1476CA3E2AFCD21700635848 /* ScheduleWidget.swift */,
@@ -5553,6 +5559,8 @@
 			files = (
 				1476CA472AFCD21700635848 /* ScheduleTimelineEntry.swift in Sources */,
 				1476CA4B2AFCD21700635848 /* ScheduleProvider.swift in Sources */,
+				A92200000000000000000003 /* PersonalTasksWidget.swift in Sources */,
+				A92200000000000000000004 /* PersonalTasksWidgetSnapshot.swift in Sources */,
 				1476CA4F2AFCD21700635848 /* ScheduleWidget.swift in Sources */,
 				1476CA4C2AFCD21700635848 /* CyxbsWidget.intentdefinition in Sources */,
 				1476CA442AFCD21700635848 /* CyxbsWidgetBundle.swift in Sources */,

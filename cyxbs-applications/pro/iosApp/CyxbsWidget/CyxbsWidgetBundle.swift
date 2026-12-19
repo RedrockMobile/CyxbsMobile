@@ -9,11 +9,12 @@
 import WidgetKit
 import SwiftUI
 
-/// 仅注册仍在使用的课表组件；沿用原 kind，让桌面已有组件继续由新布局更新。
+/// 课表沿用原 kind，自定义事项为独立可添加的组件。
 @main
 struct CyxbsWidgetBundle: WidgetBundle {
     @WidgetBundleBuilder
     var body: some Widget {
         ScheduleWidget()
+        PersonalTasksWidget()
     }
 }
