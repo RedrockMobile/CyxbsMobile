@@ -155,7 +155,7 @@ class MapComposeViewModel : BaseViewModel() {
 
   // 展示锚点集合状态
   val anchorItemStateList = mutableStateListOf<AnchorItemState>()
-  val mapInfo = mutableStateOf<MapInfo?>(null)
+  val mapInfo = mutableStateOf<MapInfo?>(MapDataRepository.mapInfoFlow.value)
   val buttonInfoItemList = mutableStateListOf<ButtonInfoItem>()
   private var hasInitializedFocus = false
 
@@ -248,9 +248,12 @@ class MapComposeViewModel : BaseViewModel() {
 
   // 初始化地图信息
   fun initMapInfo() {
+    val cachedMapInfo = mapInfo.value
+    if (cachedMapInfo != null) {
+      syncMapImage(cachedMapInfo)
+    }
     launchByViewModelScope {
-      val localMapInfo = MapDataRepository.getMapInfo()
-      localMapInfo?.let {
+      val localMapInfo = cachedMapInfo ?: MapDataRepository.getMapInfo()?.also {
         mapInfo.value = it
         syncMapImage(it)
       }

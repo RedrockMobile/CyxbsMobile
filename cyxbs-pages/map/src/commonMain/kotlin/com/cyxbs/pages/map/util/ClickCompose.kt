@@ -16,6 +16,7 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sign
@@ -56,6 +57,7 @@ private class ClickAnimationNode(
   var onClick: () -> Unit,
 ) : DelegatingNode(), LayoutModifierNode {
   private val scale = Animatable(1f)
+  private var pressJob: Job? = null
 
   init {
     delegate(
@@ -63,15 +65,36 @@ private class ClickAnimationNode(
         detectTapGestures(
           onTap = { onClick() },
           onPress = {
-            coroutineScope.launch {
+            pressJob?.cancel()
+            pressJob = coroutineScope.launch {
               scale.animateTo(0.9f, spring(stiffness = Spring.StiffnessHigh))
             }
-            tryAwaitRelease()
-            scale.animateTo(1f, spring(stiffness = Spring.StiffnessMedium))
+            try {
+              tryAwaitRelease()
+            } finally {
+              pressJob?.cancel()
+              pressJob = null
+              if (isAttached) {
+                coroutineScope.launch {
+                  scale.animateTo(1f, spring(stiffness = Spring.StiffnessMedium))
+                }
+              }
+            }
           },
         )
       },
     )
+  }
+
+  override fun onAttach() {
+    if (scale.value != 1f) {
+      coroutineScope.launch { scale.snapTo(1f) }
+    }
+  }
+
+  override fun onDetach() {
+    pressJob?.cancel()
+    pressJob = null
   }
 
   override fun MeasureScope.measure(
@@ -125,6 +148,7 @@ private class ClickCompassNode(
   private val rotationX = Animatable(0f)
   private val rotationY = Animatable(0f)
   private var size = IntSize.Zero
+  private var pressJob: Job? = null
 
   init {
     delegate(
@@ -137,24 +161,46 @@ private class ClickCompassNode(
             val centerY = size.height / 2f
             val dx = offset.x - centerX
             val dy = offset.y - centerY
-            coroutineScope.launch {
+            pressJob?.cancel()
+            pressJob = coroutineScope.launch {
               if (abs(dx) > abs(dy)) {
                 rotationY.animateTo(rotation * sign(dx), spring(stiffness = Spring.StiffnessHigh))
               } else {
                 rotationX.animateTo(rotation * -sign(dy), spring(stiffness = Spring.StiffnessHigh))
               }
             }
-            tryAwaitRelease()
-            coroutineScope.launch {
-              rotationX.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
-            }
-            coroutineScope.launch {
-              rotationY.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+            try {
+              tryAwaitRelease()
+            } finally {
+              pressJob?.cancel()
+              pressJob = null
+              if (isAttached) {
+                coroutineScope.launch {
+                  rotationX.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+                }
+                coroutineScope.launch {
+                  rotationY.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+                }
+              }
             }
           },
         )
       },
     )
+  }
+
+  override fun onAttach() {
+    if (rotationX.value != 0f || rotationY.value != 0f) {
+      coroutineScope.launch {
+        rotationX.snapTo(0f)
+        rotationY.snapTo(0f)
+      }
+    }
+  }
+
+  override fun onDetach() {
+    pressJob?.cancel()
+    pressJob = null
   }
 
   override fun onRemeasured(size: IntSize) {

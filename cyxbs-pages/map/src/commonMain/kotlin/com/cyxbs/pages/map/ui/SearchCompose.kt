@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -86,6 +87,7 @@ fun SearchResultCompose(modifier: Modifier = Modifier) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
+          .fillMaxWidth()
           .clickableSingle {
             viewmodel.mapSearchPagerState.value = 0
             viewmodel.addHot(placeItem.placeId)

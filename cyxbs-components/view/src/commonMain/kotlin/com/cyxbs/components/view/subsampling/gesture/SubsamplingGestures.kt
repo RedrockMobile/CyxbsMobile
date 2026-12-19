@@ -22,7 +22,6 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.pow
-import kotlin.time.Clock
 
 /**
  * 大图控件的触摸手势检测：平移、缩放、单击、双击与长按。
@@ -40,7 +39,8 @@ suspend fun PointerInputScope.detectSubsamplingGestures(
   onFling: (velocity: Offset) -> Unit = {},
   onGesture: (centroid: Offset, pan: Offset, zoom: Float, rotation: Float, event: PointerEvent) -> Boolean,
 ) {
-  var lastReleaseTime = 0L
+  var lastReleaseUptime = 0L
+  var lastTapPosition = Offset.Zero
   supervisorScope {
     var singleTapJob: Job? = null
     val velocityTracker = VelocityTracker()
@@ -50,7 +50,9 @@ suspend fun PointerInputScope.detectSubsamplingGestures(
       var pan = Offset.Zero
       var pastTouchSlop = false
       var hadMultiTouch = false
+      var gestureCanceled = false
       val touchSlop = viewConfiguration.touchSlop
+      val doubleTapSlop = touchSlop * 6f
       var lockedToPanZoom = false
       velocityTracker.resetTracking()
 
@@ -60,15 +62,21 @@ suspend fun PointerInputScope.detectSubsamplingGestures(
       singleTapJob?.cancel()
       singleTapJob = null
       val isDownConsumed = down.isConsumed
-      var releaseTime = Clock.System.now().toEpochMilliseconds()
-      val downTime = releaseTime
+      val downUptime = down.uptimeMillis
+      // 双击窗口以“第二次按下 - 第一次抬手”判定（标准系统语义），避免第二次按压停留稍久被误判为单击
+      val isSecondTapInWindow =
+        lastReleaseUptime != 0L &&
+          (downUptime - lastReleaseUptime) <= viewConfiguration.doubleTapTimeoutMillis &&
+          (down.position - lastTapPosition).getDistance() <= doubleTapSlop
       var releasedEvent: PointerEvent? = null
       gestureStart()
       do {
         val event = awaitPointerEvent()
         if (event.type == PointerEventType.Release) releasedEvent = event
         val canceled = event.changes.fastAny { it.isConsumed }
-        if (!canceled) {
+        if (canceled) {
+          gestureCanceled = true
+        } else {
           if (event.changes.size > 1) {
             hadMultiTouch = true
             velocityTracker.resetTracking()
@@ -101,37 +109,45 @@ suspend fun PointerInputScope.detectSubsamplingGestures(
             val centroid = event.calculateCentroid(useCurrent = false)
             val effectiveRotation = if (lockedToPanZoom) 0f else rotationChange
             if (effectiveRotation != 0f || zoomChange != 1f || panChange != Offset.Zero) {
-              if (!onGesture(centroid, panChange, zoomChange, effectiveRotation, event)) break
+              if (!onGesture(centroid, panChange, zoomChange, effectiveRotation, event)) {
+                gestureCanceled = true
+                break
+              }
             }
           }
         }
       } while (!canceled && event.changes.fastAny { it.pressed })
 
-      releaseTime = Clock.System.now().toEpochMilliseconds()
-      val downDuration = releaseTime - downTime
-      val sinceLastRelease = releaseTime - lastReleaseTime
+      if (pastTouchSlop || gestureCanceled || isDownConsumed) {
+        lastReleaseUptime = 0L
+      }
 
-      if (pastTouchSlop && !hadMultiTouch && !isDownConsumed) {
+      if (pastTouchSlop && !hadMultiTouch && !isDownConsumed && !gestureCanceled && releasedEvent != null) {
         val velocity = velocityTracker.calculateVelocity()
         if (hypot(velocity.x.toDouble(), velocity.y.toDouble()) > 150.0) {
           onFling(Offset(velocity.x, velocity.y))
         }
-      } else if (!pastTouchSlop && !isDownConsumed) {
+      } else if (!pastTouchSlop && !isDownConsumed && !gestureCanceled) {
         releasedEvent?.let { event ->
-          if (event.changes.isEmpty()) return@let
-          val position = event.changes.first().position
-          if (sinceLastRelease < viewConfiguration.doubleTapTimeoutMillis) {
-            releaseTime = 0L
+          val releaseChange = event.changes.firstOrNull() ?: return@let
+          val position = releaseChange.position
+          val releaseUptime = releaseChange.uptimeMillis
+          val downDuration = releaseUptime - downUptime
+          if (isSecondTapInWindow) {
+            lastReleaseUptime = 0L
             singleTapJob?.cancel()
             singleTapJob = null
             onDoubleTap(position)
           } else if (downDuration < viewConfiguration.longPressTimeoutMillis) {
+            lastReleaseUptime = releaseUptime
+            lastTapPosition = position
             singleTapJob = launch(Dispatchers.Main) {
               delay(viewConfiguration.doubleTapTimeoutMillis)
               onTap(position)
             }
+          } else {
+            lastReleaseUptime = 0L
           }
-          lastReleaseTime = releaseTime
         }
       }
 

@@ -142,6 +142,7 @@ class SubsamplingTransformState(
     val containerWidth = container.width.toFloat()
     val containerHeight = container.height.toFloat()
     if (containerWidth <= 0f || containerHeight <= 0f) return@coroutineScope
+    scaleAnimationJob?.cancel()
     offsetAnimationJob?.cancel()
     val decaySpec = FloatExponentialDecaySpec(frictionMultiplier = 2.2f)
       .generateDecayAnimationSpec<Offset>()
@@ -150,20 +151,17 @@ class SubsamplingTransformState(
       val baseContentHeight = containerWidth / imageAspectRatio
       val maxX = ((containerWidth * currentScale - containerWidth) / 2f).coerceAtLeast(0f)
       val maxY = ((baseContentHeight * currentScale - containerHeight) / 2f).coerceAtLeast(0f)
-      offsetAnim.snapTo(clampOffset(offset, currentScale))
-      offsetAnim.updateBounds(
+      // 使用独立 Animatable 实例承载衰减，避免与并发 fling/animateOffset 竞争共享 offsetAnim 的 bounds
+      val flingAnim = Animatable(clampOffset(offset, currentScale), Offset.VectorConverter)
+      flingAnim.updateBounds(
         lowerBound = Offset(-maxX, -maxY),
         upperBound = Offset(maxX, maxY),
       )
-      try {
-        offsetAnim.animateDecay(
-          initialVelocity = velocity,
-          animationSpec = decaySpec,
-        ) {
-          offset = value
-        }
-      } finally {
-        offsetAnim.updateBounds(lowerBound = null, upperBound = null)
+      flingAnim.animateDecay(
+        initialVelocity = velocity,
+        animationSpec = decaySpec,
+      ) {
+        offset = value
       }
     }
     offsetAnimationJob = animationJob

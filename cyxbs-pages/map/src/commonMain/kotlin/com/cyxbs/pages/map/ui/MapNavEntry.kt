@@ -110,9 +110,8 @@ class MapNavEntry : AppNavEntry<MapNavArgument>() {
       DownloadFailedDialog(argument)
     }
     MapUpdateDialog()
-    if (viewmodel.uploadPhotoDialogState.value) {
-      UploadPhotoDialog(viewmodel.uploadPhotoDialogState, viewmodel.uploadPlaceId.value)
-    }
+    // 不可用 if(uploadPhotoDialogState) 包裹：点击确认关闭弹窗时会拉起系统相册，若离树会销毁 rememberFilePickerLauncher 导致选图回调丢失
+    UploadPhotoDialog(viewmodel.uploadPhotoDialogState, viewmodel.uploadPlaceId.value)
     if (viewmodel.uploadPhotoResultState.value) {
       UploadPhotoResult(viewmodel.uploadPhotoResultState)
     }
@@ -498,6 +497,7 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
     if (getWindowScreenSize().height / getWindowScreenSize().width > 1.5f) 6f else 2f
   Box(
     modifier = modifier
+      .fillMaxSize()
       .background(Color(0xFFA8BCF1))
   ) {
     viewmodel.mapInfo.value?.let { mapInfo ->

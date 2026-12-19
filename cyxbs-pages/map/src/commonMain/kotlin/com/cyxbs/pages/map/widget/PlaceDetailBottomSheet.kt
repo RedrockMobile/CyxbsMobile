@@ -193,7 +193,6 @@ private fun ShapeTipCompose(modifier: Modifier = Modifier, placeDetails: PlaceDe
 private fun PlaceTitleCompose(modifier: Modifier = Modifier, placeDetails: PlaceDetails) {
   Text(
     modifier = modifier
-      .width(300.dp)
       .padding(end = 15.dp)
       .basicMarquee(iterations = 1),
     text = placeDetails.placeName,
@@ -234,7 +233,7 @@ private fun PlaceAttributeListCompose(modifier: Modifier = Modifier, placeDetail
         )
       }
     }
-  }
+  } ?: Spacer(modifier = modifier)
 }
 
 @Composable
@@ -454,5 +453,5 @@ private fun DetailAboutListCompose(modifier: Modifier = Modifier, placeDetails: 
         )
       }
     }
-  }
+  } ?: Spacer(modifier = modifier)
 }
