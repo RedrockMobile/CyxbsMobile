@@ -7,11 +7,16 @@ import androidx.compose.ui.unit.IntSize
 import com.cyxbs.components.account.api.IAccountService
 import com.cyxbs.components.base.ui.BaseViewModel
 import com.cyxbs.components.config.service.impl
+import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import com.cyxbs.pages.map.model.MapDataRepository
+import com.cyxbs.pages.map.model.MapImageLoadRequest
+import com.cyxbs.pages.map.model.MapImageLoadResult
+import com.cyxbs.pages.map.model.MapImageLoader
 import com.cyxbs.pages.map.model.MapRepository
 import com.cyxbs.pages.map.model.bean.ButtonInfoItem
 import com.cyxbs.pages.map.model.bean.MapInfo
 import com.cyxbs.pages.map.model.bean.PlaceItem
+import com.cyxbs.pages.map.model.normalizeMapImageUrl
 import com.cyxbs.pages.map.util.calculateClickBuildingInMap
 import com.cyxbs.pages.map.util.calculateClickTagInMap
 import com.cyxbs.pages.map.util.calculateOriginPosition
@@ -19,18 +24,23 @@ import com.cyxbs.pages.map.util.calculatePlaceInMap
 import com.cyxbs.pages.map.widget.AnchorItemState
 import com.cyxbs.pages.map.widget.MapUiEvent
 import com.cyxbs.pages.map.widget.MapWidgetState
+import kotlin.time.Clock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withTimeoutOrNull
-import com.cyxbs.pages.map.util.getMilliseconds
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.readBytes
 import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.request.forms.formData
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
-import kotlinx.coroutines.CoroutineStart
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -38,6 +48,29 @@ import kotlin.time.Duration.Companion.milliseconds
  * @Author : zzx
  * @Date : 2025/11/18 10:48
  */
+
+sealed interface MapImageUiState {
+  data object Idle : MapImageUiState
+  data class Loading(
+    val progress: Float = 0f,
+    val fallbackSource: SubsamplingImageSource? = null,
+  ) : MapImageUiState
+
+  data class Ready(
+    val source: SubsamplingImageSource,
+    val updateAvailable: Boolean,
+  ) : MapImageUiState
+
+  data class Failed(
+    val cause: Throwable,
+    val fallbackSource: SubsamplingImageSource? = null,
+  ) : MapImageUiState
+}
+
+private data class MapImageKey(
+  val normalizedUrl: String,
+  val version: Long,
+)
 
 class MapComposeViewModel : BaseViewModel() {
 
@@ -80,7 +113,7 @@ class MapComposeViewModel : BaseViewModel() {
         uploadPhotoResultState.value = false
         for (i in imageList.indices) {
           val file = imageList[i]
-          val fileName = getMilliseconds().toString() + "${i}.jpg"
+          val fileName = Clock.System.now().toEpochMilliseconds().toString() + "${i}.jpg"
           val fileBytes = file.readBytes()
           val multipartBody = MultiPartFormDataContent(
             formData {
@@ -122,7 +155,7 @@ class MapComposeViewModel : BaseViewModel() {
 
   // 展示锚点集合状态
   val anchorItemStateList = mutableStateListOf<AnchorItemState>()
-  val mapInfo = mutableStateOf<MapInfo?>(null)
+  val mapInfo = mutableStateOf<MapInfo?>(MapDataRepository.mapInfoFlow.value)
   val buttonInfoItemList = mutableStateListOf<ButtonInfoItem>()
   private var hasInitializedFocus = false
 
@@ -135,7 +168,17 @@ class MapComposeViewModel : BaseViewModel() {
 
   // 地图更新的dialog
   val updateMapDialogState = mutableStateOf(false)
-  val isUpdateStart = mutableStateOf(false)
+
+  // 当前底图加载数据源、统一状态流与协调器
+  val mapImageSource = mutableStateOf<SubsamplingImageSource?>(null)
+  private val _mapImageState = MutableStateFlow<MapImageUiState>(MapImageUiState.Idle)
+  val mapImageState: StateFlow<MapImageUiState> = _mapImageState.asStateFlow()
+  private val mapImageLoader = MapImageLoader()
+  private var loadedImageKey: MapImageKey? = null
+  private var userCancelledKey: MapImageKey? = null
+  private var imageLoadGeneration = 0L
+  private var imageLoadJob: Job? = null
+  private var hasRetriedCorruptedCache = false
 
   // 当前button选中项
   val currentSelectedItem = mutableStateOf(999)
@@ -205,10 +248,14 @@ class MapComposeViewModel : BaseViewModel() {
 
   // 初始化地图信息
   fun initMapInfo() {
+    val cachedMapInfo = mapInfo.value
+    if (cachedMapInfo != null) {
+      syncMapImage(cachedMapInfo)
+    }
     launchByViewModelScope {
-      val localMapInfo = MapDataRepository.getMapInfo()
-      localMapInfo?.let {
+      val localMapInfo = cachedMapInfo ?: MapDataRepository.getMapInfo()?.also {
         mapInfo.value = it
+        syncMapImage(it)
       }
       MapRepository.getMapInfo().getOrElse { throwable ->
         toast(NETWORK_ERROR_INFO)
@@ -217,9 +264,145 @@ class MapComposeViewModel : BaseViewModel() {
         mapInfo.value = it
         if (it != localMapInfo) {
           MapDataRepository.saveMapInfo(it)
+        } else {
+          MapDataRepository.publishMapInfo(it)
         }
+        syncMapImage(it)
       } ?: run {
         downloadFailedDialogState.value = true
+      }
+    }
+  }
+
+  private fun syncMapImage(info: MapInfo) {
+    val targetKey = MapImageKey(normalizeMapImageUrl(info.mapUrl), info.pictureVersion)
+    if (targetKey == userCancelledKey) return
+    if (targetKey == loadedImageKey && (imageLoadJob?.isActive == true || mapImageSource.value != null)) {
+      return
+    }
+    loadMapImage(info, forceDownload = false)
+  }
+
+  fun startMapUpdate() {
+    updateMapDialogState.value = false
+    val info = mapInfo.value ?: return
+    userCancelledKey = null
+    loadMapImage(info, forceDownload = true)
+  }
+
+  fun cancelMapDownload() {
+    userCancelledKey = loadedImageKey
+    imageLoadJob?.cancel()
+    imageLoadJob = null
+    progressDialogState.value = false
+    val currentSource = mapImageSource.value
+    _mapImageState.value = if (currentSource != null) {
+      MapImageUiState.Ready(source = currentSource, updateAvailable = false)
+    } else {
+      MapImageUiState.Idle
+    }
+  }
+
+  fun onImageDecodeError() {
+    val info = mapInfo.value ?: return
+    if (hasRetriedCorruptedCache) {
+      downloadFailedDialogState.value = true
+      return
+    }
+    hasRetriedCorruptedCache = true
+    userCancelledKey = null
+    loadMapImage(info, forceDownload = true, invalidateBeforeLoad = true)
+  }
+
+  private fun loadMapImage(
+    info: MapInfo,
+    forceDownload: Boolean,
+    invalidateBeforeLoad: Boolean = false,
+  ) {
+    val targetKey = MapImageKey(normalizeMapImageUrl(info.mapUrl), info.pictureVersion)
+    val generation = ++imageLoadGeneration
+    loadedImageKey = targetKey
+    imageLoadJob?.cancel()
+    imageLoadJob = launchByViewModelScope {
+      try {
+        if (invalidateBeforeLoad) {
+          mapImageLoader.invalidateCache()
+          if (generation == imageLoadGeneration) {
+            mapImageSource.value = null
+            _mapImageState.value = MapImageUiState.Idle
+          }
+        }
+        when (val result = mapImageLoader.load(
+          request = MapImageLoadRequest(
+            url = info.mapUrl,
+            version = info.pictureVersion,
+            forceDownload = forceDownload,
+          ),
+          onDownloadStart = {
+            if (generation == imageLoadGeneration) {
+              downloadProgress.value = 0f
+              progressDialogState.value = true
+              _mapImageState.value = MapImageUiState.Loading(
+                progress = 0f,
+                fallbackSource = mapImageSource.value,
+              )
+            }
+          },
+          onProgress = { progress ->
+            if (generation == imageLoadGeneration) {
+              downloadProgress.value = progress
+              _mapImageState.value = MapImageUiState.Loading(
+                progress = progress,
+                fallbackSource = mapImageSource.value,
+              )
+            }
+          },
+        )) {
+          is MapImageLoadResult.Success -> {
+            if (generation != imageLoadGeneration) return@launchByViewModelScope
+            userCancelledKey = null
+            mapImageSource.value = result.source
+            progressDialogState.value = false
+            _mapImageState.value = MapImageUiState.Ready(
+              source = result.source,
+              updateAvailable = result.updateAvailable,
+            )
+            if (result.updateAvailable) {
+              updateMapDialogState.value = true
+            }
+          }
+          is MapImageLoadResult.Failure -> {
+            if (generation != imageLoadGeneration) return@launchByViewModelScope
+            progressDialogState.value = false
+            val fallback = result.fallbackSource ?: mapImageSource.value
+            _mapImageState.value = MapImageUiState.Failed(
+              cause = result.cause,
+              fallbackSource = fallback,
+            )
+            if (fallback != null) {
+              mapImageSource.value = fallback
+              toast("地图更新失败，请稍后重试")
+            } else {
+              loadedImageKey = null
+              downloadFailedDialogState.value = true
+            }
+          }
+        }
+      } catch (ce: CancellationException) {
+        if (generation == imageLoadGeneration) {
+          progressDialogState.value = false
+          val currentSource = mapImageSource.value
+          if (currentSource == null) {
+            loadedImageKey = null
+            _mapImageState.value = MapImageUiState.Idle
+          } else {
+            _mapImageState.value = MapImageUiState.Ready(
+              source = currentSource,
+              updateAvailable = false,
+            )
+          }
+        }
+        throw ce
       }
     }
   }
@@ -275,19 +458,20 @@ class MapComposeViewModel : BaseViewModel() {
   // 获取按钮信息
   fun getButtonInfo() {
     launchByViewModelScope {
-      MapDataRepository.getButtonInfo()?.let { buttonInfo ->
+      val localButtonInfo = MapDataRepository.getButtonInfo()
+      localButtonInfo?.let { buttonInfo ->
         buttonInfoItemList.clear()
         buttonInfoItemList.addAll(buttonInfo.buttonInfo)
       }
       MapRepository.getButtonInfo().getOrElse { throwable ->
         toast(NETWORK_ERROR_INFO)
-        MapDataRepository.getButtonInfo()
+        localButtonInfo
       }?.let { buttonInfo ->
         if (buttonInfo.buttonInfo != buttonInfoItemList.toList()) {
           buttonInfoItemList.clear()
           buttonInfoItemList.addAll(buttonInfo.buttonInfo)
         }
-        if (MapDataRepository.getButtonInfo() != buttonInfo) {
+        if (localButtonInfo != buttonInfo) {
           MapDataRepository.saveButtonInfo(buttonInfo)
         }
       }
@@ -350,35 +534,34 @@ class MapComposeViewModel : BaseViewModel() {
     var isFind = false
     var realOffset = Offset.Zero
     var placeId = anchorItemState.placeId
-    mapInfo.placeList.forEach { placeItem ->
-      if (!isFind) {
-        // 先寻找标签
-        val getOffset = calculateClickTagInMap(
+    outer@ for (placeItem in mapInfo.placeList) {
+      // 先寻找标签
+      val getOffset = calculateClickTagInMap(
+        currentOffset = originOffset,
+        placeItem = placeItem,
+        containerSize = mapContainer.value,
+        mapSize = IntSize(mapInfo.mapWidth, mapInfo.mapHeight)
+      )
+      if (getOffset != Offset.Zero) {
+        realOffset = getOffset
+        placeId = placeItem.placeId
+        isFind = true
+        break@outer
+      }
+      // 再寻找建筑
+      for (placeBuildingItem in placeItem.buildingList) {
+        val getOffsetFromBuilding = calculateClickBuildingInMap(
           currentOffset = originOffset,
           placeItem = placeItem,
+          placeBuildingItem = placeBuildingItem,
           containerSize = mapContainer.value,
           mapSize = IntSize(mapInfo.mapWidth, mapInfo.mapHeight)
         )
-        if (getOffset != Offset.Zero) {
-          realOffset = getOffset
+        if (getOffsetFromBuilding != Offset.Zero) {
+          realOffset = getOffsetFromBuilding
           placeId = placeItem.placeId
           isFind = true
-        } else {
-          // 再寻找建筑
-          placeItem.buildingList.forEach { placeBuildingItem ->
-            val getOffsetFromBuilding = calculateClickBuildingInMap(
-              currentOffset = originOffset,
-              placeItem = placeItem,
-              placeBuildingItem = placeBuildingItem,
-              containerSize = mapContainer.value,
-              mapSize = IntSize(mapInfo.mapWidth, mapInfo.mapHeight)
-            )
-            if (getOffsetFromBuilding != Offset.Zero) {
-              realOffset = getOffsetFromBuilding
-              placeId = placeItem.placeId
-              isFind = true
-            }
-          }
+          break@outer
         }
       }
     }

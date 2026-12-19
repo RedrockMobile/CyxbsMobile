@@ -30,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -61,9 +60,6 @@ import com.cyxbs.components.utils.compose.dark
 import com.cyxbs.components.utils.compose.getWindowScreenSize
 import com.cyxbs.components.utils.extensions.toast
 import com.cyxbs.pages.map.api.MapNavArgument
-import com.cyxbs.pages.map.model.MapImageLoadRequest
-import com.cyxbs.pages.map.model.MapImageLoadResult
-import com.cyxbs.pages.map.model.MapImageLoader
 import com.cyxbs.pages.map.util.clickAnimation
 import com.cyxbs.pages.map.util.clickCompass
 import com.cyxbs.pages.map.viewmodel.SearchViewModel
@@ -82,6 +78,7 @@ import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_search_edit_text_i
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_unlock
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_vr
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_vr_description
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.take
@@ -109,11 +106,18 @@ class MapNavEntry : AppNavEntry<MapNavArgument>() {
     val viewmodel = viewModel { MapComposeViewModel() } // wasm 无法反射 new 对象，这里需要提供 factory
     MapScreen(argument)
     MapProgressDialog()
-    DownloadFailedDialog(argument)
+    if (viewmodel.downloadFailedDialogState.value) {
+      DownloadFailedDialog(argument)
+    }
     MapUpdateDialog()
+    // 不可用 if(uploadPhotoDialogState) 包裹：点击确认关闭弹窗时会拉起系统相册，若离树会销毁 rememberFilePickerLauncher 导致选图回调丢失
     UploadPhotoDialog(viewmodel.uploadPhotoDialogState, viewmodel.uploadPlaceId.value)
-    UploadPhotoResult(viewmodel.uploadPhotoResultState)
-    UploadingPhotoProgressDialog()
+    if (viewmodel.uploadPhotoResultState.value) {
+      UploadPhotoResult(viewmodel.uploadPhotoResultState)
+    }
+    if (viewmodel.uploadingPhotoState.value) {
+      UploadingPhotoProgressDialog()
+    }
   }
 }
 
@@ -482,62 +486,29 @@ fun SymbolListCompose(modifier: Modifier = Modifier) {
 @Composable
 fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
   val viewmodel = viewModel(MapComposeViewModel::class)
-  val mapInfo = viewmodel.mapInfo.value
-  val imageLoader = remember { MapImageLoader() }
   val mapUiController = rememberMapUiController(
     mapWidgetState = viewmodel.mapWidgetState,
     mainAnchorState = viewmodel.anchorItemState,
     anchorItemStateList = viewmodel.anchorItemStateList,
     mapContainer = viewmodel.mapContainer
   )
-  val imageResult by produceState<ByteArray?>(
-    null,
-    mapInfo?.mapUrl,
-    mapInfo?.pictureVersion,
-    viewmodel.isUpdateStart.value
-  ) {
-    mapInfo ?: return@produceState
-    when (val result = imageLoader.load(
-      request = MapImageLoadRequest(
-        url = mapInfo.mapUrl,
-        version = mapInfo.pictureVersion,
-        forceDownload = viewmodel.isUpdateStart.value,
-      ),
-      onDownloadStart = {
-        viewmodel.downloadProgress.value = 0f
-        viewmodel.progressDialogState.value = true
-      },
-      onProgress = { progress ->
-        viewmodel.downloadProgress.value = progress
-      },
-    )) {
-      is MapImageLoadResult.Success -> {
-        value = result.bytes
-        viewmodel.progressDialogState.value = false
-        if (result.updateAvailable) {
-          viewmodel.updateMapDialogState.value = true
-        }
-      }
-      is MapImageLoadResult.Failure -> {
-        viewmodel.progressDialogState.value = false
-        viewmodel.downloadFailedDialogState.value = true
-      }
-    }
-  }
+  val imageResult = viewmodel.mapImageSource.value
   viewmodel.maxScale =
     if (getWindowScreenSize().height / getWindowScreenSize().width > 1.5f) 6f else 2f
   Box(
     modifier = modifier
+      .fillMaxSize()
       .background(Color(0xFFA8BCF1))
   ) {
     viewmodel.mapInfo.value?.let { mapInfo ->
       imageResult?.let { imageResult ->
         MapWidgetCompose(
-          inputStream = imageResult,
+          source = imageResult,
           mapInfo = mapInfo,
           mapWidgetState = viewmodel.mapWidgetState,
           anchorItemState = viewmodel.anchorItemState,
-          anchorItemStateList = viewmodel.anchorItemStateList
+          anchorItemStateList = viewmodel.anchorItemStateList,
+          onImageDecodeError = { viewmodel.onImageDecodeError() },
         )
       }
     }
@@ -546,6 +517,7 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
   // 初次加载的focus地点
   LaunchedEffect(Unit) {
     launch {
+      var eventJob: Job? = null
       viewmodel.mapUiEvent.collect { event ->
         when (event) {
           is MapUiEvent.SearchToPlace -> showPlaceDetail(event.placeId, false)
@@ -564,14 +536,17 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
           event is MapUiEvent.ShowAnchorList) {
           MapComposeViewModel.emitNavEvent(MapNavEvent.CollapseSearch)
         }
-        mapUiController.handleMapUiEvent(
-          event = event,
-          scope = this,
-          mapInfo = viewmodel.mapInfo.value,
-          maxScale = viewmodel.maxScale,
-          collectList = viewmodel.collectListState.toList(),
-          calculatePlaceOffset = viewmodel::calculatePlaceOffset,
-        )
+        eventJob?.cancel()
+        eventJob = launch {
+          mapUiController.handleMapUiEvent(
+            event = event,
+            scope = this,
+            mapInfo = viewmodel.mapInfo.value,
+            maxScale = viewmodel.maxScale,
+            collectList = viewmodel.collectListState.toList(),
+            calculatePlaceOffset = viewmodel::calculatePlaceOffset,
+          )
+        }
       }
     }
     launch {
@@ -579,8 +554,7 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
         .filter { it != IntSize.Zero }
         .take(1)
         .collect {
-          // 这里如果立即执行会导致图片加载很奇怪，推测是立即执行时布局还在调整，故这里延迟200ms
-          delay(200)
+          delay(16)
           viewmodel.mapInfo.value?.let {
             argument.placeSearch?.let { placeSearch ->
               viewmodel.placeSearch(placeSearch)

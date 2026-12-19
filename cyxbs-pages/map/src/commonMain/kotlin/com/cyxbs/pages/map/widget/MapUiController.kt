@@ -78,9 +78,15 @@ class MapUiController(
     val duration = if (anchorItemStateList.size <= 5) 100 else 50
     anchorListJob?.cancel()
     anchorListJob = scope.launch {
-      if (mainAnchorState.scale != 0f) mainAnchorState.animateClose()
-      anchorItemStateList.forEach { anchorItemState ->
-        if (anchorItemState.scale != 0f) anchorItemState.animateClose(duration)
+      coroutineScope {
+        if (mainAnchorState.scale != 0f) {
+          launch { mainAnchorState.animateClose() }
+        }
+        anchorItemStateList.forEach { anchorItemState ->
+          if (anchorItemState.scale != 0f) {
+            launch { anchorItemState.animateClose(duration) }
+          }
+        }
       }
       anchorItemStateList.clear()
       mapInfo?.let {
@@ -126,9 +132,11 @@ class MapUiController(
       }
       resetMapAnimation(this)
       val newDuration = if (placeIds.size <= 5) 100 else 50
-      anchorItemStateList.forEach { anchorItemState ->
-        anchorItemState.visible = true
-        anchorItemState.animateClick(newDuration)
+      coroutineScope {
+        anchorItemStateList.forEach { anchorItemState ->
+          anchorItemState.visible = true
+          launch { anchorItemState.animateClick(newDuration) }
+        }
       }
     }
   }
@@ -137,8 +145,10 @@ class MapUiController(
     val duration = if (anchorItemStateList.size <= 5) 100 else 50
     anchorListJob?.cancel()
     anchorListJob = scope.launch {
-      anchorItemStateList.forEach { anchorItemState ->
-        anchorItemState.animateClose(duration)
+      coroutineScope {
+        anchorItemStateList.forEach { anchorItemState ->
+          launch { anchorItemState.animateClose(duration) }
+        }
       }
     }
   }

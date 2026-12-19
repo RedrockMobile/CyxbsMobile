@@ -4,8 +4,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,20 +25,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.constraintlayout.compose.ConstraintLayout
-import androidx.constraintlayout.compose.ConstraintSet
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cyxbs.components.config.compose.theme.LocalAppColors
 import com.cyxbs.components.config.login.rememberLoginDialogState
@@ -45,6 +47,7 @@ import com.cyxbs.components.utils.compose.clickableSingle
 import com.cyxbs.components.utils.compose.dark
 import com.cyxbs.components.utils.compose.getWindowScreenSize
 import com.cyxbs.components.utils.extensions.ImageFromUrlCompose
+import com.cyxbs.components.view.ui.bottomsheet.BottomSheetAnchor
 import com.cyxbs.components.view.ui.bottomsheet.LocalBottomSheetScope
 import com.cyxbs.pages.map.model.bean.PlaceDetails
 import com.cyxbs.pages.map.util.clickAnimation
@@ -53,6 +56,7 @@ import com.cyxbs.pages.map.viewmodel.openMapNavigation
 import cyxbsmobile.cyxbs_pages.map.generated.resources.Res
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_detail_more
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_like
+import kotlinx.coroutines.flow.first
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_no_like
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_share
 import org.jetbrains.compose.resources.painterResource
@@ -85,35 +89,71 @@ fun PlaceDetailBottomSheetContent() {
         modifier = Modifier.padding(24.dp),
       )
     } else {
-      ConstraintLayout(
-        constraintSet = createConstraintSet(),
+      Column(
         modifier = Modifier
           .fillMaxSize()
           .verticalScroll(scrollState)
           .padding(horizontal = 16.dp),
       ) {
-        ShapeTipCompose(modifier = Modifier.layoutId(Element.ShapeTip), placeDetails)
-        PlaceTitleCompose(modifier = Modifier.layoutId(Element.PlaceTitle), placeDetails)
-        PlaceAttributeListCompose(
-          modifier = Modifier.layoutId(Element.PlaceAttributeList),
-          placeDetails
+        ShapeTipCompose(
+          modifier = Modifier
+            .align(Alignment.CenterHorizontally)
+            .padding(top = 8.dp),
+          placeDetails = placeDetails,
         )
-        PlaceFavoriteCompose(modifier = Modifier.layoutId(Element.PlaceFavorite), placeDetails)
-        PlaceNavigationCompose(
-          modifier = Modifier.layoutId(Element.PlaceNavigation),
-          placeDetails
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          PlaceTitleCompose(
+            modifier = Modifier.weight(1f),
+            placeDetails = placeDetails,
+          )
+          PlaceFavoriteCompose(placeDetails = placeDetails)
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          PlaceAttributeListCompose(
+            modifier = Modifier.weight(1f),
+            placeDetails = placeDetails,
+          )
+          PlaceNavigationCompose(placeDetails = placeDetails)
+        }
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 21.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          DetailTextCompose(placeDetails = placeDetails)
+          DetailMoreTextCompose(placeDetails = placeDetails)
+        }
+        ImageBannerCompose(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp),
+          placeDetails = placeDetails,
         )
-        DetailTextCompose(modifier = Modifier.layoutId(Element.DetailText), placeDetails)
-        DetailMoreTextCompose(modifier = Modifier.layoutId(Element.DetailMoreText), placeDetails)
-        ImageBannerCompose(modifier = Modifier.layoutId(Element.ImageBanner), placeDetails)
-        DetailShareCompose(modifier = Modifier.layoutId(Element.DetailShare), placeDetails)
+        Box(modifier = Modifier.fillMaxWidth()) {
+          DetailShareCompose(
+            modifier = Modifier.align(Alignment.CenterEnd),
+            placeDetails = placeDetails,
+          )
+        }
         DetailAboutTextCompose(
-          modifier = Modifier.layoutId(Element.DetailAboutText),
-          placeDetails
+          modifier = Modifier.padding(top = 20.dp),
+          placeDetails = placeDetails,
         )
         DetailAboutListCompose(
-          modifier = Modifier.layoutId(Element.DetailAboutList),
-          placeDetails
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 8.dp),
+          placeDetails = placeDetails,
         )
       }
     }
@@ -153,9 +193,8 @@ private fun ShapeTipCompose(modifier: Modifier = Modifier, placeDetails: PlaceDe
 private fun PlaceTitleCompose(modifier: Modifier = Modifier, placeDetails: PlaceDetails) {
   Text(
     modifier = modifier
-      .width(300.dp)
       .padding(end = 15.dp)
-      .basicMarquee(iterations = Int.MAX_VALUE),
+      .basicMarquee(iterations = 1),
     text = placeDetails.placeName,
     fontWeight = FontWeight.Bold,
     fontSize = 23.sp,
@@ -172,12 +211,13 @@ private fun PlaceAttributeListCompose(modifier: Modifier = Modifier, placeDetail
     ) {
       items(
         count = placeAttribute.size,
-        key = { id -> placeAttribute[id] }
+        key = { id -> placeAttribute[id] },
+        contentType = { "place_attribute" },
       ) { index ->
         val item = placeAttribute[index]
         val textColor = 0XFF778AA9.dark(0XFFA1A1A2)
         Text(
-          modifier = modifier
+          modifier = Modifier
             .padding(top = 10.dp, bottom = 8.dp, end = 12.dp)
             .clickAnimation()
             .border(
@@ -193,7 +233,7 @@ private fun PlaceAttributeListCompose(modifier: Modifier = Modifier, placeDetail
         )
       }
     }
-  }
+  } ?: Spacer(modifier = modifier)
 }
 
 @Composable
@@ -294,7 +334,21 @@ private fun ImageBannerCompose(modifier: Modifier = Modifier, placeDetails: Plac
   Box(
     modifier = modifier.fillMaxWidth().height(180.dp)
   ) {
-    placeDetails.images?.let { images ->
+    val viewmodel = viewModel { PlaceDetailViewModel() }
+    val isExpanded by remember(viewmodel.bottomSheetState) {
+      derivedStateOf { viewmodel.bottomSheetState.isSettledAt(BottomSheetAnchor.Expanded) }
+    }
+    val hasExpanded = remember(placeDetails.placeName) { mutableStateOf(false) }
+    LaunchedEffect(placeDetails.placeName, viewmodel.bottomSheetState) {
+      if (!hasExpanded.value) {
+        snapshotFlow {
+          viewmodel.bottomSheetState.isSettledAt(BottomSheetAnchor.Expanded) ||
+            viewmodel.bottomSheetState.expansionFraction > 0.05f
+        }.first { it }
+        hasExpanded.value = true
+      }
+    }
+    placeDetails.images?.takeIf { it.isNotEmpty() && hasExpanded.value }?.let { images ->
       val bannerPagerState = rememberBannerPagerState(
         pageCount = images.size,
         isScrollInfinite = images.size >= 3
@@ -303,11 +357,12 @@ private fun ImageBannerCompose(modifier: Modifier = Modifier, placeDetails: Plac
         pageCount = images.size,
         pagerState = bannerPagerState,
         modifier = Modifier.fillMaxSize(),
-        isAutoScroll = true,
+        isAutoScroll = isExpanded && images.size > 1,
         scrollTime = 3000L,
         scrollDuration = 2000,
         contentPadding = PaddingValues(horizontal = 20.dp),
-        pageSpacing = 4.dp
+        pageSpacing = 4.dp,
+        beyondViewportPageCount = 1,
       ) { index, virtualIndex ->
         ImageFromUrlCompose(
           url = images[index],
@@ -382,7 +437,7 @@ private fun DetailAboutListCompose(modifier: Modifier = Modifier, placeDetails: 
       tags.forEach { tag ->
         val textColor = 0XFF234780.dark(0XFFA1A1A2)
         Text(
-          modifier = modifier
+          modifier = Modifier
             .padding(bottom = 12.dp, end = 12.dp)
             .clickAnimation()
             .border(
@@ -398,16 +453,5 @@ private fun DetailAboutListCompose(modifier: Modifier = Modifier, placeDetails: 
         )
       }
     }
-  }
-}
-
-@Composable
-private fun createConstraintSet(): ConstraintSet {
-  val windowSize = getWindowScreenSize()
-  return ConstraintSet {
-    PlaceDetailConstraintSet(
-      scope = this,
-      windowSize = windowSize
-    ).createConstrain()
-  }
+  } ?: Spacer(modifier = modifier)
 }

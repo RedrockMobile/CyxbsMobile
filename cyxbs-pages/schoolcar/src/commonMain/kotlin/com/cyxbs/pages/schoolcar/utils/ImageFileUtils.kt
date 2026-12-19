@@ -1,6 +1,7 @@
 package com.cyxbs.pages.schoolcar.utils
 
 import com.cyxbs.components.utils.network.HttpClientNoToken
+import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import io.github.vinceglb.filekit.PlatformFile
 import io.ktor.client.plugins.onDownload
 import io.ktor.client.request.get
@@ -25,7 +26,14 @@ expect fun getAbsolutePath(): String
 expect fun getSink(): Sink
 expect fun isFileExist(): Boolean
 expect suspend fun deleteImageFile()
-expect suspend fun getImageFile(): ByteArray?
+
+/**
+ * 获取本地缓存的校车地图图片。
+ *
+ * 返回 [SubsamplingImageSource.File] 而不是整图字节，让解码器按需分片读取，
+ * 避免每次重组都把整张大图读进内存。
+ */
+expect suspend fun cachedImageSource(): SubsamplingImageSource?
 expect val dispatchersIO: CoroutineDispatcher
 
 suspend fun downloadMapImage(

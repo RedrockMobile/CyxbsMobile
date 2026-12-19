@@ -31,12 +31,19 @@ class SearchViewModel : BaseViewModel() {
         else -> Unit
       }
     }
-    launchByViewModelScope {
-      mapInfo.value = MapDataRepository.getMapInfo()
-      search()
-      MapRepository.getMapInfo().getOrNull()?.let {
-        mapInfo.value = it
+    // 订阅共享 mapInfoFlow，避免与 MapComposeViewModel 重复读取磁盘和发起网络请求
+    MapDataRepository.mapInfoFlow.collectLaunch(start = CoroutineStart.UNDISPATCHED) { info ->
+      if (info != null && mapInfo.value != info) {
+        mapInfo.value = info
         search()
+      }
+    }
+    launchByViewModelScope {
+      if (mapInfo.value == null) {
+        MapDataRepository.getMapInfo()?.let {
+          mapInfo.value = it
+          search()
+        }
       }
     }
   }

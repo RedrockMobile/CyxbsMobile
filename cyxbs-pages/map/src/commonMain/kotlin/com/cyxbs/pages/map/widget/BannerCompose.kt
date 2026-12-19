@@ -70,8 +70,8 @@ fun BannerCompose(
     pageContent(index % pageCount, index)
   }
   // 这里不能用currentPage，否则走一半就会跳转
-  LaunchedEffect(isAutoScroll) {
-    if (isAutoScroll) {
+  LaunchedEffect(isAutoScroll, pageCount) {
+    if (isAutoScroll && pageCount > 1) {
       while (isActive) {
         delay(scrollTime)
         if (!pagerState.isScrollInProgress) {

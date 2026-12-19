@@ -6,8 +6,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import com.cyxbs.pages.schoolcar.mapcompose.MapImageContainer
-import com.cyxbs.pages.schoolcar.utils.getImageFile
+import com.cyxbs.pages.schoolcar.utils.cachedImageSource
 import com.cyxbs.pages.schoolcar.viewmodel.SchoolCarViewModel
 
 /**  
@@ -20,12 +21,15 @@ import com.cyxbs.pages.schoolcar.viewmodel.SchoolCarViewModel
 @Composable
 fun SchoolCarMapCompose() {
 	val viewModel = viewModel(SchoolCarViewModel::class)
-	val imageResult by produceState<ByteArray?>(null, viewModel.downProgressDialogState.value) {
-		value = getImageFile()
+	val imageResult by produceState<SubsamplingImageSource?>(
+		null,
+		viewModel.downProgressDialogState.value
+	) {
+		value = cachedImageSource()
 	}
 	MapImageContainer(
 		modifier = Modifier.fillMaxSize(),
-		imageBytes = imageResult,
+		source = imageResult,
 		mapState = viewModel.mapState,
 		cameraEventFlow = viewModel.cameraEventFlow,
 		onMapEvent = viewModel::handleMapEvent

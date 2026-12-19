@@ -30,9 +30,5 @@ kotlin {
       implementation(libs.filekit.dialogs.compose)
       implementation(projects.cyxbsComponents.account.api)
     }
-noWebMain.dependencies {
-      implementation(libs.scale.image.viewer)
-      implementation(libs.scale.sampling.decoder)
-    }
   }
 }
