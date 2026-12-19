@@ -5,7 +5,7 @@ const { startExternalTesting } = require('./external_testing.cjs');
 const { checkDistribution } = require('./rejection.cjs');
 const { archiveVersion, startBuild, waitForBuild, waitForUploadedBuild } = require('./xcode_cloud_candidate.cjs');
 
-/** 只有同仓库 PR 合入 develop 后才能上传，发版 PR 复用此次归档。 */
+/** 工作流确认外测勾选后，再核对同仓库 PR 的实际合入提交，供归档和外测共用。 */
 function uploadPlan(pr, repo) {
   if (pr.head.repo.full_name !== repo || pr.base.ref !== 'develop' || !pr.merged || pr.state !== 'closed'
       || !/^[0-9a-f]{40}$/.test(pr.merge_commit_sha)) {

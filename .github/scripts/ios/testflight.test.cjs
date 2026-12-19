@@ -9,6 +9,7 @@ const { main, uploadPlan } = require('./testflight.cjs');
 const { releaseCandidate, selectCandidate, waitForDailyRun } = require('./release_candidate.cjs');
 const { archiveRelease, archiveVersion } = require('./xcode_cloud_candidate.cjs');
 const { downloadArchive } = require('./download_archive.cjs');
+const { postRequest, approved } = require('./testflight_request.cjs');
 const { resubmitFix, pinRelease, resolveBuild } = require('./publish.cjs');
 
 const repo = 'RedrockMobile/CyxbsMobile';
@@ -448,6 +449,45 @@ test('仅替换原被拒条目并重新提交，不触碰混有其他项目的�
   assert.deepEqual(state.writes, [
     '/v1/appStoreVersions/store/relationships/build', '/v1/reviewSubmissionItems/item', '/v1/reviewSubmissions/submission',
   ]);
+});
+
+test('日常 PR 保留外测勾选，只接受合入前有写权限的编辑人，不采纳仿冒评论', async () => {
+  const pull = { ...pr('feature', 'develop', true), merged_at: '2026-01-02T10:00:00Z' };
+  const context = { repo: { owner: 'owner', repo: 'app' }, payload: { pull_request: pull } };
+  const comments = [];
+  let permission = 'write';
+  const node = { editor: { login: 'member' }, lastEditedAt: '2026-01-02T09:30:00Z' };
+  const github = {
+    paginate: async () => comments,
+    graphql: async () => ({ node: { ...node, body: comments[0].body } }),
+    rest: {
+      issues: { listComments() {}, createComment: async ({ body }) => {
+        comments.push({ node_id: 'id', user: { login: 'github-actions[bot]' }, body });
+      } },
+      repos: { getCollaboratorPermissionLevel: async ({ username }) => {
+        assert.equal(username, 'member');
+        return { data: { permission } };
+      } },
+    },
+  };
+  const client = { github, context };
+  assert.equal(await approved(client), false);
+  await postRequest(client);
+  assert.match(comments[0].body, /成功提交 App Store 审核后，才能勾选/);
+  assert.match(comments[0].body, /无法并行送审，延误发版/);
+  assert.equal(await approved(client), false);
+  comments[0].body = comments[0].body.replace('[ ]', '[x]');
+  await postRequest(client);
+  assert.equal(comments.length, 1);
+  assert.equal(await approved(client), true);
+  permission = 'read';
+  assert.equal(await approved(client), false);
+  permission = 'write';
+  node.lastEditedAt = '2026-01-02T10:00:05Z';
+  assert.equal(await approved(client), false);
+  node.lastEditedAt = '2026-01-02T09:30:00Z';
+  comments[0].user.login = 'member';
+  assert.equal(await approved(client), false);
 });
 
 test('版本不同不等待外测，同版本没有包则重打，有包复用且拒绝提交错配', async () => {

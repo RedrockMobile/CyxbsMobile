@@ -12,11 +12,34 @@ permissions:
   contents: read
 
 jobs:
-  archive:
+  confirm:
     # 冲突解决 PR 只补齐 develop 历史，补发包已经交由 release 流程处理。
     if: >-
       ${{ github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository &&
           !startsWith(github.event.pull_request.head.ref, 'sync/ios-fix/') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      requested: ${{ steps.check.outputs.result }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 核对合入前的 TestFlight 勾选
+        id: check
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { approved } = require('./.github/scripts/ios/testflight_request.cjs');
+            return await approved({ github, context });
+
+  archive:
+    needs: confirm
+    if: needs.confirm.outputs.requested == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 130
     environment: github-ios-distribution
@@ -61,7 +84,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  # 上传符号与外测并行，普通发版复用同一包，无需再次上传。
+  # 上传符号与外测并行，发版复用同一包时，无需再次上传。
   bugly:
     needs: archive
     if: needs.archive.outputs.build_id != ''

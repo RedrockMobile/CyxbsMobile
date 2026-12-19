@@ -16,6 +16,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 确认入口随日常 PR 出现，独立于构建结果评论。合入前不接触 Apple 发布环境。
+  testflight_request:
+    if: >-
+      ${{ github.base_ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository &&
+          !startsWith(github.head_ref, 'sync/ios-fix/') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const { postRequest } = require('./.github/scripts/ios/testflight_request.cjs');
+            await postRequest({ github, context });
+
   on_start_build:
     continue-on-error: true
     runs-on: ubuntu-latest
