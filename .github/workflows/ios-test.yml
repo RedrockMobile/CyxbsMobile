@@ -171,6 +171,7 @@ jobs:
           xcrun simctl spawn "$DEVICE_ID" defaults read NSGlobalDomain AppleLanguages | grep -F 'zh-Hans-CN'
           xcrun simctl spawn "$DEVICE_ID" defaults read NSGlobalDomain AppleLocale | grep -Fx 'zh_CN'
       - name: 运行本组 UI 测试
+        id: ui_test
         shell: bash
         working-directory: ${{ runner.temp }}/DerivedData/Build/Products
         run: |
@@ -178,12 +179,21 @@ jobs:
           python3 mock-test/run.py ios --action test-without-building --suite ${{ matrix.suite }} \
             --destination "id=$DEVICE_ID" --derived-data "$RUNNER_TEMP/DerivedData" 2>&1 \
             | tee "$RUNNER_TEMP/ios-test.log" | xcbeautify --quiet --is-ci
-      - name: 保存本组测试日志
+      - name: 导出失败截图和 UI 层级
+        if: failure() && steps.ui_test.outcome == 'failure'
+        # 只导出失败附件，不上传完整结果包。诊断失败时仍保留原测试错误和日志。
+        continue-on-error: true
+        run: |
+          xcrun xcresulttool export attachments --only-failures \
+            --path "$RUNNER_TEMP/DerivedData/ios-test.xcresult" --output-path "$RUNNER_TEMP/ios-failure"
+      - name: 保存本组测试日志和失败现场
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: ios-simulator-${{ matrix.suite }}
-          path: ${{ runner.temp }}/ios-test.log
+          path: |
+            ${{ runner.temp }}/ios-test.log
+            ${{ runner.temp }}/ios-failure/
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true

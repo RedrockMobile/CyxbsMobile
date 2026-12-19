@@ -173,6 +173,9 @@ def run_ios(args, derived_data, base_url=None, student=None):
         workdir = Path(derived_data).resolve() / "Build/Products"
         test_run, = workdir.glob("CyxbsMockTests_*.xctestrun")
         target = ["-xctestrun", str(test_run)]
+        # 每组 CI 使用独立的临时目录，固定结果路径便于失败后导出附件，不影响本地重复执行。
+        if env.get("GITHUB_ACTIONS") == "true":
+            build_options.extend(["-resultBundlePath", str(Path(derived_data).resolve() / "ios-test.xcresult")])
     else:
         workdir = IOS_WORKSPACE.parent
         target = ["-workspace", str(IOS_WORKSPACE), "-scheme", "CyxbsMockTests",

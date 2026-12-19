@@ -2,6 +2,26 @@
 
 @implementation CyxbsMobile2019_iOSUITests
 
+/// 在 XCTest 结束测试并关闭应用前，把失败时的屏幕和应用无障碍树附到原始错误上。
+- (void)recordIssue:(XCTIssue *)issue {
+#if TARGET_OS_SIMULATOR
+    if (issue.isFailure && self.app) {
+        XCTMutableIssue *failure = [issue mutableCopy];
+        XCTAttachment *screen = [XCTAttachment attachmentWithScreenshot:XCUIScreen.mainScreen.screenshot];
+        screen.name = @"failure-screen";
+        [failure addAttachment:screen];
+        // 应用崩溃后无法查询控件，仍然保留系统截图和原始错误。
+        if (self.app.state == XCUIApplicationStateRunningForeground) {
+            XCTAttachment *tree = [XCTAttachment attachmentWithString:self.app.debugDescription];
+            tree.name = @"failure-hierarchy";
+            [failure addAttachment:tree];
+        }
+        issue = failure;
+    }
+#endif
+    [super recordIssue:issue];
+}
+
 /// 只允许模拟器使用此入口，真机 Release 没有 Mock 地址注入能力。
 - (void)testAppFlows {
 #if TARGET_OS_SIMULATOR

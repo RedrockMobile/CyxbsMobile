@@ -203,6 +203,7 @@ Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → andr
 | `gradle-profile/profile-*.html` | 解压后打开 **Task Execution**，按任务查看耗时和复用状态。并行任务的耗时不能直接相加。 |
 | `ios-build.log` | 查看 Xcode 耗时和 Gradle 详细日志。搜索任务名，对比两次构建的 `Build cache key`，或查看 `Caching disabled for task` 后的原因。 |
 | `ios-test.log` | 查看 XCUITest 执行结果。 |
+| `ios-failure/` | 查看失败时的模拟器截图和应用 UI 层级。应用已退出时可能只有截图，测试进程未能写入结果时只保留日志。 |
 
 同一 PR 后续提交或重跑时可以复用 GitHub Actions 缓存。其他 PR 无法读取该 PR 写入的缓存。
 

@@ -17,10 +17,30 @@
     [self button:[title stringByAppendingString:@"，Original"]];
 }
 
-/// 手动验证时仅有焦点还不能输入，必须先点中对应的 Compose 文本框。
+/// 等编辑面板随键盘移动完毕，连续两次读到相同位置且可点击后才允许输入。
+- (BOOL)waitForField:(XCUIElement *)field timeout:(NSTimeInterval)timeout {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
+    CGRect previous = CGRectNull;
+    do {
+        CGRect frame = field.exists && field.hittable ? field.frame : CGRectNull;
+        if (!CGRectIsEmpty(frame) && CGRectEqualToRect(frame, previous)) return YES;
+        previous = frame;
+        [NSThread sleepForTimeInterval:0.2];
+    } while (deadline.timeIntervalSinceNow > 0);
+    return NO;
+}
+
+/// 标题为第一个输入框，备注为第二个。Compose 仅有焦点时不一定能输入，仍需实际点击。
 - (void)replaceField:(NSUInteger)index value:(NSString *)value {
     XCUIElement *field = [self.app.textViews elementBoundByIndex:index];
-    XCTAssertTrue([field waitForExistenceWithTimeout:10]);
+    if (![self waitForField:field timeout:3]) {
+        // 标题的输入法动作是“下一项”。让面板先把备注移到键盘上方，避免误滑下层课表。
+        if (index == 1 && self.app.keyboards.firstMatch.exists) {
+            [[self.app.textViews elementBoundByIndex:0] typeText:@"\n"];
+        }
+        XCTAssertTrue([self waitForField:field timeout:7], @"%@输入框未停稳或不可点击：%@",
+                      index == 0 ? @"标题" : @"备注", field);
+    }
     NSString *old = field.value;
     [field tap];
     if (old.length) {
