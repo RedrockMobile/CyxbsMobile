@@ -1,4 +1,7 @@
 name: CI
+# PR 合入后 GitHub 可能清空运行记录的 pull_requests，保留分支和编号供日常分发准确查找。
+run-name: >-
+  ${{ github.event.pull_request && format('{0} #{1} · {2}', github.base_ref, github.event.pull_request.number, github.event.pull_request.title) || github.ref_name }}
 
 on:
   pull_request:
@@ -31,6 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       apk_url: ${{ steps.upload.outputs.artifact-url }}
+      app_size: ${{ steps.size.outputs.app_size }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,6 +43,10 @@ jobs:
       - uses: ./.github/actions/setup-android
       - name: 构建供成员下载的 test Release 真机包
         run: ./gradlew :cyxbs-applications:test:channelRelease --no-configuration-cache
+      - name: 统计 test 真机包大小
+        id: size
+        continue-on-error: true
+        run: python3 .github/scripts/notifications/artifact_size.py cyxbs-applications/test/build/channel/*official*.apk >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         id: upload
         with:
@@ -59,11 +67,23 @@ jobs:
     if: ${{ !cancelled() }}
     needs: [build, android_test, ios_test]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts/notifications
+      - name: 汇总构建产物并更新 develop PR 评论
+        continue-on-error: true
+        uses: actions/github-script@v9
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        with:
+          script: |
+            const { reportDailyArtifacts } = require('./.github/scripts/notifications/pr_comment.cjs');
+            await reportDailyArtifacts({ github, context, core }, JSON.parse(process.env.RESULTS));
       - name: 检查下载包和双端自动化结果
         env:
           RESULTS: ${{ toJSON(needs) }}

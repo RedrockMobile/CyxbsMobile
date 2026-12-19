@@ -2,6 +2,15 @@ name: iOS Release UI tests
 
 on:
   workflow_call:
+    outputs:
+      app_size:
+        description: Release 模拟器应用大小，含 Widget
+        value: ${{ jobs.simulator.outputs.app_size }}
+    inputs:
+      fix_sha:
+        description: 拒审补发时，指定合并 release 前的修复提交
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -10,10 +19,12 @@ jobs:
   simulator:
     runs-on: macos-26
     timeout-minutes: 120
+    outputs:
+      app_size: ${{ steps.size.outputs.app_size }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.fix_sha || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-java@v6
         with:
@@ -64,8 +75,15 @@ jobs:
           python3 .github/mock-test/run.py ios --action build-for-testing \
             --destination "id=$device" --derived-data "$RUNNER_TEMP/DerivedData" 2>&1 \
             | tee "$RUNNER_TEMP/ios-build.log" | xcbeautify --quiet --is-ci
+      - name: 统计 iOS Release 模拟器应用大小
+        id: size
+        continue-on-error: true
+        # 只统计主应用包，排除同目录的 UI 测试程序和调试符号。
+        run: python3 .github/scripts/notifications/artifact_size.py "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator/掌上重邮.app" >> "$GITHUB_OUTPUT"
       - name: 汇总 iOS 编译与缓存统计
         if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        env:
+          IOS_APP_SIZE: ${{ steps.size.outputs.app_size }}
         # 报告格式变化不应阻止已构建的 UI 测试运行。
         continue-on-error: true
         shell: bash

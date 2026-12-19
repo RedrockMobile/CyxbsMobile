@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""按线上版本计算候选包版本，并在 release 上预备下一版。"""
+"""读取双端工程版本，按线上版本计算 Android 候选包版本并预备下一版。"""
 
 from __future__ import annotations
 
 import argparse
 import json
+import plistlib
 import re
+import subprocess
 from pathlib import Path
 
 
@@ -13,9 +15,13 @@ VERSION_PATTERN = re.compile(r"v(\d+)\.(\d+)\.(\d+)\Z")
 PROPERTY_PATTERN = re.compile(r"^(cyxbs\.version(?:Code|Name))=(.*)$", re.MULTILINE)
 
 
-def read_versions(path: Path) -> tuple[int, str]:
-    """读取已提交的 Gradle 版本；两个受控键必须各出现一次。"""
-    matches = PROPERTY_PATTERN.findall(path.read_text(encoding="utf-8"))
+def read_versions(path: Path, *, sha: str | None = None) -> tuple[int, str]:
+    """读取 Gradle 版本。补发时从指定修复提交读取，避开 release 已预增的版本。"""
+    if sha:
+        content = subprocess.check_output(["git", "show", f"{sha}:{path.name}"], cwd=path.parent, encoding="utf-8")
+    else:
+        content = path.read_text(encoding="utf-8")
+    matches = PROPERTY_PATTERN.findall(content)
     properties = dict(matches)
     if len(matches) != 2 or set(properties) != {"cyxbs.versionCode", "cyxbs.versionName"}:
         raise ValueError(f"{path} 的版本属性缺失或重复")
@@ -24,6 +30,13 @@ def read_versions(path: Path) -> tuple[int, str]:
     if code <= 0 or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?", name):
         raise ValueError(f"{path} 的版本值非法")
     return code, name
+
+
+def write_ios_plist(template: Path, output: Path, version: str) -> None:
+    """为当前 target 生成待 Xcode 处理的 Info.plist，保留签名和构建号等占位符。"""
+    info = plistlib.loads(template.read_bytes())
+    info["CFBundleShortVersionString"] = version
+    output.write_bytes(plistlib.dumps(info, sort_keys=False))
 
 
 def parse_online_version_name(name: object) -> tuple[int, int, int] | None:
@@ -120,6 +133,10 @@ def main() -> None:
     """用子命令区分线上读取、候选注入和 release 下一版回写。"""
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
+    ios = commands.add_parser("ios", help="输出 App 和 Widget 共用的版本号")
+    ios.add_argument("--properties", type=Path, default=Path("gradle.properties"))
+    ios.add_argument("--plist", type=Path, nargs=2, metavar=("TEMPLATE", "OUTPUT"))
+    ios.add_argument("--sha", help="拒审补发时通过校验的修复提交")
     online = commands.add_parser("online")
     online.add_argument("--output", type=Path, required=True)
     candidate = commands.add_parser("prepare")
@@ -132,7 +149,14 @@ def main() -> None:
     next_version.add_argument("--root", type=Path, default=Path.cwd())
     next_version.add_argument("--metadata", type=Path, required=True)
     args = parser.parse_args()
-    if args.command == "online":
+    if args.command == "ios":
+        # Apple 版本只取 X.Y.Z，保留 Gradle 开发后缀，构建号由 Cloud 分配。
+        _, name = read_versions(args.properties, sha=args.sha)
+        version = name.partition("-")[0]
+        if args.plist:
+            write_ios_plist(*args.plist, version)
+        print(version)
+    elif args.command == "online":
         fetch_online_version(args.output)
     elif args.command == "prepare":
         code, name = read_online_version(args.online_file)

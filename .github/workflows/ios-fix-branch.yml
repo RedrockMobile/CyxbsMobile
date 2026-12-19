@@ -1,0 +1,29 @@
+name: iOS Fix Branch
+
+on:
+  issue_comment:
+    types: [edited]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  create:
+    if: >-
+      ${{ github.event.issue.pull_request && github.event.comment.user.login == 'github-actions[bot]' &&
+          contains(github.event.comment.body, '- [x] 创建 iOS 修复分支') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # 仅运行默认分支的代码。评论内容只通过事件对象读取，不拼入脚本。
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 从已核验的被拒构建提交创建修复分支
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { createFixBranch } = require('./.github/scripts/ios/fix.cjs');
+            await createFixBranch({ github, context });

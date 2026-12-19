@@ -2,6 +2,10 @@ name: Android Release UI tests
 
 on:
   workflow_call:
+    outputs:
+      app_size:
+        description: 日常 PR 的 pro ARM64 安装包大小
+        value: ${{ jobs.emulator.outputs.app_size }}
     inputs:
       apk_artifact:
         description: 发版 PR 直接下载 ARM64 正式包，日常 PR 在当前 Runner 构建
@@ -23,6 +27,8 @@ jobs:
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    outputs:
+      app_size: ${{ steps.size.outputs.app_size }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,6 +43,11 @@ jobs:
         run: |
           python .github/scripts/android/signing.py test
           bash .github/scripts/android/build_test_apks.sh
+      - name: 统计自动化测试使用的 pro 安装包大小
+        id: size
+        if: github.base_ref != 'release'
+        continue-on-error: true
+        run: python3 .github/scripts/notifications/artifact_size.py ui-test-artifacts/pro-release.apk >> "$GITHUB_OUTPUT"
 
       # 发版必须测试当前候选包，缺少产物时不能退回到日常构建。
       - uses: actions/setup-java@v6

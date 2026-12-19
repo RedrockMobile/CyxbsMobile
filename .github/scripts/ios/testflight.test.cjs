@@ -1,0 +1,416 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { generateKeyPairSync, verify } = require('node:crypto');
+const { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { main, uploadPlan } = require('./testflight.cjs');
+const { releaseCandidate, waitForDailyRun } = require('./release_candidate.cjs');
+const { archiveVersion } = require('./xcode_cloud_candidate.cjs');
+const { archiveFix } = require('./fix.cjs');
+const { resubmitFix } = require('./publish.cjs');
+
+const repo = 'RedrockMobile/CyxbsMobile';
+const version = archiveVersion();
+const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+
+test('仅修改 Gradle 版本后，归档校验和 App、Widget 的版本同步变化，保留构建号', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'ios-version-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const script = join(__dirname, '../release/version.py');
+  const ios = join(__dirname, '../../../cyxbs-applications/pro/iosApp');
+  // 复用同一输出目录，模拟拉取新版本后不清理缓存直接构建。
+  for (const [name, expected] of [['7.0.1-alpha', '7.0.1'], ['7.1.0', '7.1.0']]) {
+    writeFileSync(join(cwd, 'gradle.properties'), `cyxbs.versionName=${name}\ncyxbs.versionCode=95\n`);
+    assert.equal(archiveVersion(undefined, cwd), expected);
+    for (const target of ['CyxbsMobile2019_iOS', 'CyxbsWidget']) {
+      const output = join(cwd, target + '.plist');
+      execFileSync('python3', [script, 'ios', '--plist', join(ios, target, 'Info.plist'), output], { cwd });
+      const plist = readFileSync(output, 'utf8');
+      assert.equal(plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)/)?.[1], expected);
+      assert.ok(plist.includes('$(CURRENT_PROJECT_VERSION)'));
+    }
+  }
+});
+
+/** 将合入提交与 PR 源提交分开，防止日常构建误用合入前的源码。 */
+function pr(head, base, merged = false) {
+  return {
+    number: 42, head: { ref: head, repo: { full_name: repo }, sha: 'a'.repeat(40) },
+    base: { ref: base }, merged, state: merged ? 'closed' : 'open', merge_commit_sha: 'b'.repeat(40),
+    title: `v${version}-94`, body: '测试文案',
+  };
+}
+
+test('拒绝未合入的日常 PR、外仓、草稿和非指定分支', () => {
+  const daily = pr('feature', 'develop');
+  assert.throws(() => uploadPlan(daily, repo));
+  assert.throws(() => uploadPlan({ ...daily, state: 'closed' }, repo));
+  assert.throws(() => uploadPlan(pr('feature', 'develop', true), 'fork'));
+  assert.throws(() => uploadPlan(pr('feature', 'alpha/demo', true), repo));
+  assert.throws(() => uploadPlan(pr('feature', 'release'), repo));
+  assert.throws(() => uploadPlan({ ...pr('develop', 'release'), draft: true }, repo));
+  assert.throws(() => uploadPlan(pr('develop', 'release', true), repo));
+});
+
+/** 用临时公钥验证实际发出的 JWT，避免误把团队密钥的 iss 传给个人密钥接口。 */
+function checkToken(authorization) {
+  const [header, claims, signature] = authorization.slice('Bearer '.length).split('.');
+  const payload = JSON.parse(Buffer.from(claims, 'base64url'));
+  assert.equal(payload.sub, 'user');
+  assert.equal(payload.iss, undefined);
+  assert.equal(payload.aud, 'appstoreconnect-v1');
+  assert.ok(verify('sha256', Buffer.from(`${header}.${claims}`),
+    { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url')));
+}
+
+/** 模拟 GitHub 和 Apple，所有请求均在进程内处理。记录实际发生的构建和分发操作。 */
+function fixture(t, pull, audience = 'APP_STORE_ELIGIBLE') {
+  const dir = mkdtempSync(join(tmpdir(), 'testflight-'));
+  const env = process.env;
+  t.after(() => {
+    process.env = env;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  process.env = {
+    GITHUB_EVENT_PATH: join(dir, 'event'), GITHUB_REPOSITORY: repo, GITHUB_API_URL: 'https://api.github.com',
+    GITHUB_STEP_SUMMARY: join(dir, 'summary'), GITHUB_OUTPUT: join(dir, 'output'), RUNNER_TEMP: dir,
+    GH_TOKEN: 'test', GITHUB_RUN_ID: '123', TESTFLIGHT_BETA_GROUP_ID: 'group', ASC_KEY_ID: 'key',
+    ASC_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    XCODE_CLOUD_WORKFLOW_ID: 'workflow',
+  };
+  writeFileSync(process.env.GITHUB_EVENT_PATH, JSON.stringify({ pull_request: pull }));
+  const state = {
+    branch: pull.merged ? 'develop' : pull.head.ref, sha: pull.merged ? pull.merge_commit_sha : pull.head.sha,
+    appId: 'app', develop: pull.merge_commit_sha, audience, assigned: false, writes: [], daily: join(dir, 'daily-build.json'),
+    internal: false, autoNotify: false, betaState: 'READY_FOR_BETA_SUBMISSION',
+  };
+  t.mock.method(global, 'fetch', async (url, options) => {
+    const { pathname, searchParams, origin } = new URL(url);
+    if (origin === 'https://api.github.com') {
+      assert.equal(pathname, `/repos/${repo}/branches/develop`);
+      return Response.json({ commit: { sha: state.develop } });
+    }
+    assert.equal(origin, 'https://api.appstoreconnect.apple.com');
+    checkToken(options.headers.Authorization);
+    const body = options.body && JSON.parse(options.body);
+    if (body) state.writes.push(pathname);
+    switch (pathname) {
+      case '/v1/apps/app/reviewSubmissions':
+        return Response.json({ data: [{ id: 'submission', relationships: { appStoreVersionForReview: { data: { id: 'store' } } } }] });
+      case '/v1/reviewSubmissions/submission/items': {
+        const item = { id: 'item', attributes: { state: 'REJECTED' }, relationships: { appStoreVersion: { data: { id: 'store' } } } };
+        return Response.json({ data: state.extraItem ? [item, {}] : [item] });
+      }
+      case '/v1/appStoreVersions/store/appStoreVersionLocalizations':
+        return Response.json({ data: [{ attributes: { locale: 'zh-Hans', whatsNew: '文案' } }] });
+      case '/v1/appStoreVersions/store/relationships/build':
+        assert.equal(body.data.id, 'build');
+        return new Response(null, { status: 204 });
+      case '/v1/reviewSubmissionItems/item':
+        assert.equal(body.data.attributes.resolved, true);
+        return Response.json({ data: body.data });
+      case '/v1/reviewSubmissions/submission':
+        assert.equal(body.data.attributes.submitted, true);
+        return Response.json({ data: body.data });
+      case '/v1/betaGroups/group':
+        return Response.json({
+          data: { attributes: { name: '掌邮外测', isInternalGroup: state.internal, hasAccessToAllBuilds: false }, relationships: { app: { data: { id: 'app' } } } },
+          included: [{ type: 'apps', id: 'app', attributes: { bundleId: 'com.mredrock.cyxbs', primaryLocale: 'zh-Hans' } }],
+        });
+      case '/v1/apps/app':
+        return Response.json({ data: { id: 'app', attributes: { bundleId: 'com.mredrock.cyxbs' } } });
+      case '/v1/apps/app/appStoreVersions':
+        assert.equal(searchParams.get('filter[platform]'), 'IOS');
+        assert.ok(searchParams.get('filter[appVersionState]').includes('METADATA_REJECTED'));
+        return Response.json({ data: state.rejected ? [state.rejected] : [] });
+      case '/v1/apps/another-app':
+        return Response.json({ data: { id: 'another-app', attributes: { bundleId: 'other' } } });
+      case '/v1/ciWorkflows/workflow':
+        return Response.json({
+          data: {
+            attributes: { isEnabled: true, actions: [{
+              scheme: 'CyxbsMobile2019_iOS', actionType: 'ARCHIVE', platform: 'IOS', buildDistributionAudience: audience,
+            }] },
+            relationships: { product: { data: { id: 'product' } }, repository: { data: { id: 'repo' } } },
+          },
+          included: [{ type: 'scmRepositories', id: 'repo', attributes: { ownerName: 'RedrockMobile', repositoryName: 'CyxbsMobile' } }],
+        });
+      case '/v1/ciProducts/product/relationships/app':
+        return Response.json({ data: { id: state.appId } });
+      case '/v1/scmRepositories/repo/gitReferences':
+        return Response.json({ data: [{ id: 'ref', attributes: { canonicalName: state.tag || `refs/heads/${state.branch}` } }] });
+      case '/v1/ciBuildRuns':
+        assert.equal(body.data.relationships.sourceBranchOrTag.data.id, 'ref');
+        return Response.json({ data: { id: 'cloud', attributes: { number: 77 } } });
+      case '/v1/ciBuildRuns/cloud':
+        return Response.json({ data: { attributes: {
+          number: 77, sourceCommit: { commitSha: state.sha }, executionProgress: 'COMPLETE', completionStatus: 'SUCCEEDED',
+        } } });
+      case '/v1/ciBuildRuns/cloud/actions':
+        return Response.json({ data: [{ attributes: { actionType: 'ARCHIVE', completionStatus: 'SUCCEEDED' } }] });
+      case '/v1/ciBuildRuns/cloud/builds':
+        assert.equal(searchParams.get('filter[app]'), 'app');
+        return Response.json({
+          data: [{ id: 'build', attributes: { version: '77', buildAudienceType: state.audience, processingState: 'VALID' },
+            relationships: { preReleaseVersion: { data: { id: 'version' } } } }],
+          included: [{ type: 'preReleaseVersions', id: 'version', attributes: { platform: 'IOS', version } }],
+        });
+      case '/v1/builds/build/buildBetaDetail':
+        return Response.json({ data: { id: 'detail', attributes: {
+          autoNotifyEnabled: state.autoNotify, externalBuildState: state.betaState,
+        } } });
+      case '/v1/buildBetaDetails/detail':
+        assert.equal(options.method, 'PATCH');
+        assert.equal(body.data.attributes.autoNotifyEnabled, true);
+        state.autoNotify = true;
+        return Response.json({ data: body.data });
+      case '/v1/builds/build/betaBuildLocalizations':
+        return Response.json({ data: state.notes ? [{ id: 'text', attributes: { locale: 'zh-Hans', whatsNew: state.notes } }] : [] });
+      case '/v1/betaBuildLocalizations':
+        assert.equal(body.data.relationships.build.data.id, 'build');
+        assert.equal(body.data.attributes.locale, 'zh-Hans');
+        state.notes = body.data.attributes.whatsNew;
+        return Response.json({ data: body.data });
+      case '/v1/betaAppReviewSubmissions':
+        assert.equal(body.data.relationships.build.data.id, 'build');
+        assert.ok(state.assigned && state.autoNotify);
+        if (state.limitReached) return Response.json({ errors: [{ detail: '外测额度已用完' }] }, { status: 409 });
+        state.betaState = 'WAITING_FOR_BETA_REVIEW';
+        return Response.json({ data: { type: 'betaAppReviewSubmissions', id: 'review' } });
+      case '/v1/betaGroups/group/relationships/builds':
+        if (!body) {
+          if (state.advanceBeforeGroup) state.develop = 'c'.repeat(40);
+          return Response.json({ data: state.assigned ? [{ id: 'build' }] : [] });
+        }
+        assert.deepEqual(body.data, [{ type: 'builds', id: 'build' }]);
+        state.assigned = true;
+        if (state.advanceBeforeReview) state.develop = 'c'.repeat(40);
+        if (state.automaticReview) state.betaState = 'IN_BETA_REVIEW';
+        return new Response(null, { status: 204 });
+      default: assert.fail(pathname);
+    }
+  });
+  return state;
+}
+
+// 模拟 GitHub 在两个独立任务间只传递已核对的 Build ID。
+async function archiveForTesting() {
+  await main('archive');
+  const output = readFileSync(process.env.GITHUB_OUTPUT, 'utf8').trim();
+  assert.equal(output, 'build_id=build');
+  process.env.TESTFLIGHT_BUILD_ID = output.split('=')[1];
+}
+
+// 只发起外测，不发送商店审核请求，也不创建新的邀请链接。
+const externalWrites = [
+  '/v1/ciBuildRuns', '/v1/betaBuildLocalizations', '/v1/buildBetaDetails/detail',
+  '/v1/betaGroups/group/relationships/builds', '/v1/betaAppReviewSubmissions',
+];
+
+test('合入 develop 后外测使用合入提交，不公开日常 PR 正文，保存 Build 供提审复用', async t => {
+  const state = fixture(t, pr('feature', 'develop', true));
+  await archiveForTesting();
+  assert.deepEqual(state.writes, ['/v1/ciBuildRuns']);
+  assert.ok(existsSync(state.daily));
+  await main('distribute');
+  assert.notEqual(state.notes, '测试文案');
+  assert.deepEqual(state.writes, externalWrites);
+  const daily = JSON.parse(readFileSync(state.daily, 'utf8'));
+  const release = pr('develop', 'release');
+  release.head.sha = daily.sourceSha;
+  assert.equal(daily.sourceSha, 'b'.repeat(40));
+  const plan = { version, tag: release.title, ios: '正式更新文案' };
+  const candidate = releaseCandidate(daily, '123', release, plan, '456');
+  assert.deepEqual([candidate.dailyRunId, candidate.workflowRunId, candidate.cloudRunId,
+    candidate.buildId, candidate.buildNumber], ['123', '456', 'cloud', 'build', '77']);
+  assert.equal(candidate.releaseTag, release.title);
+  assert.notEqual(releaseCandidate(daily, '123', release, { ...plan, ios: '改后' }, '456').releaseNotesSha256,
+    candidate.releaseNotesSha256);
+  for (const change of [{ dailyRunId: '124' }, { sourceSha: 'a'.repeat(40) }, { version: '0.0.0' }, { buildId: '' }]) {
+    assert.throws(() => releaseCandidate({ ...daily, ...change }, '123', release, plan, '456'), /不符/);
+  }
+});
+
+for (const head of ['develop', 'release-test']) {
+  test(`${head} → release 不允许触发 Cloud 或发起外测`, async t => {
+    const state = fixture(t, pr(head, 'release'));
+    await assert.rejects(main('archive'), /不满足/);
+    await assert.rejects(main('distribute'), /不满足/);
+    assert.deepEqual(state.writes, []);
+    assert.ok(!existsSync(state.daily));
+  });
+}
+
+test('日常运行尚未完成时等待同一运行，成功后可继续', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const run = { id: 123, status: 'in_progress' };
+  let reads = 0;
+  const result = waitForDailyRun(run, id => {
+    if (++reads === 1) return run;
+    assert.equal(id, run.id);
+    return { id, status: 'completed', conclusion: 'success' };
+  });
+  t.mock.timers.tick(60_000);
+  assert.equal(await result, '123');
+});
+
+test('日常运行持续排队超过等待上限时停止', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const run = { id: 123, status: 'queued' };
+  const pending = waitForDailyRun(run, () => run);
+  t.mock.timers.tick(130 * 60_000);
+  await assert.rejects(pending, /超时/);
+});
+
+test('缺少匹配的日常任务，或任务失败、取消、跳过时停止', async () => {
+  await assert.rejects(waitForDailyRun(undefined), /找不到/);
+  for (const conclusion of ['failure', 'cancelled', 'skipped']) {
+    await assert.rejects(waitForDailyRun({ id: 123 }, () => ({ status: 'completed', conclusion })), /修复日常归档/);
+  }
+});
+
+test('误用只支持内部测试的工作流时不启动构建', async t => {
+  const state = fixture(t, pr('feature', 'develop', true), 'INTERNAL_ONLY');
+  await assert.rejects(main('archive'), /分发准备」设为 App Store Connect/);
+  assert.deepEqual(state.writes, []);
+});
+
+test('同仓库选错 Apple 产品时不启动构建', async t => {
+  const state = fixture(t, pr('feature', 'develop', true));
+  state.appId = 'another-app';
+  await assert.rejects(main('archive'), /正式 iOS 应用/);
+  assert.deepEqual(state.writes, []);
+});
+
+test('Cloud 拉到其他提交时不分发', async t => {
+  const state = fixture(t, pr('feature', 'develop', true));
+  state.sha = 'c'.repeat(40);
+  await assert.rejects(main('archive'), /目标提交/);
+  assert.deepEqual(state.writes, ['/v1/ciBuildRuns']);
+});
+
+test('只支持内部测试的包不能作为正式候选', async t => {
+  const state = fixture(t, pr('feature', 'develop', true));
+  state.audience = 'INTERNAL_ONLY';
+  await assert.rejects(main('archive'), /无法分发/);
+  assert.deepEqual(state.writes, ['/v1/ciBuildRuns']);
+  assert.ok(!existsSync(state.daily));
+});
+
+test('外测组选错不影响归档和构建记录', async t => {
+  const state = fixture(t, pr('feature', 'develop', true));
+  state.internal = true;
+  await archiveForTesting();
+  await assert.rejects(main('distribute'), /外部测试组/);
+  assert.deepEqual(state.writes, ['/v1/ciBuildRuns']);
+  assert.ok(existsSync(state.daily));
+});
+
+test('Apple 加组时已开始外测审核，不重复送审，不覆盖已有测试说明', async t => {
+  const state = fixture(t, pr('feature', 'develop', true));
+  state.notes = '原有说明';
+  state.automaticReview = true;
+  await archiveForTesting();
+  await main('distribute');
+  assert.deepEqual(state.writes, ['/v1/ciBuildRuns', '/v1/buildBetaDetails/detail', '/v1/betaGroups/group/relationships/builds']);
+  assert.match(readFileSync(process.env.GITHUB_STEP_SUMMARY, 'utf8'), /等待 Apple 完成外测审核/);
+});
+
+test('外测申请失败保留记录，单独重跑只补交外测申请', async t => {
+  const state = fixture(t, pr('feature', 'develop', true));
+  await archiveForTesting();
+  const daily = readFileSync(state.daily, 'utf8');
+  state.limitReached = true;
+  await assert.rejects(main('distribute'), /外测额度/);
+  assert.equal(readFileSync(state.daily, 'utf8'), daily);
+  assert.deepEqual(state.writes, externalWrites);
+  state.limitReached = false;
+  await main('distribute');
+  assert.deepEqual(state.writes, [...externalWrites, '/v1/betaAppReviewSubmissions']);
+});
+
+test('外测仍在运行或已失败时，发版只依赖成功的归档', async () => {
+  for (const run of [{ status: 'in_progress' }, { status: 'completed', conclusion: 'failure' }]) {
+    const id = await waitForDailyRun({ ...run, id: 123 }, () => ({ status: 'completed', conclusion: 'success' }));
+    assert.equal(id, '123');
+  }
+});
+
+test('归档前 develop 已更新时直接跳过，不启动 Cloud', async t => {
+  const state = fixture(t, pr('feature', 'develop', true));
+  state.develop = 'c'.repeat(40);
+  await main('archive');
+  assert.deepEqual(state.writes, []);
+  assert.ok(!existsSync(state.daily));
+});
+
+test('打包期间再次合入，保留上传记录且不向外测组分发旧包', async t => {
+  const state = fixture(t, pr('feature', 'develop', true));
+  await archiveForTesting();
+  state.develop = 'c'.repeat(40);
+  await main('distribute');
+  assert.deepEqual(state.writes, ['/v1/ciBuildRuns']);
+  assert.ok(existsSync(state.daily));
+  assert.match(readFileSync(process.env.GITHUB_STEP_SUMMARY, 'utf8'), /跳过旧提交/);
+});
+
+for (const transition of ['advanceBeforeGroup', 'advanceBeforeReview']) {
+  test(`外测期间 develop 在 ${transition} 更新，不继续送审`, async t => {
+    const state = fixture(t, pr('feature', 'develop', true));
+    await archiveForTesting();
+    state[transition] = true;
+    await main('distribute');
+    assert.equal(state.assigned, transition === 'advanceBeforeReview');
+    assert.ok(!state.writes.includes('/v1/betaAppReviewSubmissions'));
+    assert.match(readFileSync(process.env.GITHUB_STEP_SUMMARY, 'utf8'), /跳过旧包外测/);
+  });
+}
+
+/** 模拟 App Store 正在等待处理的被拒版本，构建号与日常包、修复包都不同。 */
+function rejectedVersion() {
+  return {
+    id: 'store', attributes: { versionString: version, appVersionState: 'REJECTED', releaseType: 'AFTER_APPROVAL' },
+    relationships: { build: { data: { id: 'old' } } },
+  };
+}
+
+test('Apple 已拒审时，develop 不启动 Cloud，已经上传的包也不分发外测', async t => {
+  const state = fixture(t, pr('feature', 'develop', true));
+  state.rejected = rejectedVersion();
+  await assert.rejects(main('archive'), /暂停 develop/);
+  process.env.TESTFLIGHT_BUILD_ID = 'build';
+  await assert.rejects(main('distribute'), /暂停 develop/);
+  assert.deepEqual(state.writes, []);
+  assert.equal(existsSync(state.daily), false);
+});
+
+test('仅为原被拒版本从固定标签归档修复包，不写入 develop 记录', async t => {
+  const state = fixture(t, pr('ios-fix/pr42_7.0.0_94', 'release', true));
+  state.tag = `refs/tags/ios-fix-pr-43-${version}-94`;
+  state.rejected = rejectedVersion();
+  const fix = { sha: state.sha, tag: `ios-fix-pr-43-${version}-94`, versionId: 'store', buildId: 'old', version, appId: 'app' };
+  await assert.rejects(archiveFix({ ...fix, buildId: 'other' }), /停止补发/);
+  assert.deepEqual(state.writes, []);
+  await archiveFix(fix);
+  assert.deepEqual(state.writes, ['/v1/ciBuildRuns']);
+  const output = readFileSync(process.env.GITHUB_OUTPUT, 'utf8');
+  assert.equal(JSON.parse(output.slice('candidate='.length)).sourceSha, fix.sha);
+  assert.equal(existsSync(state.daily), false);
+});
+
+test('仅替换原被拒条目并重新提交，不触碰混有其他项目的审核记录', async t => {
+  const state = fixture(t, pr('ios-fix/pr42_7.0.0_94', 'release', true));
+  const app = { id: 'app', attributes: { primaryLocale: 'zh-Hans' } };
+  const retry = (original = 'old') => resubmitFix(rejectedVersion(), app, '文案', { buildId: 'build' }, { buildId: original });
+  await assert.rejects(retry('unknown'), /已变化/);
+  state.extraItem = true;
+  await assert.rejects(retry(), /其他项目/);
+  assert.deepEqual(state.writes, []);
+  state.extraItem = false;
+  await retry();
+  assert.deepEqual(state.writes, [
+    '/v1/appStoreVersions/store/relationships/build', '/v1/reviewSubmissionItems/item', '/v1/reviewSubmissions/submission',
+  ]);
+});

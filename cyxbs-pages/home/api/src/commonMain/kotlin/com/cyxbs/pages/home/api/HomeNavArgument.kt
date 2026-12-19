@@ -19,9 +19,9 @@ data class HomeNavArgument(
   @Transient val courseOpenId: Long? = null,
 ) : AppNavArgument {
 
-  private companion object {
+  companion object {
     /** navigate 在 UI 线程消费外部 URL，单调序号用于区分重复点击相同的静态小组件链接。 */
-    var nextCourseOpenId = 0L
+    private var nextCourseOpenId = 0L
   }
 
   /**

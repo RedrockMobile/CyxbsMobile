@@ -5230,6 +5230,7 @@
 			buildConfigurationList = 1476CA312AFCD1C100635848 /* Build configuration list for PBXNativeTarget "CyxbsWidgetExtension" */;
 			buildPhases = (
 				BF95850F95C3649A0F1C132D /* [CP] Check Pods Manifest.lock */,
+				E7A200000000000000000004 /* Generate Versioned Info.plist */,
 				1476CA162AFCD1C000635848 /* Sources */,
 				1476CA172AFCD1C000635848 /* Frameworks */,
 				1476CA182AFCD1C000635848 /* Resources */,
@@ -5249,6 +5250,7 @@
 			buildConfigurationList = 1A9B7693235F50A900725937 /* Build configuration list for PBXNativeTarget "CyxbsMobile2019_iOS" */;
 			buildPhases = (
 				D20A96DC9B125C7C260E5CA0 /* [CP] Check Pods Manifest.lock */,
+				E7A200000000000000000005 /* Generate Versioned Info.plist */,
 				77621B9C2EAFAF15001AC358 /* Compile Compose Multiplatform */,
 				1A9B7663235F50A600725937 /* Sources */,
 				1A9B7664235F50A600725937 /* Frameworks */,
@@ -5541,6 +5543,42 @@
 			shellPath = /bin/sh;
 			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
+		};
+		E7A200000000000000000004 /* Generate Versioned Info.plist */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/../../../.github/scripts/release/version.py",
+				"$(SRCROOT)/../../../gradle.properties",
+				"$(SRCROOT)/CyxbsWidget/Info.plist",
+			);
+			name = "Generate Versioned Info.plist";
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/CyxbsInfo.plist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# 版本或模板变化后重新生成当前 target 的 plist，交给 Xcode 展开构建号并签名。\n/usr/bin/python3 -B \"$SCRIPT_INPUT_FILE_0\" ios --properties \"$SCRIPT_INPUT_FILE_1\" --plist \"$SCRIPT_INPUT_FILE_2\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+		E7A200000000000000000005 /* Generate Versioned Info.plist */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/../../../.github/scripts/release/version.py",
+				"$(SRCROOT)/../../../gradle.properties",
+				"$(SRCROOT)/CyxbsMobile2019_iOS/Info.plist",
+			);
+			name = "Generate Versioned Info.plist";
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/CyxbsInfo.plist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# 版本或模板变化后重新生成当前 target 的 plist，交给 Xcode 展开构建号并签名。\n/usr/bin/python3 -B \"$SCRIPT_INPUT_FILE_0\" ios --properties \"$SCRIPT_INPUT_FILE_1\" --plist \"$SCRIPT_INPUT_FILE_2\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -6083,10 +6121,8 @@
 				DEVELOPMENT_TEAM = 3M9757C25S;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = CyxbsWidget/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = CyxbsWidget;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2023 Redrock. All rights reserved.";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/CyxbsInfo.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -6094,7 +6130,6 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 7.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mredrock.cyxbs.CyxbsWidget3M975;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -6123,10 +6158,8 @@
 				DEVELOPMENT_TEAM = 3M9757C25S;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = CyxbsWidget/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = CyxbsWidget;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2023 Redrock. All rights reserved.";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/CyxbsInfo.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -6134,7 +6167,6 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 7.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mredrock.cyxbs.CyxbsWidget3M975;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -6307,13 +6339,12 @@
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = "$(SRCROOT)/CyxbsMobile2019_iOS/PrefixHeader.pch";
 				HEADER_SEARCH_PATHS = "$(inherited)";
-				INFOPLIST_FILE = CyxbsMobile2019_iOS/Info.plist;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/CyxbsInfo.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 7.0.0;
 				OTHER_LDFLAGS = "$(inherited)";
 				OTHER_SWIFT_FLAGS = "$(inherited) -D DEBUG";
 				PRODUCT_BUNDLE_IDENTIFIER = com.mredrock.cyxbs;
@@ -6390,13 +6421,12 @@
 					"\"${PODS_ROOT}/Headers/Public/UMCShare\"",
 					"\"${PODS_ROOT}/Bugly\"",
 				);
-				INFOPLIST_FILE = CyxbsMobile2019_iOS/Info.plist;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/CyxbsInfo.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 7.0.0;
 				OTHER_LDFLAGS = "$(inherited)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.mredrock.cyxbs;
 				PRODUCT_NAME = "掌上重邮";
