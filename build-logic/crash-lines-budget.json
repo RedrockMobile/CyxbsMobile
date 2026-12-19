@@ -1,0 +1,10 @@
+{
+  "_comment": "Android 和 iOS 的崩溃源码行号表，用于在混淆后能快速还原出崩溃堆栈，便于线上用户截图反馈崩溃。maxBytes 是压缩后的字节上限。超限时按 priority 顺序尝试保留整个模块，子模块继承优先级。未列出的模块排在其后，有空间时照常收录。",
+  "maxBytes": 1048576,
+  "priority": [
+    "cyxbs-pages/course",
+    "cyxbs-pages/login",
+    "cyxbs-pages/home",
+    "cyxbs-pages/schedule"
+  ]
+}

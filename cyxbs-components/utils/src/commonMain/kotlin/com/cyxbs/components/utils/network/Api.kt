@@ -1,6 +1,7 @@
 package com.cyxbs.components.utils.network
 
 import com.cyxbs.components.config.isDebug
+import com.cyxbs.components.config.service.implOrNull
 
 /**
  * ...
@@ -23,6 +24,11 @@ const val BASE_THUMBNAIL_IMG_URL = BASE_NORMAL_IMG_URL + "thumbnail/"
 
 const val BASE_NORMAL_BACKUP_GET = "https://be-prod.redrock.team/cloud-manager/check"
 
-//获取baseUrl的方法
-fun getBaseUrl() = if (isDebug()) END_POINT_REDROCK_DEV else END_POINT_REDROCK_PROD
-//fun getBaseUrl() = END_POINT_REDROCK_PROD
+/** 返回 Ktor 和 Retrofit 共用的接口地址，测试进程可切换到本机临时后端。 */
+fun getBaseUrl() = MockTestEndpoint::class.implOrNull()?.baseUrl
+  ?: if (isDebug()) END_POINT_REDROCK_DEV else END_POINT_REDROCK_PROD
+
+/** 平台测试进程通过此服务将外部传入的接口地址交给网络层。 */
+internal interface MockTestEndpoint {
+  val baseUrl: String?
+}

@@ -5257,6 +5257,7 @@
 				1A9B7665235F50A600725937 /* Resources */,
 				1476CA2E2AFCD1C100635848 /* Embed Foundation Extensions */,
 				4AABE1C961F30E7095829135 /* [CP] Embed Pods Frameworks */,
+				E7A200000000000000000003 /* Generate Crash Source Lines */,
 			);
 			buildRules = (
 			);
@@ -5458,7 +5459,26 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ \"YES\" = \"$OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED\" ]; then\n  echo \"Skipping Gradle build task invocation due to OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED environment variable set to \\\"YES\\\"\"\n  exit 0\nfi\nset -e\nif [ \"${CI_XCODE_CLOUD:-}\" = \"TRUE\" ]; then\n  . \"$SRCROOT/ci_scripts/xcode_cloud_environment.sh\"\nfi\ncd \"$SRCROOT/../../..\"\n./gradlew :cyxbs-applications:multiplatform:embedAndSignAppleFrameworkForXcode :cyxbs-applications:multiplatform:syncComposeResourcesForIos";
+			shellScript = "if [ \"YES\" = \"$OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED\" ]; then\n  echo \"Skipping Gradle build task invocation due to OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED environment variable set to \\\"YES\\\"\"\n  exit 0\nfi\nset -e\nif [ \"${CI_XCODE_CLOUD:-}\" = \"TRUE\" ]; then\n  . \"$SRCROOT/ci_scripts/xcode_cloud_environment.sh\"\nfi\ncd \"$SRCROOT/../../..\"\n# GitHub 模拟器构建记录任务耗时和缓存诊断，本地与 Cloud 沿用原参数。\n./gradlew :cyxbs-applications:multiplatform:embedAndSignAppleFrameworkForXcode :cyxbs-applications:multiplatform:syncComposeResourcesForIos ${CYXBS_GRADLE_PROFILE:+--profile --info}";
+		};
+		E7A200000000000000000003 /* Generate Crash Source Lines */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
+				"$(SRCROOT)/../../../build-logic/ios-crash-symbols/generate.py",
+				"$(SRCROOT)/../../../build-logic/crash-lines-budget.json",
+				"$(DWARF_DSYM_FOLDER_PATH)/$(DWARF_DSYM_FILE_NAME)/Contents/Resources/DWARF/$(EXECUTABLE_NAME)",
+			);
+			name = "Generate Crash Source Lines";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/cyxbs-crash-lines.bin",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n[ \"$PLATFORM_NAME\" = iphoneos ] || exit 0\nroot=\"$SRCROOT/../../..\"\ndwarf=\"$DWARF_DSYM_FOLDER_PATH/$DWARF_DSYM_FILE_NAME/Contents/Resources/DWARF/$EXECUTABLE_NAME\"\n# 启用 Debug Dylib 时，静态链接的 Kotlin 代码与 Swift 业务代码都位于该动态库。\nif [ \"${ENABLE_DEBUG_DYLIB:-NO}\" = YES ] && [ -n \"${EXECUTABLE_DEBUG_DYLIB_PATH:-}\" ]; then\n  dwarf=\"${dwarf%/*}/${EXECUTABLE_DEBUG_DYLIB_PATH##*/}\"\nfi\n/usr/bin/python3 \"$root/build-logic/ios-crash-symbols/generate.py\" --dwarf \"$dwarf\" --root \"$root\" --output \"$SCRIPT_OUTPUT_FILE_0\"\n";
 		};
 		BF95850F95C3649A0F1C132D /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -6132,6 +6152,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				"ARCHS[sdk=iphonesimulator*]" = arm64;
 				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
@@ -6196,6 +6217,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				"ARCHS[sdk=iphonesimulator*]" = arm64;
 				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
@@ -6256,6 +6278,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = BBD6D6815FF2D7891EB58CCF /* Pods-CyxbsMobile2019_iOS.debug.xcconfig */;
 			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = "CyxbsMobile2019_iOS/掌上重邮.entitlements";
@@ -6317,6 +6340,8 @@
 				CODE_SIGN_ENTITLEMENTS = "CyxbsMobile2019_iOS/掌上重邮.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3;
+				/* 正式包启用符号剥离，源码行号表继续从单独生成的 dSYM 读取。 */
+				DEPLOYMENT_POSTPROCESSING = YES;
 				DEVELOPMENT_TEAM = 3M9757C25S;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				EXCLUDED_ARCHS = "";
@@ -6378,6 +6403,10 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.mredrock.cyxbs;
 				PRODUCT_NAME = "掌上重邮";
 				PROVISIONING_PROFILE_SPECIFIER = "";
+				/* 只剥离主程序的本地符号，保留原生接口使用的导出符号。 */
+				STRIP_INSTALLED_PRODUCT = YES;
+				STRIP_STYLE = "non-global";
+				STRIP_SWIFT_SYMBOLS = NO;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;

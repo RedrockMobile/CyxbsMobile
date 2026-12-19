@@ -69,6 +69,8 @@ if (Multiplatform.enableDesktop(project)) {
         release {
           proguard {
             isEnabled.set(true)
+            // ProGuard 7.7 优化 Compose UI 时会生成 JVM 无法加载的局部变量表，桌面包保留代码裁剪。
+            optimize.set(false)
             configurationFiles.from(rootDir.resolve("build-logic")
               .resolve("manager")
               .resolve("proguard-rules.pro"))

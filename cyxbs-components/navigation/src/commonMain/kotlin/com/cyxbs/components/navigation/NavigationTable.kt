@@ -70,6 +70,9 @@ const val NAV_COURSE_FIND = "course/find"
 // 公告弹窗
 const val NAV_DIALOG_NOTICE = "dialog/notice"
 
+// 崩溃报告弹窗
+const val NAV_DIALOG_CRASH = "dialog/crash"
+
 // 地图
 const val NAV_MAP = "map"
 

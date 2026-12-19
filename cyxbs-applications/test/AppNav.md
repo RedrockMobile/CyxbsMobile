@@ -78,6 +78,15 @@ object fields:
 
 ## :cyxbs-components:base
 
+### dialog/crash
+
+- entry: `com.cyxbs.components.base.crash.CrashDialogNavEntry`
+- argument: `com.cyxbs.components.base.crash.CrashDialogNavArgument`
+
+```text
+deeplink: cyxbs://dialog/crash?report={String}
+```
+
 ### webview
 
 - entry: `com.cyxbs.components.base.webview.WebViewNavEntry`

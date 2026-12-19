@@ -17,7 +17,9 @@ extension APIConfig {
     private static let ipToHostSemaphore = DispatchSemaphore(value: 1)
     
     func api(_ api: String) -> String {
-        
+        // 直接使用测试后端的地址，保留原 API 路径和参数。
+        if let mockTestBaseURL { return mockTestBaseURL + api }
+
         // IP 直连
         let host = environment.host
         if let ip = AliyunConfig.ip(byHost: host) {

@@ -8,6 +8,8 @@ build
 !**/src/**/build
 release
 !**/src/**/release
+!/.github/scripts/release/
+/.github/scripts/**/__pycache__/
 
 /captures
 .externalNativeBuild
@@ -36,9 +38,5 @@ captures
 !*.xcworkspace/contents.xcworkspacedata
 **/xcshareddata/WorkspaceSettings.xcsettings
 node_modules/
-
-# 暂时不忽略 xcode.xml，解决无法选择指定 iosApp 打包的问题
-# https://youtrack.jetbrains.com/issue/KMT-1298/Support-multiple-iosApp-target-in-the-same-project
-!/.idea/xcode.xml
 
 *.local.json

@@ -3,10 +3,11 @@ import androidx.compose.ui.window.ComposeUIViewController
 import com.cyxbs.components.account.api.AccountState
 import com.cyxbs.components.account.api.IAccountEditService
 import com.cyxbs.components.account.api.IAccountService
-import com.cyxbs.components.config.ConfigApplicationInfo
+import com.cyxbs.components.base.crash.installIOSComposeEffectHook
 import com.cyxbs.components.config.compose.theme.AppTheme
 import com.cyxbs.components.config.compose.theme.IOSNavigationBarInsets
 import com.cyxbs.components.config.init.InitialManager
+import com.cyxbs.components.config.initDebugMode
 import com.cyxbs.components.config.service.impl
 import com.cyxbs.components.config.time.toMinuteTimeDate
 import com.cyxbs.components.init.appCoroutineScope
@@ -41,21 +42,31 @@ import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import platform.UIKit.UIOpenURLContext
+import platform.UIKit.UIRectEdgeAll
+import platform.UIKit.UIScene
+import platform.UIKit.UISceneConnectionOptions
 import platform.UIKit.UIViewController
+import platform.UIKit.UIWindow
+import platform.UIKit.UIWindowScene
 import kotlin.time.Instant
 
-/** 系统 URL 可能早于首帧到达；先排队，等 CMP 导航栈完成 Composition 后再消费。 */
-private val externalNavigationRequests = Channel<AppNavArgument>(capacity = 8)
+/** 原生转入的 URL 和上次崩溃报告可能早于首帧，等 AppNavDisplay 建立导航栈后依次打开。 */
+private val externalNavigationRequests = Channel<() -> Unit>(capacity = 8)
+
+/** 将外部导航排队交给 Compose 主页面，返回队列是否接收本次请求。 */
+internal fun enqueueIOSNavigation(navigate: () -> Unit): Boolean {
+  return externalNavigationRequests.trySend(navigate).isSuccess
+}
 
 /**
- * .
+ * 由 AppDelegate 启动共享模块，先从 [impl] 读取 Swift 宿主的调试模式，再注册服务。
  *
  * @author 985892345
  * @date 2025/2/23
  */
-
-// 在 iOS 项目 AppDelegate#application 调用
 fun doInitApp(impl: IOSKmpInterface) {
+  initDebugMode(impl.isDebug())
   IOSKmpInterfaceLink.impl = impl
   initProvider()
   InitialManager.init(isMainProcess = true)
@@ -83,33 +94,67 @@ fun doInitApp(impl: IOSKmpInterface) {
   }
 }
 
-fun MainViewController(): UIViewController {
-  return ComposeUIViewController {
-    IOSNavigationBarInsets {
-      AppTheme {
-        AppNavDisplay()
-        LaunchedEffect(Unit) {
-          for (argument in externalNavigationRequests) {
-            argument.navigate()
+/** 管理一个 UIKit Scene 的窗口与外部导航，由 Swift 的 SceneDelegate 在主线程转发生命周期回调。 */
+class IOSScene {
+  /** 持有当前窗口，也供 UIKit 通过 SceneDelegate 的 window 属性访问。 */
+  var window: UIWindow? = null
+
+  /**
+   * 将 Compose 主页装到 [scene]，然后依次处理冷启动链接和上次的崩溃报告。
+   * [wrapRootController] 保留原生返回手势与页面跳转，[showPendingCrashReport] 由原生侧读写报告文件。
+   */
+  fun connect(
+    scene: UIScene,
+    options: UISceneConnectionOptions,
+    wrapRootController: (UIViewController) -> UIViewController,
+    showPendingCrashReport: () -> Unit,
+  ) {
+    val windowScene = scene as? UIWindowScene ?: return
+    val rootController = createMainViewController().apply {
+      edgesForExtendedLayout = UIRectEdgeAll
+      extendedLayoutIncludesOpaqueBars = true
+    }
+    val navigationController = wrapRootController(rootController)
+    val composeWindow = UIWindow(windowScene = windowScene)
+    window = composeWindow
+    installIOSComposeEffectHook(composeWindow) // 使用特殊手段给 iOS Compose 设置上异常兜底
+    composeWindow.rootViewController = navigationController
+    composeWindow.makeKeyAndVisible()
+
+    openExternalAppUrls(options.URLContexts)
+    showPendingCrashReport()
+  }
+
+  /** 创建供 connect 挂载的 Compose 主页控制器。 */
+  private fun createMainViewController(): UIViewController {
+    return ComposeUIViewController {
+      IOSNavigationBarInsets {
+        AppTheme {
+          AppNavDisplay()
+          LaunchedEffect(Unit) {
+            for (navigate in externalNavigationRequests) {
+              navigate()
+            }
           }
-        }
-        AppSnackbarCompose()
-        if (!IOSKmpInterfaceLink.enableUsePlatformToast()) {
-          PlatformToastCompose()
+          AppSnackbarCompose()
+          if (!IOSKmpInterfaceLink.enableUsePlatformToast()) {
+            PlatformToastCompose()
+          }
         }
       }
     }
   }
-}
 
-/**
- * iOS SceneDelegate 收到系统 URL 时调用；返回 false 表示协议不属于已注册 CMP 页面。
- *
- * 只排队导航参数，不直接操作尚未创建的 Compose 导航栈；各页面自行处理重复打开语义。
- */
-fun openExternalAppUrl(url: String): Boolean {
-  val argument = AppNavArgument.decodeFromUrl(url) ?: return false
-  return externalNavigationRequests.trySend(argument).isSuccess
+  /** 冷启动和运行中的系统 URL 共用此入口，一次最多将一个可识别的链接加入导航队列。 */
+  fun openExternalAppUrls(contexts: Set<*>?) {
+    // 真机上 UIKit 无启动链接时可能返回 nil，进入 Kotlin 后先判空再遍历。
+    if (contexts == null) return
+    for (context in contexts) {
+      val url = (context as? UIOpenURLContext)?.URL?.absoluteString ?: continue
+      val argument = AppNavArgument.decodeFromUrl(url) ?: continue
+      if (enqueueIOSNavigation(argument::navigate)) return
+    }
+  }
 }
 
 fun onLogout() {
@@ -250,7 +295,6 @@ interface IOSKmpInterface {
 }
 
 @ImplProvider(IOSToast::class)
-@ImplProvider(ConfigApplicationInfo::class)
 @ImplProvider(DiscoverFunctionsIosPlatform::class)
 @ImplProvider(DiscoverIosPlatform::class)
 @ImplProvider(FairgroundIosPlatform::class)
@@ -259,7 +303,6 @@ interface IOSKmpInterface {
 @ImplProvider(LoginIosPlatform::class)
 internal object IOSKmpInterfaceLink :
   IOSToast,
-  ConfigApplicationInfo,
   DiscoverFunctionsIosPlatform,
   DiscoverIosPlatform,
   FairgroundIosPlatform,
@@ -268,10 +311,6 @@ internal object IOSKmpInterfaceLink :
   LoginIosPlatform {
 
   lateinit var impl: IOSKmpInterface
-
-  override fun isDebug(): Boolean {
-    return impl.isDebug()
-  }
 
   override fun enableUsePlatformToast(): Boolean {
     return impl.enableUsePlatformToast()

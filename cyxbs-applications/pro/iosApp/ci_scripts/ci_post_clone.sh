@@ -13,19 +13,8 @@ command -v pod >/dev/null 2>&1 || brew install cocoapods
 . "$CI_SCRIPTS_DIR/xcode_cloud_environment.sh"
 
 java -version
-pod --version
-cd "$IOS_APP_DIR"
-# Never patch Bugly into a simulator binary in a distribution build.
-pod_attempt=1
-until IS_SIMULATOR=0 pod install --deployment; do
-  if [ "$pod_attempt" -ge 3 ]; then
-    echo 'error: CocoaPods installation failed after 3 attempts.' >&2
-    exit 1
-  fi
-  pod_attempt=$((pod_attempt + 1))
-  echo "CocoaPods download failed; retrying locked dependencies (attempt $pod_attempt/3)."
-  sleep 10
-done
+# Cloud 只做真机归档，模拟器依赖由 GitHub 的 iOS 测试任务安装。
+IS_SIMULATOR=0 sh "$CI_SCRIPTS_DIR/install_pods.sh"
 
 cd "$REPOSITORY_DIR"
 # Download and check the repository's Gradle wrapper before xcodebuild starts.
