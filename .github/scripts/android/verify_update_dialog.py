@@ -123,8 +123,8 @@ def tap_node(node: ET.Element) -> None:
     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
-def dismiss_page_size_warning(root: ET.Element) -> bool:
-    """只点击 Android 16 KB 兼容弹窗的“不再提示”，点击后通知调用方重新读取界面。"""
+def dismiss_page_size_warning(root: ET.Element, attempt: int) -> bool:
+    """匹配 16 KB 系统弹窗并点击“不再提示”。attempt 用于记录点击次数，返回 True 仅表示已发出点击。"""
     nodes = {node.get("resource-id"): node for node in root.iter("node") if node.get("package") == "android"}
     title = nodes.get("android:id/alertTitle")
     message = nodes.get("android:id/message")
@@ -135,9 +135,12 @@ def dismiss_page_size_warning(root: ET.Element) -> bool:
         return False
 
     tap_node(button)
-    # 保留系统逐库诊断，避免把 Unknown error 也当成已确认的对齐问题。
-    print("::warning::Android 提示 APK 未完全适配 16 KB，将在兼容模式下继续测试。具体库见下方日志。")
-    print(message.get("text"))
+    # 首次保留系统逐库诊断，重试时避免重复发送 GitHub Actions 警告。
+    if attempt == 1:
+        print("::warning::Android 提示 APK 未完全适配 16 KB，将在兼容模式下继续测试。具体库见下方日志。")
+        print(message.get("text"))
+    else:
+        print(f"16 KB 兼容弹窗仍在，第 {attempt} 次点击“不再提示”")
     return True
 
 
@@ -262,7 +265,7 @@ def verify(apk: Path, require_16kb: bool = False) -> None:
     deadline = time.monotonic() + 30
     observed: set[str] = set()
     update_requested = False
-    warning_dismissed = False
+    warning_attempts = 0
     while time.monotonic() < deadline:
         try:
             adb("shell", "uiautomator", "dump", DUMP_PATH, timeout=15)
@@ -271,12 +274,11 @@ def verify(apk: Path, require_16kb: bool = False) -> None:
             # 冷启动期间窗口树可能暂时不可用，继续等待最终界面。
             time.sleep(1)
             continue
-        # 冷启动时最多点一次，等新窗口出现后再判断应用是否就绪。
-        if require_16kb and not update_requested and not warning_dismissed:
-            warning_dismissed = dismiss_page_size_warning(root)
-            if warning_dismissed:
-                time.sleep(1)
-                continue
+        # 冷启动时点击可能未生效。每轮重新确认弹窗再点击，沿用原来的启动超时。
+        if require_16kb and not update_requested and dismiss_page_size_warning(root, warning_attempts + 1):
+            warning_attempts += 1
+            time.sleep(1)
+            continue
         observed = visible_texts(root)
         if not update_requested:
             if observed:
