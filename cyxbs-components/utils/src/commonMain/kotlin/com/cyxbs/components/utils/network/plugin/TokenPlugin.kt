@@ -13,9 +13,10 @@ import io.ktor.client.plugins.api.Send
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.bearerAuth
-import io.ktor.client.request.host
 import io.ktor.client.statement.HttpResponsePipeline
 import io.ktor.http.HttpHeaders
+import io.ktor.http.Url
+import io.ktor.http.encodedPath
 import io.ktor.util.AttributeKey
 
 /**
@@ -48,13 +49,15 @@ private data class AccountRequestSource(val origin: String, val session: Account
 private val AccountRequestSourceKey = AttributeKey<AccountRequestSource>("AccountRequestSource")
 
 /**
- * 切换至已由 BackupPlugin 确认的备用 host，并同步默认认证来源。
+ * 将网校请求切换至指定服务地址，保留请求参数和原账户，按新域名及端口更新认证来源。
  *
- * 只更新来源，保留首次账户 session；没有安装 TokenPlugin 的请求只修改 host。
+ * [path] 已包含需要的服务前缀，切回主站时传入原始路径。仅容灾切换可更新认证来源，
  * 普通 HTTP 重定向不能调用此入口，避免将任意跳转域名视为可信备用服务。
  */
-internal fun HttpRequestBuilder.switchToBackupHost(backupHost: String) {
-  host = backupHost
+internal fun HttpRequestBuilder.switchServiceAddress(address: Url, path: String) {
+  url.host = address.host
+  url.port = address.specifiedPort
+  url.encodedPath = path
   val source = attributes.getOrNull(AccountRequestSourceKey) ?: return
   attributes.put(AccountRequestSourceKey, source.copy(origin = accountAuthenticationOrigin()))
 }

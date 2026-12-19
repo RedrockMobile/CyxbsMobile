@@ -1,22 +1,13 @@
 package com.cyxbs.components.utils.network
 
 import io.ktor.client.network.sockets.ConnectTimeoutException
-import io.ktor.client.network.sockets.SocketTimeoutException
-import io.ktor.client.plugins.HttpRequestTimeoutException
-import kotlinx.coroutines.CancellationException
 
 /**
- * 判断是否适合尝试备用域名，Ktor 与旧版 OkHttp 共用此规则。
- *
- * 仅接受超时、域名解析和连接建立失败；不沿 cause 查找，避免把认证、业务或取消异常
- * 内部的网络原因当成原接口故障。连接重置、证书失败和普通 IOException 不在名单内。
- * 超时可能发生在服务端已处理请求之后，调用方仍需保证写接口的幂等性。
+ * 仅在解析域名或建立连接失败时尝试备用地址。读写及请求总超时时，服务端可能已经处理了请求，
+ * 不能自动重发。只检查引擎直接抛出的异常，避免误判认证失败和协程取消。
  */
-internal fun Throwable.shouldTryBackup(): Boolean = when (this) {
-  is CancellationException -> false
-  is ConnectTimeoutException, is HttpRequestTimeoutException, is SocketTimeoutException -> true
-  else -> isPlatformConnectionFailure()
-}
+internal fun Throwable.shouldTryBackup(): Boolean =
+  this is ConnectTimeoutException || isPlatformConnectionFailure()
 
-/** 识别当前引擎提供的 DNS 与连接建立失败；无法明确分类的平台返回 false。 */
+/** 识别平台能明确区分的 DNS 和连接建立错误。 */
 internal expect fun Throwable.isPlatformConnectionFailure(): Boolean

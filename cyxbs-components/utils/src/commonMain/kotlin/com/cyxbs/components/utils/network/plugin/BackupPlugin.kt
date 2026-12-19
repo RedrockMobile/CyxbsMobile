@@ -7,11 +7,15 @@ import com.cyxbs.components.utils.network.HttpClientNoToken
 import com.cyxbs.components.utils.network.getBaseUrl
 import com.cyxbs.components.utils.network.shouldTryBackup
 import io.ktor.client.call.body
+import io.ktor.client.plugins.api.ClientPlugin
 import io.ktor.client.plugins.api.Send
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.request.get
-import io.ktor.client.request.host
 import io.ktor.http.Url
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,96 +23,133 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.concurrent.Volatile
 
-/**
- * 仅对网校正式域名的指定网络故障尝试一次备用域名，成功后沿用到本次应用退出。
- * 保留原请求的协议、路径和参数；开发环境及第三方接口不进行容灾。
- *
- * @author 985892345
- * @date 2025/1/19
- */
-internal val BackupPlugin = createClientPlugin(
-  "BackupPlugin",
-) {
-  on(Send) { request ->
-    val baseUrl = getBaseUrl()
-    if (baseUrl != END_POINT_REDROCK_PROD || request.host != Url(baseUrl).host) {
-      return@on proceed(request)
-    }
-    var backupUrl = BackupUrl.get()
-    if (backupUrl != null) {
-      // 如果已经处于 backup，则直接使用 backupUrl
-      request.switchToBackupHost(backupUrl)
-      return@on proceed(request)
-    }
+/** 两个 Ktor 客户端共用进程内的备用地址，配置请求本身不带账户凭据。 */
+internal val BackupPlugin = createBackupPlugin(appCoroutineScope) {
+  HttpClientNoToken.get(BASE_NORMAL_BACKUP_GET).body<BackupUrlStatus>().baseUrl
+}
 
-    try {
-      // 第一次正常请求
-      return@on proceed(request)
-    } catch (e: Exception) {
-      if (e.shouldTryBackup()) {
-        // 只在白名单故障下尝试一次；替换 host，保留业务接口路径及查询参数。
-        backupUrl = BackupUrl.request()
-        if (backupUrl != null) {
-          request.switchToBackupHost(backupUrl)
-          val call = proceed(request)
-          BackupUrl.enterBackup() // 在 proceed 成功后才记录 backupUrl，后续所有请求都进行切换
-          return@on call
+/** 未启用应急服务时，后端可省略 base_url 或返回 null。 */
+@Serializable
+private data class BackupUrlStatus(@SerialName("base_url") val baseUrl: String? = null)
+
+/**
+ * 只在正式服务解析域名或建立连接失败时切换一次。配置任务归 [scope] 所有，取消单个请求不影响其他等待者。
+ * [baseUrl] 按请求读取以排除开发和模拟环境，[loadAddress] 在发生故障前不会执行。
+ */
+internal fun createBackupPlugin(
+  scope: CoroutineScope,
+  baseUrl: () -> String = ::getBaseUrl,
+  loadAddress: suspend () -> String?,
+): ClientPlugin<Unit> {
+  // 插件安装到多个客户端时也只创建一份状态，登录、刷新和业务接口共用。
+  val state = BackupState(scope, loadAddress)
+  val production = Url(END_POINT_REDROCK_PROD)
+  return createClientPlugin("BackupPlugin") {
+    on(Send) { request ->
+      val primary = request.url.build()
+      if (baseUrl() != END_POINT_REDROCK_PROD || primary.protocol != production.protocol ||
+        primary.host != production.host || primary.port != production.port
+      ) return@on proceed(request)
+
+      val cached = state.current
+      if (cached != null) request.switchServiceAddress(cached, cached.withPath(primary))
+      try {
+        return@on proceed(request)
+      } catch (failure: Exception) {
+        if (!failure.shouldTryBackup()) throw failure
+        if (cached != null) {
+          // 清除失效的应急地址，恢复原始端口和路径，本次请求不再查询配置。
+          state.clear(cached)
+          request.switchServiceAddress(primary, primary.encodedPath)
+          return@on proceed(request)
         }
+        val backup = state.lookup() ?: throw failure
+        request.switchServiceAddress(backup, backup.withPath(primary))
+        val call = proceed(request)
+        // Ktor 在 Send 返回后才校验 HTTP 状态，不能让一次 404 或 502 锁定全进程。
+        if (call.response.status.isSuccess()) state.activate(backup)
+        return@on call
       }
-      throw e
     }
   }
 }
 
-private object BackupUrl {
-
-  /**
-   * 如果当前处于 backup 状态，则返回 backupUrl
-   */
-  fun get(): String? {
-    return backupUrl
-  }
-
-  /**
-   * 请求 backupUrl
-   */
-  suspend fun request(): String? {
-    return backupUrlDeferred.await()
-  }
-
-  /**
-   * 进入 backup 状态，进入后 [get] 将返回 backupUrl
-   * 支持重复的多次调用
-   */
-  suspend fun enterBackup() {
-    if (backupUrl == null) {
-      mutex.withLock { // 双检锁
-        if (backupUrl == null) {
-          backupUrl = backupUrlDeferred.await()
-          if (backupUrl != null) {
-            // todo 保存进磁盘，2小时内有效
-          }
-        }
-      }
-    }
-  }
-
+/** 共享并发中的配置请求，只有业务请求成功后才保留地址，不持久化到磁盘。 */
+private class BackupState(
+  private val scope: CoroutineScope,
+  private val loadAddress: suspend () -> String?,
+) {
   private val mutex = Mutex()
+  private var pending: Deferred<Url?>? = null
 
   @Volatile
-  private var backupUrl: String? = null
+  var current: Url? = null
+    private set
 
-  private val backupUrlDeferred = appCoroutineScope.async {
-    try {
-      // 这里使用单独的 HttpClient
-      val address = HttpClientNoToken.get(BASE_NORMAL_BACKUP_GET).body<BackupUrlStatus>().baseUrl
-      // 兼容旧接口返回纯域名及完整 URL，运行态统一只保存 host。
-      Url(if ("://" in address) address else "https://$address").host
-    } catch (e: Exception) {
-      return@async null
+  /** 锁只保护任务选择，网络等待在锁外完成；查询失败后下一次连接故障可重新查询。 */
+  suspend fun lookup(): Url? {
+    val task = mutex.withLock {
+      current?.let { return it }
+      pending?.takeUnless { it.isCompleted } ?: scope.async {
+        try {
+          parseBackupAddress(loadAddress())
+        } catch (e: CancellationException) {
+          throw e
+        } catch (_: Exception) {
+          // 配置接口不可达或响应无法解析，保留原业务请求的连接异常。
+          null
+        }
+      }.also { pending = it }
     }
+    return task.await()
   }
 
-  @Serializable
-  private data class BackupUrlStatus(@SerialName("base_url") val baseUrl: String)
+  /** 并发切换时保留最先成功的地址，直到该地址失效或进程退出。 */
+  suspend fun activate(address: Url) = mutex.withLock {
+    if (current == null) current = address
+  }
+
+  /** 迟到的旧请求不能清除新一轮已启用的备用地址。 */
+  suspend fun clear(address: Url) = mutex.withLock {
+    if (current === address) current = null
+  }
+}
+
+/** 只拼接一次服务前缀，保留业务路径的编码、末尾斜杠及原请求上的查询参数。 */
+private fun Url.withPath(original: Url): String =
+  encodedPath.trimEnd('/') + "/" + original.encodedPath.trimStart('/')
+
+/**
+ * 将配置接口下发的 `base_url` 解析为备用服务的 HTTPS 基础地址。
+ *
+ * 支持以下写法，主机、端口和路径前缀可以组合使用。
+ * - 域名可直接写成 `backup.example.com`，也可写成 `//backup.example.com` 或 `https://backup.example.com`。
+ * - IPv4 可直接带端口，如 `192.0.2.10:8443`。IPv6 地址要用方括号包住，如 `[2001:db8::10]:8443`。
+ * - 协议前缀不区分大小写。`http://` 也会转成 HTTPS。端口由 Ktor 解析，默认使用 443。
+ *   例如 `http://backup.example.com:8080` 要求服务端在 8080 端口提供 HTTPS。
+ * - 路径可包含多级前缀，末尾的斜杠可省略。只填写各接口共用的前缀，业务路径由 [withPath] 追加。
+ *
+ * 例如，配置为 `https://192.0.2.10:8443/app/v2/` 时，原课表请求 `/magipoke-jwzx/kebiao?week=3`
+ * 会发往 `https://192.0.2.10:8443/app/v2/magipoke-jwzx/kebiao?week=3`。查询参数沿用原请求。
+ *
+ * @param value 后端返回的地址字符串。解析前会去掉首尾空白，地址内部不能包含空白或反斜杠。
+ * @return 解析成功时返回 [Url]。未下发、空白、缺少主机、主机为 `localhost` 或 `null`、
+ * 包含用户凭据、查询参数或片段，以及 Ktor 解析失败时均返回 `null`，
+ * 调用方保留原请求的连接异常。本函数不检查服务能否访问。
+ */
+internal fun parseBackupAddress(value: String?): Url? {
+  val input = value?.trim() ?: return null
+  val address = when {
+    input.startsWith("https://", ignoreCase = true) || input.startsWith("http://", ignoreCase = true) ->
+      input.substringAfter("://")
+    else -> input.removePrefix("//")
+  }
+  // Ktor 可能将缺少主机的地址补成 localhost，先检查配置是否提供了主机。
+  val authority = address.substringBefore('/')
+  if (authority.isBlank() || "://" in address || '@' in authority ||
+    address.any { it.isWhitespace() || it in "?#\\" }
+  ) return null
+  val url = runCatching { Url("https://$address") }.getOrNull() ?: return null
+  if (url.host.equals("localhost", true) || url.host.equals("null", true)) return null
+  return url
 }

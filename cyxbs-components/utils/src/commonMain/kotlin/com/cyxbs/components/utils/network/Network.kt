@@ -76,11 +76,11 @@ fun createHttpClient(
     }
     // 网校备用域名容灾处理，需要在 HttpTimeout 之前
     install(BackupPlugin)
-    // 超时处理 https://ktor.io/docs/client-timeout.html#configure_plugin
-    // 超时会抛出 HttpRequestTimeoutException
+    // 统一设置客户端默认超时，单个请求可按需覆盖。
     install(HttpTimeout) {
       requestTimeoutMillis = 10.seconds.inWholeMilliseconds
-      connectTimeoutMillis = 10.seconds.inWholeMilliseconds
+      // 让引擎先报告连接超时，避免请求总超时先取消请求，导致无法尝试备用地址。
+      connectTimeoutMillis = 8.seconds.inWholeMilliseconds
       socketTimeoutMillis = 10.seconds.inWholeMilliseconds
     }
     // http 状态码处理，3XX 抛出 RedirectResponseException，4XX 抛出 ClientRequestException，5XX 抛出 ServerResponseException
