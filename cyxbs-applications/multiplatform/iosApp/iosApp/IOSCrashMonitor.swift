@@ -10,7 +10,7 @@ enum IOSCrashMonitor {
     /// 在主线程启动时安装一次，提前准备路径以便在异常线程上同步保存。
     static func install() {
         _ = reportURL
-        IOSCrashMonitorKt.installIOSCrashMonitor { report in
+        IOSCrashMonitorKt.installIOSCrashMonitor(reportException: nil) { report in
             writeReport(report)
         }
         previousObjectiveCHandler = NSGetUncaughtExceptionHandler()

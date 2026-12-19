@@ -1,5 +1,6 @@
 package com.cyxbs.components.base.crash
 
+import com.cyxbs.components.init.reportIOSException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import platform.UIKit.UIWindow
@@ -10,7 +11,8 @@ import platform.UIKit.UIWindow
  */
 fun installIOSComposeEffectHook(window: UIWindow) {
   val handler = CoroutineExceptionHandler { _, throwable ->
-    // Effect 在初次 Composition 应用后启动，此时 AppNavDisplay 已建立导航栈。
+    // Effect 异常被监督层接住，不会终止进程。先上报，再保留原来的弹窗。
+    reportIOSException("Compose Effect", throwable)
     CrashDialog.show(throwable)
   }
   val context = ComposeEffectCoroutineContext(Dispatchers.Main, handler)

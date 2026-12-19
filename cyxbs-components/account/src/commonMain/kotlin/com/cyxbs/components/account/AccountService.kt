@@ -14,11 +14,9 @@ import com.cyxbs.components.utils.extensions.toastLong
 import com.cyxbs.pages.login.api.ILoginService
 import com.cyxbs.components.config.sp.AccountSettings
 import com.cyxbs.components.init.appCoroutineScope
-import com.cyxbs.components.utils.extensions.EmptyCoroutineExceptionHandler
 import com.cyxbs.components.utils.extensions.mapState
 import com.g985892345.provider.api.annotation.ImplProvider
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -131,8 +129,9 @@ object AccountService : IAccountService, IAccountEditService {
     ILoginService::class.impl().jumpToLoginPage()
   }
 
-  /** 沿用旧实现的监督作用域，改由对应的 AccountSession 持有。 */
-  private fun createAccountScope(): CoroutineScope = CoroutineScope(
-    SupervisorJob(appCoroutineScope.coroutineContext[Job]) + Dispatchers.Main.immediate + EmptyCoroutineExceptionHandler,
-  )
+  /** 继承应用的调度器和异常处理器，保留独立的监督任务，登出时只取消当前账户的任务。 */
+  private fun createAccountScope(): CoroutineScope {
+    val context = appCoroutineScope.coroutineContext
+    return CoroutineScope(context + SupervisorJob(context[Job]))
+  }
 }

@@ -22,11 +22,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         _ = CacheManager.shared
         // 网络环境必须先于 CMP 初始化，避免恢复登录态时旧原生模块读取不到 baseURL。
         setupAlicloudSDK() // 设置网络环境和阿里云SDK
-        IOSCrashMonitor.installKotlinHandler() // 初始化期间发生的未处理异常也能记录
-        IOSAppKt.doInitApp(impl: KmpInterfaceImpl()) // Kotlin Multiplatform 工程初始化
-        XBSBugly.buglyInit() // 设置bugly
-        // Bugly 先安装原生 handler，再由诊断入口记录并转交，避免覆盖已有崩溃上报。
+        // 在 KMP 初始化前准备好上报入口，同时让本地 NSException 处理器保留 Bugly 的调用链。
+        XBSBugly.buglyInit()
+        IOSCrashMonitor.installKotlinHandler()
         IOSCrashMonitor.installObjectiveCHandler()
+        IOSAppKt.doInitApp(impl: KmpInterfaceImpl())
 
         // KMP 发布快照后由应用进程请求 WidgetKit 重载；扩展本身只读取 App Group 文件。
         NotificationCenter.default.addObserver(
@@ -76,10 +76,10 @@ enum IOSCrashMonitor {
     private static let reportURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("cyxbs-last-crash.txt")
 
-    /// 启动时准备报告路径并安装 Kotlin 异常回调，收到报告后同步写盘。
+    /// 所有 Kotlin 异常都在原线程交给 Bugly，只有致命异常需要留给下次启动展示。
     static func installKotlinHandler() {
         _ = reportURL
-        IOSCrashMonitorKt.installIOSCrashMonitor { report in
+        IOSCrashMonitorKt.installIOSCrashMonitor(reportException: XBSBugly.reportKotlinException) { report in
             writeReport(report)
         }
     }

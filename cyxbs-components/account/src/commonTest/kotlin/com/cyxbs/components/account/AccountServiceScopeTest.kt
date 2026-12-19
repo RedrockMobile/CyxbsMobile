@@ -8,11 +8,13 @@ import com.cyxbs.components.account.bean.TokenBean
 import com.cyxbs.components.account.provider.UserInfoProvider
 import com.cyxbs.components.config.serializable.defaultJson
 import com.cyxbs.components.config.sp.AccountSettings
+import com.cyxbs.components.init.appCoroutineScope
 import com.cyxbs.components.utils.network.ApiException
 import com.cyxbs.components.utils.network.ApiStatus
 import com.cyxbs.components.utils.network.ApiWrapper
 import com.cyxbs.pages.login.api.ILoginService
 import com.g985892345.provider.api.init.IKtProviderDelegate
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -87,6 +89,9 @@ class AccountServiceScopeTest {
       refreshToken = "refresh-token-1",
     )
     val loginScope = AccountService.accountCoroutineScope
+    // 账户只替换 Job，不能用空处理器覆盖平台的异常上报入口。
+    assertSame(appCoroutineScope.coroutineContext[CoroutineExceptionHandler], loginScope.coroutineContext[CoroutineExceptionHandler])
+    assertNotSame(appCoroutineScope.coroutineContext[Job], loginScope.coroutineContext[Job])
     val loginJob = loginScope.launch(dispatcher) { kotlinx.coroutines.awaitCancellation() }
     dispatcher.scheduler.runCurrent()
     assertTrue(loginJob.isActive)
