@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -91,9 +92,9 @@ fun PlaceDetailBottomSheetContent() {
     } else {
       Column(
         modifier = Modifier
-          .fillMaxSize()
+          .fillMaxWidth()
           .verticalScroll(scrollState)
-          .padding(horizontal = 16.dp),
+          .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
       ) {
         ShapeTipCompose(
           modifier = Modifier
@@ -145,16 +146,18 @@ fun PlaceDetailBottomSheetContent() {
             placeDetails = placeDetails,
           )
         }
-        DetailAboutTextCompose(
-          modifier = Modifier.padding(top = 20.dp),
-          placeDetails = placeDetails,
-        )
-        DetailAboutListCompose(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 8.dp),
-          placeDetails = placeDetails,
-        )
+        if (!placeDetails.tags.isNullOrEmpty()) {
+          DetailAboutTextCompose(
+            modifier = Modifier.padding(top = 20.dp),
+            placeDetails = placeDetails,
+          )
+          DetailAboutListCompose(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(top = 8.dp),
+            placeDetails = placeDetails,
+          )
+        }
       }
     }
   }
@@ -163,11 +166,12 @@ fun PlaceDetailBottomSheetContent() {
 @Composable
 internal fun PlaceDetailSheetFrame(content: @Composable BoxScope.() -> Unit) {
   val bottomSheetScope = LocalBottomSheetScope.current
-  // 外壳高度不依赖地点数据，切换和加载只更新内部内容。
+  val maxSheetHeight = (getWindowScreenSize().height * 2 / 3).coerceAtLeast(112.dp)
+  // 高度按实际内容自适应，最小保留折叠态 peekHeight，最大限制在屏幕 2/3 内可滚动。
   Box(
     modifier = Modifier
       .fillMaxWidth()
-      .height((getWindowScreenSize().height * 2 / 3).coerceAtLeast(112.dp))
+      .heightIn(min = 112.dp, max = maxSheetHeight)
       .then(bottomSheetScope.bottomSheetDraggable())
       .shadow(10.dp, RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
       .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
@@ -418,7 +422,7 @@ private fun DetailShareCompose(modifier: Modifier = Modifier, placeDetails: Plac
 
 @Composable
 private fun DetailAboutTextCompose(modifier: Modifier = Modifier, placeDetails: PlaceDetails) {
-  placeDetails.tags?.let {
+  if (!placeDetails.tags.isNullOrEmpty()) {
     Text(
       modifier = modifier.padding(top = 10.dp),
       text = "关于该地点",
@@ -430,28 +434,27 @@ private fun DetailAboutTextCompose(modifier: Modifier = Modifier, placeDetails: 
 
 @Composable
 private fun DetailAboutListCompose(modifier: Modifier = Modifier, placeDetails: PlaceDetails) {
-  placeDetails.tags?.let { tags ->
-    FlowRow(
-      modifier = modifier
-    ) {
-      tags.forEach { tag ->
-        val textColor = 0XFF234780.dark(0XFFA1A1A2)
-        Text(
-          modifier = Modifier
-            .padding(bottom = 12.dp, end = 12.dp)
-            .clickAnimation()
-            .border(
-              width = 1.dp,
-              color = textColor,
-              shape = RoundedCornerShape(200.dp)
-            )
-            .padding(top = 4.dp, bottom = 4.dp, start = 11.dp, end = 11.dp),
-          text = tag,
-          textAlign = TextAlign.Center,
-          color = textColor,
-          fontSize = 13.sp
-        )
-      }
+  val tags = placeDetails.tags?.takeIf { it.isNotEmpty() } ?: return
+  FlowRow(
+    modifier = modifier
+  ) {
+    tags.forEach { tag ->
+      val textColor = 0XFF234780.dark(0XFFA1A1A2)
+      Text(
+        modifier = Modifier
+          .padding(bottom = 12.dp, end = 12.dp)
+          .clickAnimation()
+          .border(
+            width = 1.dp,
+            color = textColor,
+            shape = RoundedCornerShape(200.dp)
+          )
+          .padding(top = 4.dp, bottom = 4.dp, start = 11.dp, end = 11.dp),
+        text = tag,
+        textAlign = TextAlign.Center,
+        color = textColor,
+        fontSize = 13.sp
+      )
     }
-  } ?: Spacer(modifier = modifier)
+  }
 }

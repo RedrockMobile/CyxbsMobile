@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -48,6 +49,17 @@ class PlaceDetailNavEntry : AppNavEntry<PlaceDetailNavArgument>() {
     LaunchedEffect(argument.placeId) {
       if (vm.placeDetailsId.value != argument.placeId) {
         vm.showPlace(argument.placeId, argument.expanded)
+      }
+    }
+    // 等新 placeDetails 在 Compose 侧完成重组与布局测量（onSizeChanged 写入最新 showMaxHeight）后再展开，
+    // 避免复用同一 BottomSheetState 时读到上一个地点的旧高度导致底部截断。
+    LaunchedEffect(vm.pendingExpandToken.value) {
+      val token = vm.pendingExpandToken.value ?: return@LaunchedEffect
+      withFrameNanos { }
+      withFrameNanos { }
+      if (vm.pendingExpandToken.value == token) {
+        vm.consumePendingExpand(token)
+        vm.bottomSheetState.expandAsync()
       }
     }
     if (vm.sheetVisible.value) {

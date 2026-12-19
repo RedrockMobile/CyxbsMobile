@@ -3,6 +3,7 @@ package com.cyxbs.pages.map.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material.Text
@@ -54,7 +55,7 @@ class MapSheetInteractionTest {
           ) {
             CompositionLocalProvider(LocalBottomSheetScope provides this) {
               PlaceDetailSheetFrame {
-                Box(Modifier.fillMaxSize().testTag("sheet")) {
+                Box(Modifier.fillMaxWidth().testTag("sheet")) {
                   val height = contentHeight.value
                   if (height == null) Text("正在加载地点信息…")
                   else Box(Modifier.height(height.dp))
@@ -94,18 +95,23 @@ class MapSheetInteractionTest {
   }
 
   @Test
-  fun loadingAndChangingDetailsKeepExpandedBounds() {
+  fun loadingAndChangingDetailsAdaptHeightWithinBounds() {
     showSheet()
     compose.runOnIdle { sheetState.expandAsync() }
     compose.waitForIdle()
     val sheet = compose.onNodeWithTag("sheet", useUnmergedTree = true)
-    val expandedBounds = sheet.fetchSemanticsNode().boundsInRoot
+    val initialHeight = sheet.fetchSemanticsNode().boundsInRoot.height
 
-    for (height in listOf(null, 450, 120)) {
-      compose.runOnIdle { contentHeight.value = height }
-      compose.waitForIdle()
-      assertEquals(expandedBounds, sheet.fetchSemanticsNode().boundsInRoot)
-      compose.runOnIdle { assertTrue(sheetState.isSettledAt(BottomSheetAnchor.Expanded)) }
-    }
+    compose.runOnIdle { contentHeight.value = 450 }
+    compose.waitForIdle()
+    val tallHeight = sheet.fetchSemanticsNode().boundsInRoot.height
+    assertTrue(tallHeight > initialHeight)
+    compose.runOnIdle { assertTrue(sheetState.isSettledAt(BottomSheetAnchor.Expanded)) }
+
+    compose.runOnIdle { contentHeight.value = 120 }
+    compose.waitForIdle()
+    val shortHeight = sheet.fetchSemanticsNode().boundsInRoot.height
+    assertTrue(shortHeight < tallHeight)
+    compose.runOnIdle { assertTrue(sheetState.isSettledAt(BottomSheetAnchor.Expanded)) }
   }
 }
