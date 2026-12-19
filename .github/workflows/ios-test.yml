@@ -7,6 +7,10 @@ on:
         description: Release 模拟器应用大小，含 Widget
         value: ${{ jobs.simulator.outputs.app_size }}
     inputs:
+      release_tag:
+        description: 发版 PR 在模拟器验证的目标版本，日常测试留空
+        type: string
+        required: false
       fix_sha:
         description: 拒审补发时，指定合并 release 前的修复提交
         type: string
@@ -26,6 +30,11 @@ jobs:
         with:
           ref: ${{ inputs.fix_sha || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: 使用目标版本测试 App 和 Widget
+        if: inputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: python3 .github/scripts/release/version.py ios --release-tag "$RELEASE_TAG"
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

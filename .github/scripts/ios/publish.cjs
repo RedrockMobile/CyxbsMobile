@@ -5,6 +5,7 @@ const { join } = require('node:path');
 const { bundleId, request, required } = require('./app_store_connect.cjs');
 const { checkDistribution, rejectionReasons } = require('./rejection.cjs');
 const { fixSourceNumber } = require('./review.cjs');
+const { archiveVersion } = require('./xcode_cloud_candidate.cjs');
 
 const automaticRelease = 'AFTER_APPROVAL';
 const candidateWorkflow = '.github/workflows/release-candidate.yml';
@@ -63,10 +64,10 @@ function readCandidate(pr, plan, fix) {
   if (!fix) checks.push('check_ios_build');
   if (plan.android !== null) checks.push('check_artifact', 'check_update_dialog');
   if (!checks.every(job => successes.has(job))) {
-    throw new Error('候选 CI 必须通过文案、所选平台和 TestFlight 构建检查。');
+    throw new Error('候选 CI 必须通过文案、所选平台和 iOS 归档计划检查。');
   }
   if (fix) {
-    const candidate = JSON.parse(required('IOS_FIX_CANDIDATE'));
+    const candidate = JSON.parse(required('IOS_ARCHIVE_CANDIDATE'));
     if (plan.android !== null || candidate.sourceSha !== fix.sha
         || candidate.version !== plan.version || fix.version !== plan.version
         || !candidate.buildId || candidate.buildId === fix.buildId) {
@@ -83,14 +84,48 @@ function readCandidate(pr, plan, fix) {
     if (candidate.pullRequestNumber !== pr.number || candidate.sourceSha !== source
         || candidate.version !== plan.version || candidate.releaseTag !== plan.tag
         || candidate.releaseNotesSha256 !== notesHash
-        || candidate.workflowRunId !== String(latest.id)
-        || !candidate.dailyRunId || !candidate.cloudRunId || !candidate.buildId || !candidate.buildNumber) {
-      throw new Error('TestFlight 候选包与合并 PR 的编号、提交、版本或文案不一致。');
+        || candidate.workflowRunId !== String(latest.id)) {
+      throw new Error('iOS 归档计划与合并 PR 的编号、提交、版本或文案不一致。');
+    }
+    if (candidate.rebuild === true) {
+      if (candidate.sourceVersion !== archiveVersion()) throw new Error('合入后的源码版本与重打计划不符。');
+    } else if (!candidate.dailyRunId || !candidate.cloudRunId || !candidate.buildId || !candidate.buildNumber) {
+      throw new Error('缺少已核验的日常构建记录。');
     }
     return candidate;
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+/** 用轻量标签固定 PR 已测源码，避免 Android 同步下一版本或 develop 新合入改变 Cloud 构建内容。 */
+async function pinRelease({ github, context }, pr, plan) {
+  const tag = `ios-release-pr-${pr.number}-${plan.tag.slice(1)}`;
+  const ref = `tags/${tag}`;
+  const sha = pr.head.sha;
+  const { data } = await github.rest.git.listMatchingRefs({ ...context.repo, ref });
+  const existing = data.find(item => item.ref === `refs/${ref}`);
+  if (existing && existing.object.sha !== sha) throw new Error('正式归档标签已指向其他提交。');
+  if (!existing) await github.rest.git.createRef({ ...context.repo, ref: `refs/${ref}`, sha });
+  return { tag, sha, version: plan.version };
+}
+
+/** 合入后先核对 PR 与候选清单，仅需重打时创建 Cloud 构建标签。 */
+async function prepareRelease(client) {
+  const { pr, plan } = readMergedRelease();
+  const candidate = readCandidate(pr, plan);
+  if (candidate.rebuild) return pinRelease(client, pr, plan);
+}
+
+/** 重打时只允许使用本次独立归档的同提交、同版本 Build，重跑提审不再触发 Cloud。 */
+function resolveBuild(candidate) {
+  if (!candidate.rebuild) return candidate;
+  const build = JSON.parse(required('IOS_ARCHIVE_CANDIDATE'));
+  if (build.sourceSha !== candidate.sourceSha || build.version !== candidate.version
+      || !build.cloudRunId || !build.buildId || !build.buildNumber) {
+    throw new Error('新归档与已核对的提交或发版版本不符。');
+  }
+  return build;
 }
 
 /** 用 Apple API 核对同一 Cloud 运行的 Build、正式 App 和版本，避免提审其他构建。 */
@@ -267,7 +302,7 @@ async function main() {
     console.log('本次 PR 只发 Android，跳过 App Store 提审。');
     return;
   }
-  const candidate = readCandidate(pr, plan, fix);
+  const candidate = resolveBuild(readCandidate(pr, plan, fix));
   const app = await readVerifiedApp(candidate);
   if (!fix) await checkDistribution(app.id);
   const version = await getAppStoreVersion(app, candidate.version, fix);
@@ -309,4 +344,4 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { resubmitFix };
+module.exports = { resubmitFix, prepareRelease, pinRelease, resolveBuild };

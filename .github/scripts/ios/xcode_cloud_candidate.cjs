@@ -15,7 +15,7 @@ function verifyCommit(attributes, expectedSha, requiredOnCompletion = false) {
   }
 }
 
-/** 日常归档用分支，拒审修复用固定标签。新标签可能稍后才同步到 Cloud。 */
+/** 日常归档用分支，正式重打与拒审修复用固定标签。新标签可能稍后才同步到 Cloud。 */
 async function findRef(repositoryId, ref) {
   let page = `/v1/scmRepositories/${encodeURIComponent(repositoryId)}/gitReferences?limit=200`;
   while (page) {
@@ -27,10 +27,9 @@ async function findRef(repositoryId, ref) {
   }
 }
 
-/** 与 Xcode 构建共用 Gradle 版本解析。日常包使用当前检出，补发时指定修复提交。 */
-function archiveVersion(sha, cwd = process.cwd()) {
+/** 与 Xcode 共用当前检出的 Gradle 版本解析，忽略开发版本后缀。 */
+function archiveVersion(cwd = process.cwd()) {
   const args = [join(__dirname, '../release/version.py'), 'ios'];
-  if (sha) args.push('--sha', sha);
   return execFileSync('python3', args, { cwd, encoding: 'utf8' }).trim();
 }
 
@@ -47,7 +46,7 @@ function verifyArchiveWorkflow(attributes) {
 }
 
 /** 核对 App、仓库和归档方式后启动一次真机归档，返回用于匹配上传结果的运行和应用 ID。 */
-async function startBuild({ branch, sha: expectedSha, fix }) {
+async function startBuild({ branch, sha: expectedSha, tag, fix }) {
   const workflowId = required('XCODE_CLOUD_WORKFLOW_ID');
   const { data: workflow, included } = await request(
     `/v1/ciWorkflows/${encodeURIComponent(workflowId)}?include=repository,product`,
@@ -66,9 +65,9 @@ async function startBuild({ branch, sha: expectedSha, fix }) {
   if (app.attributes.bundleId !== bundleId) {
     throw new Error(`Xcode Cloud workflow 必须使用正式 iOS 应用 ${bundleId}。`);
   }
-  const ref = fix ? `refs/tags/${fix.tag}` : `refs/heads/${branch}`;
+  const ref = tag ? `refs/tags/${tag}` : `refs/heads/${branch}`;
   let source = await findRef(repository.id, ref);
-  for (let attempt = 0; fix && !source && attempt < 6; attempt++) {
+  for (let attempt = 0; tag && !source && attempt < 6; attempt++) {
     await sleep(10_000);
     source = await findRef(repository.id, ref);
   }
@@ -163,4 +162,18 @@ async function waitForUploadedBuild(runId, version, appId) {
   throw new Error(`Apple 未在 30 分钟内处理好 Cloud 运行 ${runId} 的 iOS Build。`);
 }
 
-module.exports = { archiveVersion, startBuild, waitForBuild, waitForUploadedBuild };
+/** 从已固定的源码归档，上传后核对真实版本。正式包不主动加入外部测试组。 */
+async function archiveRelease({ sha, tag, version, fix }) {
+  const { cloudRunId, appId } = await startBuild({ sha, tag, fix });
+  await waitForBuild(cloudRunId, sha);
+  const build = await waitForUploadedBuild(cloudRunId, version, appId);
+  const candidate = { sourceSha: sha, version, cloudRunId, buildId: build.id, buildNumber: build.attributes.version };
+  appendFileSync(required('GITHUB_OUTPUT'), `candidate=${JSON.stringify(candidate)}\n`);
+}
+
+if (require.main === module) archiveRelease(JSON.parse(required('IOS_ARCHIVE'))).catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
+
+module.exports = { archiveVersion, startBuild, waitForBuild, waitForUploadedBuild, archiveRelease };

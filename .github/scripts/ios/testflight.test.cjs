@@ -6,11 +6,10 @@ const { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { main, uploadPlan } = require('./testflight.cjs');
-const { releaseCandidate, waitForDailyRun } = require('./release_candidate.cjs');
-const { archiveVersion } = require('./xcode_cloud_candidate.cjs');
+const { releaseCandidate, selectCandidate, waitForDailyRun } = require('./release_candidate.cjs');
+const { archiveRelease, archiveVersion } = require('./xcode_cloud_candidate.cjs');
 const { downloadArchive } = require('./download_archive.cjs');
-const { archiveFix } = require('./fix.cjs');
-const { resubmitFix } = require('./publish.cjs');
+const { resubmitFix, pinRelease, resolveBuild } = require('./publish.cjs');
 
 const repo = 'RedrockMobile/CyxbsMobile';
 const version = archiveVersion();
@@ -24,7 +23,7 @@ test('仅修改 Gradle 版本后，归档校验和 App、Widget 的版本同步�
   // 复用同一输出目录，模拟拉取新版本后不清理缓存直接构建。
   for (const [name, expected] of [['7.0.1-alpha', '7.0.1'], ['7.1.0', '7.1.0']]) {
     writeFileSync(join(cwd, 'gradle.properties'), `cyxbs.versionName=${name}\ncyxbs.versionCode=95\n`);
-    assert.equal(archiveVersion(undefined, cwd), expected);
+    assert.equal(archiveVersion(cwd), expected);
     for (const target of ['CyxbsMobile2019_iOS', 'CyxbsWidget']) {
       const output = join(cwd, target + '.plist');
       execFileSync('python3', [script, 'ios', '--plist', join(ios, target, 'Info.plist'), output], { cwd });
@@ -154,7 +153,8 @@ function fixture(t, pull, audience = 'APP_STORE_ELIGIBLE') {
       case '/v1/ciBuildRuns/cloud/builds':
         assert.equal(searchParams.get('filter[app]'), 'app');
         return Response.json({
-          data: [{ id: 'build', attributes: { version: '77', buildAudienceType: state.audience, processingState: 'VALID' },
+          data: [{ id: 'build', attributes: { version: '77', buildAudienceType: state.audience, processingState: 'VALID',
+            expirationDate: '2099-01-01T00:00:00Z' },
             relationships: { preReleaseVersion: { data: { id: 'version' } } } }],
           included: [{ type: 'preReleaseVersions', id: 'version', attributes: { platform: 'IOS', version } }],
         });
@@ -242,6 +242,7 @@ test('合入 develop 后外测使用合入提交，不公开日常 PR 正文，�
   assert.notEqual(state.notes, '测试文案');
   assert.deepEqual(state.writes, externalWrites);
   const daily = JSON.parse(readFileSync(state.daily, 'utf8'));
+  assert.equal(daily.expirationDate, '2099-01-01T00:00:00Z');
   const release = pr('develop', 'release');
   release.head.sha = daily.sourceSha;
   assert.equal(daily.sourceSha, 'b'.repeat(40));
@@ -280,18 +281,27 @@ test('日常运行尚未完成时等待同一运行，成功后可继续', async
   assert.equal(await result, '123');
 });
 
-test('日常运行持续排队超过等待上限时停止', async t => {
+test('确认外测时还没有归档任务，等任务创建后复用，不重复打包', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const jobs = [{ status: null }, { status: 'completed', conclusion: 'success' }];
+  const pending = waitForDailyRun({ id: 123, status: 'in_progress' }, () => jobs.shift());
+  t.mock.timers.tick(60_000);
+  assert.equal(await pending, '123');
+  assert.equal(await waitForDailyRun({ id: 124, status: 'completed' }, () => ({ status: null })), undefined);
+});
+
+test('日常归档超过等待上限时改为合入后重打', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const run = { id: 123, status: 'queued' };
   const pending = waitForDailyRun(run, () => run);
   t.mock.timers.tick(130 * 60_000);
-  await assert.rejects(pending, /超时/);
+  assert.equal(await pending, undefined);
 });
 
-test('缺少匹配的日常任务，或任务失败、取消、跳过时停止', async () => {
-  await assert.rejects(waitForDailyRun(undefined), /找不到/);
+test('没有日常包或归档失败、取消、跳过时不阻塞正式发版', async () => {
+  assert.equal(await waitForDailyRun(undefined), undefined);
   for (const conclusion of ['failure', 'cancelled', 'skipped']) {
-    await assert.rejects(waitForDailyRun({ id: 123 }, () => ({ status: 'completed', conclusion })), /修复日常归档/);
+    assert.equal(await waitForDailyRun({ id: 123 }, () => ({ status: 'completed', conclusion })), undefined);
   }
 });
 
@@ -415,9 +425,9 @@ test('仅为原被拒版本从固定标签归档修复包，不写入 develop �
   state.tag = `refs/tags/ios-fix-pr-43-${version}-94`;
   state.rejected = rejectedVersion();
   const fix = { sha: state.sha, tag: `ios-fix-pr-43-${version}-94`, versionId: 'store', buildId: 'old', version, appId: 'app' };
-  await assert.rejects(archiveFix({ ...fix, buildId: 'other' }), /停止补发/);
+  await assert.rejects(archiveRelease({ ...fix, fix: { ...fix, buildId: 'other' } }), /停止补发/);
   assert.deepEqual(state.writes, []);
-  await archiveFix(fix);
+  await archiveRelease({ ...fix, fix });
   assert.deepEqual(state.writes, ['/v1/ciBuildRuns']);
   const output = readFileSync(process.env.GITHUB_OUTPUT, 'utf8');
   assert.ok(output.startsWith('archive_action_id=archive-action\ncandidate='));
@@ -438,4 +448,68 @@ test('仅替换原被拒条目并重新提交，不触碰混有其他项目的�
   assert.deepEqual(state.writes, [
     '/v1/appStoreVersions/store/relationships/build', '/v1/reviewSubmissionItems/item', '/v1/reviewSubmissions/submission',
   ]);
+});
+
+test('版本不同不等待外测，同版本没有包则重打，有包复用且拒绝提交错配', async () => {
+  const pull = pr('develop', 'release');
+  const plan = { tag: pull.title, version, ios: '更新说明' };
+  const select = (source, load) => selectCandidate(pull, plan, source, '456', load);
+  const changed = await select('0.0.0', () => assert.fail('不应查询其他版本的日常包'));
+  assert.equal(changed.rebuild, true);
+  assert.equal(changed.version, version);
+  assert.equal(changed.sourceSha, pull.head.sha);
+  assert.equal((await select(version, () => undefined)).rebuild, true);
+  const daily = { version, sourceSha: pull.head.sha, dailyRunId: '123', cloudRunId: 'cloud', buildId: 'b', buildNumber: '4' };
+  const load = () => ({ daily, dailyRunId: '123' });
+  assert.equal(resolveBuild(await select(version, load)).buildId, 'b');
+  daily.expirationDate = '2099-01-01T00:00:00Z';
+  assert.equal(resolveBuild(await select(version, load)).buildId, 'b');
+  daily.expirationDate = '2001-01-01T00:00:00Z';
+  assert.equal((await select(version, load)).rebuild, true);
+  daily.sourceSha = 'd'.repeat(40);
+  await assert.rejects(select(version, load), /不符/);
+});
+
+test('正式重打固定已测提交，重跑不移动标签，只上传可提审构建，不加外测组', async t => {
+  const pull = pr('develop', 'release', true);
+  const state = fixture(t, pull);
+  state.sha = pull.head.sha;
+  const plan = { tag: pull.title, version, ios: '正式说明' };
+  const refs = [];
+  const client = { context: { repo: {} }, github: { rest: { git: {
+    listMatchingRefs: async () => ({ data: refs }),
+    createRef: async ({ ref, sha }) => refs.push({ ref, object: { sha } }),
+  } } } };
+  const target = await pinRelease(client, pull, plan);
+  assert.deepEqual(await pinRelease(client, pull, plan), target);
+  assert.equal(refs.length, 1);
+  assert.equal(refs[0].object.sha, pull.head.sha);
+  state.tag = refs[0].ref;
+  assert.equal(state.tag, `refs/tags/ios-release-pr-42-${version}-94`);
+  refs[0].object.sha = 'd'.repeat(40);
+  await assert.rejects(pinRelease(client, pull, plan), /其他提交/);
+  state.rejected = rejectedVersion();
+  await assert.rejects(archiveRelease(target), /暂停 develop/);
+  state.rejected = undefined;
+  await archiveRelease(target);
+  assert.deepEqual(state.writes, ['/v1/ciBuildRuns']);
+  const candidate = await selectCandidate(pull, plan, '0.0.0', '456');
+  const output = readFileSync(process.env.GITHUB_OUTPUT, 'utf8');
+  process.env.IOS_ARCHIVE_CANDIDATE = output.split('candidate=')[1].trim();
+  assert.equal(resolveBuild(candidate).buildId, 'build');
+  assert.throws(() => resolveBuild({ ...candidate, version: '0.0.0' }), /不符/);
+  assert.throws(() => resolveBuild({ ...candidate, sourceSha: pull.merge_commit_sha }), /不符/);
+});
+
+test('发版模拟器、Cloud 正式重打和补发标签都只修改临时检出中的项目版本', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'ios-release-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const script = join(__dirname, '../release/version.py');
+  for (const tag of ['v7.1.0-96', 'ios-release-pr-42-7.1.0-96', 'ios-fix-pr-43-7.1.0-96']) {
+    const path = join(cwd, 'gradle.properties');
+    writeFileSync(path, 'other=keep\ncyxbs.versionName=7.0.1-alpha\ncyxbs.versionCode=95\n');
+    execFileSync('python3', [script, 'ios', '--release-tag', tag], { cwd });
+    assert.equal(archiveVersion(cwd), '7.1.0');
+    assert.equal(readFileSync(path, 'utf8'), 'other=keep\ncyxbs.versionName=7.1.0\ncyxbs.versionCode=96\n');
+  }
 });

@@ -94,9 +94,9 @@ jobs:
             test "$IOS_SELECTED" = true && test "$IOS_TEST" = success || exit 1
             exit 0
           fi
-          # 复用远端必需检查，防止日常包尚未上传就合入，导致提审找不到对应 Build。
+          # 必须确认同一提交的可复用包，或记录合入后重新归档的计划。
           if [ "$IOS_SELECTED" = true ] && [ "$IOS_BUILD" != success ]; then
-            echo '::error::iOS 测试或 develop 的 TestFlight 构建核验未通过，请查看对应检查。'
+            echo '::error::iOS 测试或正式归档计划核验未通过，请查看对应检查。'
             exit 1
           fi
 
@@ -177,6 +177,7 @@ jobs:
     with:
       # 修复 PR 只测试最终送审的源码，排除为满足分支规则而合入的 release 版本回写。
       fix_sha: ${{ needs.check_candidate_source.outputs.fix_sha }}
+      release_tag: ${{ fromJSON(needs.check_notes.outputs.plan).tag }}
 
   check_version:
     needs: check_notes
@@ -438,13 +439,17 @@ jobs:
     outputs:
       build_number: ${{ steps.match.outputs.build_number }}
       daily_run_id: ${{ steps.match.outputs.daily_run_id }}
+      rebuild_from: ${{ steps.match.outputs.rebuild_from }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          sparse-checkout: .github/scripts/ios
-      - name: 等待并核对同一提交的 develop TestFlight 包
+          # 归档计划与 Xcode 共用 release/version.py，从本次 PR 的 gradle.properties 读取版本。
+          sparse-checkout: |
+            .github/scripts/ios
+            .github/scripts/release
+      - name: 核对同一提交的 TestFlight 包或登记合入后重新归档
         id: match
         env:
           GH_TOKEN: ${{ github.token }}
@@ -489,6 +494,7 @@ jobs:
           IOS_BUILD_RESULT: ${{ needs.check_ios_build.result }}
           IOS_BUILD_NUMBER: ${{ needs.check_ios_build.outputs.build_number }}
           IOS_DAILY_RUN_ID: ${{ needs.check_ios_build.outputs.daily_run_id }}
+          IOS_REBUILD_FROM: ${{ needs.check_ios_build.outputs.rebuild_from }}
           RELEASE_PLAN: ${{ needs.check_notes.outputs.plan }}
         with:
           script: |

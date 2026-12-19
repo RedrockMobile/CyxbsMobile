@@ -14,19 +14,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 合入后来源分支会被自动删除。将同步 release 前通过检查的修复提交固定为 Cloud 可读取的标签。
-  pin_fix:
+  # 复用日常包时不创建标签。重新归档和拒审修复都固定通过测试的源提交。
+  pin_source:
     if: >-
-      ${{ github.event.pull_request.merged && startsWith(github.event.pull_request.head.ref, 'ios-fix/') &&
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          endsWith(github.event.pull_request.title, '-ios') }}
+      ${{ github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository &&
+          ((github.event.pull_request.head.ref == 'develop' && !endsWith(github.event.pull_request.title, '-android')) ||
+           (startsWith(github.event.pull_request.head.ref, 'ios-fix/') && endsWith(github.event.pull_request.title, '-ios'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
+      actions: read
       pull-requests: read
     outputs:
-      fix: ${{ steps.pin.outputs.result }}
+      fix: ${{ steps.pin.outputs.fix }}
+      archive: ${{ steps.pin.outputs.archive }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,19 +40,29 @@ jobs:
             .github/scripts/release
       - id: pin
         uses: actions/github-script@v9
+        env:
+          GH_TOKEN: ${{ github.token }}
         with:
           script: |
-            const { pinFix } = require('./.github/scripts/ios/fix.cjs');
-            return await pinFix({ github, context });
+            if (context.payload.pull_request.head.ref === 'develop') {
+              const { prepareRelease } = require('./.github/scripts/ios/publish.cjs');
+              const archive = await prepareRelease({ github, context });
+              if (archive) core.setOutput('archive', archive);
+            } else {
+              const { pinFix } = require('./.github/scripts/ios/fix.cjs');
+              const fix = await pinFix({ github, context });
+              core.setOutput('fix', fix);
+              core.setOutput('archive', { sha: fix.sha, tag: fix.tag, version: fix.version, fix });
+            }
 
   # iOS 单端发版也要同步合并历史。双端发版由 Android 同步，避免与版本回写竞争。
   sync_release:
-    needs: pin_fix
+    needs: pin_source
     if: >-
       ${{ !cancelled() && github.event.pull_request.merged &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           endsWith(github.event.pull_request.title, '-ios') &&
-          (github.event.pull_request.head.ref == 'develop' || needs.pin_fix.result == 'success') }}
+          (github.event.pull_request.head.ref == 'develop' || needs.pin_source.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -86,8 +98,9 @@ jobs:
             await notifySyncConflict({ github, context });
             core.setFailed('合并冲突，请按修复 PR 的评论手动同步到 develop。');
 
-  archive_fix:
-    needs: pin_fix
+  archive:
+    needs: pin_source
+    if: needs.pin_source.outputs.archive != ''
     runs-on: ubuntu-latest
     timeout-minutes: 130
     environment: github-ios-distribution
@@ -99,30 +112,29 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           persist-credentials: false
-      - name: 核对 Apple 拒审状态并从修复标签归档
+      - name: 核对 Apple 审核状态并从已验证的标签归档
         id: archive
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           XCODE_CLOUD_WORKFLOW_ID: ${{ vars.CYXBS_XCODE_CLOUD_WORKFLOW_ID }}
-          IOS_FIX: ${{ needs.pin_fix.outputs.fix }}
-        run: node .github/scripts/ios/fix.cjs
+          IOS_ARCHIVE: ${{ needs.pin_source.outputs.archive }}
+        run: node .github/scripts/ios/xcode_cloud_candidate.cjs
 
-  # 只有拒审修复会在合入 release 后重新归档，上传与重新提审互不等待。
+  # 新归档的符号上传与提审并行，复用的日常包已经上传过符号。
   bugly:
-    needs: archive_fix
+    needs: archive
     uses: ./.github/workflows/ios-symbols.yml
     with:
-      archive_action_id: ${{ needs.archive_fix.outputs.archive_action_id }}
+      archive_action_id: ${{ needs.archive.outputs.archive_action_id }}
 
   publish:
-    needs: [pin_fix, archive_fix]
-    # 普通发版只复用 develop 包，拒审补发必须等独立归档成功。
+    needs: [pin_source, archive]
+    # 只有已核验的日常包允许跳过归档，重打任务失败时禁止回退到旧包。
     if: >-
-      ${{ !cancelled() && github.event.pull_request.merged &&
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          !endsWith(github.event.pull_request.title, '-android') &&
-          (github.event.pull_request.head.ref == 'develop' || needs.archive_fix.result == 'success') }}
+      ${{ !cancelled() && needs.pin_source.result == 'success' &&
+          ((needs.pin_source.outputs.archive == '' && needs.archive.result == 'skipped') ||
+           needs.archive.result == 'success') }}
     runs-on: ubuntu-latest
     environment: github-ios-distribution
     timeout-minutes: 15
@@ -134,12 +146,12 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Submit the verified TestFlight build to App Review
+      - name: 核对归档并提交 App Store 审核
         id: submit
         env:
           GH_TOKEN: ${{ github.token }}
-          IOS_FIX: ${{ needs.pin_fix.outputs.fix }}
-          IOS_FIX_CANDIDATE: ${{ needs.archive_fix.outputs.candidate }}
+          IOS_FIX: ${{ needs.pin_source.outputs.fix }}
+          IOS_ARCHIVE_CANDIDATE: ${{ needs.archive.outputs.candidate }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: node .github/scripts/ios/publish.cjs

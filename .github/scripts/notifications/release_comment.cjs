@@ -49,7 +49,7 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
     entries.push(['iOS Release 模拟器应用（含 Widget）', process.env.IOS_APP_SIZE]);
     checks.push(['iOS GitHub 模拟器测试', process.env.IOS_TEST_RESULT]);
     if (eventPr.head.ref === 'develop') {
-      checks.push(['iOS 核对 develop 的 TestFlight 包', process.env.IOS_BUILD_RESULT]);
+      checks.push(['iOS 核对正式归档计划', process.env.IOS_BUILD_RESULT]);
     }
   }
   const statusLabels = {
@@ -81,13 +81,17 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
     }
     // 归档成功只表示 Build 可供提审。外测可能还在申请、等待审核或已跳过。
     if (plan.ios && eventPr.head.ref === 'develop') {
-      lines.push('', '### iOS 真机测试', '');
-      if (process.env.IOS_BUILD_RESULT === 'success') {
+      lines.push('', '### iOS 正式归档', '');
+      if (process.env.IOS_BUILD_RESULT === 'success' && process.env.IOS_REBUILD_FROM) {
+        const source = process.env.IOS_REBUILD_FROM;
+        const reason = source === plan.version ? '当前提交没有可复用的日常包' : `develop 版本 ${source} 与目标版本不同`;
+        lines.push(`${reason}。合入 release 后，Xcode Cloud 将按当前提交构建 **${plan.version}**，直接提交 App Store 审核，不申请外测。`);
+      } else if (process.env.IOS_BUILD_RESULT === 'success') {
         const dailyUrl = `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${process.env.IOS_DAILY_RUN_ID}`;
         lines.push(`外测开放后，在 **TestFlight → 掌上重邮** 安装 **${iosVersion}**，或在「之前的构建版本」中按编号选择。`,
           `暂时找不到这个包时，请查看 [develop 的外测任务](${dailyUrl}) 和 Apple 审核状态。正式提审只复用已核对的 Build。`);
       } else {
-        lines.push('尚未确认这个提交的 TestFlight 包，请检查 iOS 模拟器测试和日常归档结果，勿用旧包代替。');
+        lines.push('尚未确认正式归档计划，请检查 iOS 模拟器测试和归档核验日志。');
       }
     } else if (plan.ios && eventPr.head.ref.startsWith('ios-fix/')) {
       lines.push('', '本次只补发被拒的 iOS 版本。合入后 Xcode Cloud 按修复提交归档并直接送审，GitHub 同时将修复同步到 develop。发生冲突时会在这里提醒开发手动同步。');

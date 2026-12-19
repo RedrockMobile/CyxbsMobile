@@ -5,6 +5,13 @@ set -eu
 CI_SCRIPTS_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 IOS_APP_DIR=$(dirname "$CI_SCRIPTS_DIR")
 REPOSITORY_DIR=$(CDPATH= cd -- "$IOS_APP_DIR/../../.." && pwd)
+# 仅正式重打和拒审补发使用固定标签。构建前覆盖临时检出的版本，避免改动分支或 Cloud 共享配置。
+case "${CI_GIT_REF:-}" in
+  refs/tags/ios-release-pr-*|refs/tags/ios-fix-pr-*)
+    cd "$REPOSITORY_DIR"
+    python3 .github/scripts/release/version.py ios --release-tag "${CI_GIT_REF#refs/tags/}"
+    ;;
+esac
 export HOMEBREW_NO_AUTO_UPDATE=1
 export HOMEBREW_NO_INSTALL_CLEANUP=1
 

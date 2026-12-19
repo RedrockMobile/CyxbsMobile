@@ -7,7 +7,6 @@ import argparse
 import json
 import plistlib
 import re
-import subprocess
 from pathlib import Path
 
 
@@ -15,12 +14,9 @@ VERSION_PATTERN = re.compile(r"v(\d+)\.(\d+)\.(\d+)\Z")
 PROPERTY_PATTERN = re.compile(r"^(cyxbs\.version(?:Code|Name))=(.*)$", re.MULTILINE)
 
 
-def read_versions(path: Path, *, sha: str | None = None) -> tuple[int, str]:
-    """读取 Gradle 版本。补发时从指定修复提交读取，避开 release 已预增的版本。"""
-    if sha:
-        content = subprocess.check_output(["git", "show", f"{sha}:{path.name}"], cwd=path.parent, encoding="utf-8")
-    else:
-        content = path.read_text(encoding="utf-8")
+def read_versions(path: Path) -> tuple[int, str]:
+    """读取当前检出中 App、Widget 和 KMP 共用的版本。"""
+    content = path.read_text(encoding="utf-8")
     matches = PROPERTY_PATTERN.findall(content)
     properties = dict(matches)
     if len(matches) != 2 or set(properties) != {"cyxbs.versionCode", "cyxbs.versionName"}:
@@ -30,6 +26,20 @@ def read_versions(path: Path, *, sha: str | None = None) -> tuple[int, str]:
     if code <= 0 or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?", name):
         raise ValueError(f"{path} 的版本值非法")
     return code, name
+
+
+def apply_ios_release(path: Path, tag: str) -> None:
+    """只在 CI 临时检出中按发版标签设置版本，App、Widget 和 KMP 读取同一份 Gradle 属性。"""
+    match = re.fullmatch(r"(?:v|ios-(?:release|fix)-pr-[1-9][0-9]*-)([0-9]+\.[0-9]+\.[0-9]+)-([1-9][0-9]*)", tag)
+    if not match:
+        raise ValueError("iOS 归档标签缺少有效的 PR 号、版本号或构建号")
+    name, code = match.groups()
+    read_versions(path)
+    # 这里的 code 是项目共用构建号，Apple 的 CFBundleVersion 仍由 Cloud 分配。
+    content = path.read_text(encoding="utf-8")
+    content = re.sub(r"^cyxbs\.versionName=.*$", f"cyxbs.versionName={name}", content, flags=re.MULTILINE)
+    content = re.sub(r"^cyxbs\.versionCode=.*$", f"cyxbs.versionCode={code}", content, flags=re.MULTILINE)
+    path.write_text(content, encoding="utf-8")
 
 
 def write_ios_plist(template: Path, output: Path, version: str) -> None:
@@ -136,7 +146,7 @@ def main() -> None:
     ios = commands.add_parser("ios", help="输出 App 和 Widget 共用的版本号")
     ios.add_argument("--properties", type=Path, default=Path("gradle.properties"))
     ios.add_argument("--plist", type=Path, nargs=2, metavar=("TEMPLATE", "OUTPUT"))
-    ios.add_argument("--sha", help="拒审补发时通过校验的修复提交")
+    ios.add_argument("--release-tag", help="仅在临时构建目录按指定 iOS 标签设置发版版本")
     online = commands.add_parser("online")
     online.add_argument("--output", type=Path, required=True)
     candidate = commands.add_parser("prepare")
@@ -150,8 +160,10 @@ def main() -> None:
     next_version.add_argument("--metadata", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "ios":
+        if args.release_tag:
+            apply_ios_release(args.properties, args.release_tag)
         # Apple 版本只取 X.Y.Z，保留 Gradle 开发后缀，构建号由 Cloud 分配。
-        _, name = read_versions(args.properties, sha=args.sha)
+        _, name = read_versions(args.properties)
         version = name.partition("-")[0]
         if args.plist:
             write_ios_plist(*args.plist, version)

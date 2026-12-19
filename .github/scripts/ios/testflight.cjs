@@ -52,7 +52,8 @@ async function archive(plan) {
   // 日常包只记录构建身份。正式发版的标题、文案和 PR 编号要等发版时才能确定。
   const record = {
     dailyRunId: required('GITHUB_RUN_ID'), sourceSha: plan.sha, cloudRunId,
-    version, buildNumber: build.attributes.version, buildId: build.id,
+    // GitHub 附件和 Apple 构建的有效期各自独立，发版 PR 无需密钥即可排除已过期的包。
+    version, buildNumber: build.attributes.version, buildId: build.id, expirationDate: build.attributes.expirationDate,
   };
   writeFileSync(join(required('RUNNER_TEMP'), 'daily-build.json'), JSON.stringify(record, null, 2) + '\n');
   appendFileSync(required('GITHUB_OUTPUT'), `build_id=${build.id}\n`);

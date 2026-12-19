@@ -1,8 +1,5 @@
 const { execFileSync } = require('node:child_process');
-const { appendFileSync } = require('node:fs');
 const { readReview, reviewSource, createFixLabel, fixBranchName, fixSourceNumber } = require('./review.cjs');
-const { archiveVersion, startBuild, waitForBuild, waitForUploadedBuild } = require('./xcode_cloud_candidate.cjs');
-const { required } = require('./app_store_connect.cjs');
 
 /** 把修复范围限制在被拒提交之后的独立提交，排除从新版 develop 切出或合并的分支。 */
 function verifyHistory(base, head, cwd = process.cwd(), pinned = false) {
@@ -101,9 +98,8 @@ async function verifyFix({ github, context }, cwd = process.cwd(), pinnedSha) {
   const sha = archiveSource(pr, cwd);
   if (pinnedSha && pinnedSha !== sha) throw new Error('修复标签已指向其他提交。');
   verifyHistory(sourceSha, sha, cwd, pinnedSha === sha);
-  // PR 检查和合入后固定标签时都读取修复提交，避免 release 上的新版本干扰旧版补发。
-  const version = archiveVersion(sha, cwd);
-  if (version !== title.slice(1).split('-')[0]) throw new Error('修复包必须沿用原 iOS 版本号。');
+  // 原版本可能在 Cloud 临时覆盖过。以已核对的机器人提审记录为准，补发标签会再次注入此版本。
+  const version = title.slice(1).split('-')[0];
   return { versionId, buildId, appId, version, sha, tag: fixTag(pr) };
 }
 
@@ -184,21 +180,4 @@ async function notifySyncConflict({ github, context }) {
   });
 }
 
-/** 只从已合入的修复标签归档。新 Build 留给正式提审，不加入日常外测组。 */
-async function archiveFix(fix) {
-  const { cloudRunId, appId } = await startBuild({ sha: fix.sha, fix });
-  await waitForBuild(cloudRunId, fix.sha);
-  const build = await waitForUploadedBuild(cloudRunId, fix.version, appId);
-  const candidate = {
-    sourceSha: fix.sha, version: fix.version, cloudRunId,
-    buildId: build.id, buildNumber: build.attributes.version,
-  };
-  appendFileSync(required('GITHUB_OUTPUT'), `candidate=${JSON.stringify(candidate)}\n`);
-}
-
-if (require.main === module) archiveFix(JSON.parse(required('IOS_FIX'))).catch(error => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
-
-module.exports = { verifyHistory, verifyFix, pinFix, syncRelease, notifySyncConflict, archiveFix, createFixBranch };
+module.exports = { verifyHistory, verifyFix, pinFix, syncRelease, notifySyncConflict, createFixBranch };
