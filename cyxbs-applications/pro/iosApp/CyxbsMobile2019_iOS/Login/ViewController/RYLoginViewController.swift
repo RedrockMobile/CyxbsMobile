@@ -10,8 +10,8 @@ import UIKit
 import ProgressHUD
 
 class RYLoginViewController: BaseTextFiledViewController {
-    static let agreementURL = URL(string: "https://fe-prod.redrock.cqupt.edu.cn/redrock-cqapp-protocol/user-agreement/index.html")
-    static let privacyURL = URL(string: "https://fe-prod.redrock.cqupt.edu.cn/redrock-cqapp-protocol/privacy-notice/index.html")
+    static let agreementURL = URL(string: "https://fe-prod.redrock.team/redrock-cqapp-protocol/user-agreement/index.html")
+    static let privacyURL = URL(string: "https://fe-prod.redrock.team/redrock-cqapp-protocol/privacy-notice/index.html")
 
     override func viewDidLoad() {
         super.viewDidLoad()

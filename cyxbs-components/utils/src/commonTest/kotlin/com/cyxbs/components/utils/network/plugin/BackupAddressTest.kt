@@ -1,5 +1,6 @@
 package com.cyxbs.components.utils.network.plugin
 
+import com.cyxbs.components.utils.network.END_POINT_REDROCK_PROD
 import io.ktor.http.URLProtocol
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -8,6 +9,16 @@ import kotlin.test.assertNull
 
 /** Android、iOS 使用同一套应急地址解析规则。 */
 class BackupAddressTest {
+  /** 迁移后仅忽略与主站等价的根地址，同域的独立端口和网关前缀仍可使用。 */
+  @Test
+  fun ignoresPrimaryRootButPreservesAlternateRoutes() {
+    assertNull(parseBackupAddress(END_POINT_REDROCK_PROD))
+    assertNull(parseBackupAddress("$END_POINT_REDROCK_PROD:443/"))
+    assertNull(parseBackupAddress("${END_POINT_REDROCK_PROD.uppercase()}./"))
+    assertEquals(8443, parseBackupAddress("$END_POINT_REDROCK_PROD:8443")?.port)
+    assertEquals("/gateway", parseBackupAddress("$END_POINT_REDROCK_PROD/gateway")?.encodedPath)
+  }
+
   /** 允许显式端口和多级服务前缀，兼容省略协议的 IPv4 和带方括号的 IPv6。 */
   @Test
   fun acceptsServiceAddressesAndAlwaysUsesHttps() {

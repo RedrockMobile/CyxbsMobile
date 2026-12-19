@@ -1,5 +1,6 @@
 package com.cyxbs.components.utils.network.plugin
 
+import com.cyxbs.components.config.serializable.defaultJson
 import com.cyxbs.components.utils.network.BASE_NORMAL_BACKUP_GET
 import com.cyxbs.components.utils.network.END_POINT_REDROCK_DEV
 import com.cyxbs.components.utils.network.END_POINT_REDROCK_PROD
@@ -7,6 +8,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutCapability
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.forms.FormDataContent
@@ -16,9 +18,11 @@ import io.ktor.client.request.setBody
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.parametersOf
+import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -32,6 +36,51 @@ class BackupPluginTest {
   private val primary = END_POINT_REDROCK_PROD
   private val course = "/magipoke-jwzx/kebiao?week=3"
   private val backup = "https://192.0.2.10:8443/api"
+
+  /** 同域配置查询失败不能再次触发自己。只有成功响应中的独立备用地址才允许重试课表。 */
+  @Test
+  fun discoveryReadsCloudManagerResponseWithoutRecursing() = runBlocking {
+    withTimeout(5_000) {
+      lateinit var client: HttpClient
+      val state = BackupState(this) { client.loadBackupAddress() }
+      val sends = mutableListOf<String>()
+      var config: String? = null
+      client = HttpClient(RecordingHttpClientEngine { request ->
+        val url = request.url.toString()
+        sends += url
+        when (url) {
+          primary + course -> throw UnknownHostException("primary")
+          BASE_NORMAL_BACKUP_GET -> jsonResponse(config ?: throw UnknownHostException("config"))
+          backup + course -> jsonResponse("{}")
+          else -> error("请求了意外地址 $url")
+        }
+      }) {
+        install(ContentNegotiation) { json(defaultJson) }
+        install(createBackupPlugin(state) { primary })
+      }
+      try {
+        for (response in listOf(
+          null,
+          """{"status":200,"info":"success","data":{"base_url":"be-prod.redrock.team"}}""",
+          """{"status":200,"info":"success","data":{}}""",
+          """{"status":500,"info":"error","data":{"base_url":"$backup"}}""",
+          """{"base_url":"$backup"}""",
+        )) {
+          config = response
+          sends.clear()
+          assertEquals("primary", assertFailsWith<UnknownHostException> { client.get(primary + course) }.message)
+          assertEquals(listOf(primary + course, BASE_NORMAL_BACKUP_GET), sends)
+          assertNull(state.current)
+        }
+        config = """{"status":200,"info":"success","data":{"base_url":"192.0.2.10:8443/api"}}"""
+        sends.clear()
+        client.get(primary + course)
+        client.get(primary + course)
+        assertEquals(listOf(primary + course, BASE_NORMAL_BACKUP_GET, backup + course, backup + course), sends)
+        assertEquals(backup + course, state.nativeBackupUrl(primary + course))
+      } finally { client.close() }
+    }
+  }
 
   /** 主站正常时不查配置；模拟 DNS 失败后重放原表单，随后不带 token 的刷新接口共用该地址。 */
   @Test
