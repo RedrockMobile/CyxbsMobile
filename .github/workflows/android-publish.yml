@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   select_release:
+    name: Android / Check Release Target
     # 专用 App 的正式版本与下一版本提交不重复触发发布；普通合并提交始终接受检查。
     if: "${{ github.actor != 'redrockmobile-android-release[bot]' || (!startsWith(github.event.head_commit.message, ':bookmark: 发布') && !startsWith(github.event.head_commit.message, ':bookmark: 预备')) }}"
     runs-on: ubuntu-latest
@@ -69,6 +70,7 @@ jobs:
           PY
 
   publish:
+    name: Android / Publish Release
     needs: select_release
     if: needs.select_release.outputs.android == 'true'
     runs-on: ubuntu-latest
@@ -137,8 +139,9 @@ jobs:
               raise SystemExit('候选产物不是发版 PR 工作流生成的')
           if run['status'] != 'completed' or run['conclusion'] != 'success':
               raise SystemExit('对应 PR 的最新发版检查尚未全部成功，不能发布候选产物')
-          required = {'check_source', 'check_title', 'check_notes', 'check_version',
-                      'build_release', 'check_artifact', 'check_update_dialog'}
+          # GitHub Jobs API 返回显示名称，与发版 PR 的必需检查保持一致。
+          required = {'Check Merge Eligibility', 'Check Release Title', 'Check Release Notes', 'Android / Check Release Version',
+                      'Android / Build Release APK', 'Android / Check Release Artifacts', 'Android / Check Test Results'}
           jobs = {job['name']: job['conclusion'] for job in
                   json.loads((temp / 'candidate-jobs.json').read_text())['jobs']}
           if any(jobs.get(name) != 'success' for name in required):

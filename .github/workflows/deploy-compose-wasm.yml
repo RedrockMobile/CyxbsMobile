@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   build:
+    name: Web / Build Compose Wasm
     runs-on: ubuntu-latest
 
     steps:
@@ -44,6 +45,7 @@ jobs:
           path: cyxbs-applications/multiplatform/build/dist/wasmJs/productionExecutable
 
   deploy:
+    name: Web / Deploy to GitHub Pages
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

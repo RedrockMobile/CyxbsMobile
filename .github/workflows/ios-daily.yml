@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   confirm:
+    name: iOS / Check TestFlight Request
     # 冲突解决 PR 只补齐 develop 历史，补发包已经交由 release 流程处理。
     if: >-
       ${{ github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository &&
@@ -38,6 +39,7 @@ jobs:
             return await approved({ github, context });
 
   archive:
+    name: iOS / Archive for TestFlight
     needs: confirm
     if: needs.confirm.outputs.requested == 'true'
     runs-on: ubuntu-latest
@@ -86,6 +88,7 @@ jobs:
 
   # 上传符号与外测并行，发版复用同一包时，无需再次上传。
   bugly:
+    name: iOS
     needs: archive
     if: needs.archive.outputs.build_id != ''
     uses: ./.github/workflows/ios-symbols.yml
@@ -94,6 +97,7 @@ jobs:
 
   # 外测失败可单独重跑。正式发版只等 archive，不依赖测试组配置和外测审核。
   distribute:
+    name: iOS / Distribute via TestFlight
     needs: archive
     if: needs.archive.outputs.build_id != ''
     runs-on: ubuntu-latest

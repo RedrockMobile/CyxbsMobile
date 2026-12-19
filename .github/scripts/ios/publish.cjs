@@ -60,11 +60,12 @@ function readCandidate(pr, plan, fix) {
   }
   const { jobs } = api(`actions/runs/${latest.id}/jobs?per_page=100`);
   const successes = new Set(jobs.filter(job => job.conclusion === 'success').map(job => job.name));
-  const checks = ['check_source', 'check_notes', 'check_ios_test'];
-  if (!fix) checks.push('check_ios_build');
-  if (plan.android !== null) checks.push('check_artifact', 'check_update_dialog');
+  // Jobs API 返回流程图上的显示名称，需与 release-candidate.yml 中的 name 一致。
+  const checks = ['Check Merge Eligibility', 'Check Release Notes', 'iOS / Check Test Results'];
+  if (!fix) checks.push('iOS / Check Release Build Reuse');
+  if (plan.android !== null) checks.push('Android / Check Release Artifacts', 'Android / Check Test Results');
   if (!checks.every(job => successes.has(job))) {
-    throw new Error('候选 CI 必须通过文案、所选平台和 iOS 归档计划检查。');
+    throw new Error('候选 CI 必须通过文案和所选平台的检查。常规 iOS 发版还需通过构建包复用检查（iOS / Check Release Build Reuse）。');
   }
   if (fix) {
     const candidate = JSON.parse(required('IOS_ARCHIVE_CANDIDATE'));

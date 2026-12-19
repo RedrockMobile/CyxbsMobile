@@ -55,7 +55,7 @@ async function recordReview(client, { versionId, buildId, appId, version, buildN
   const { github, context } = client;
   const { number, title } = context.payload.pull_request;
   const latest = await latestRelease(client);
-  if (!latest || latest.number < number) throw new Error(`未查到已提审的 PR #${number}，请重跑 track。`);
+  if (!latest || latest.number < number) throw new Error(`未查到已提审的 PR #${number}，请重跑 iOS / Track App Store Review。`);
   if (latest.number !== number) return false;
   // 合入后仍能编辑 PR 标题。保留提审时的版本号和工程构建号，供拒审后补发。
   if (sourceSha !== await reviewSource(client, context.payload.pull_request)) throw new Error('归档提交与发版 PR 不符。');

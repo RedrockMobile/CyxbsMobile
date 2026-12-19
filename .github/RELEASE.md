@@ -10,7 +10,7 @@
 flowchart TD
     PR["填写标题和发版文案"] --> SCOPE{"本次发哪些端？"}
     SCOPE -->|含 Android| A["构建正式 APK 并运行模拟器测试"]
-    SCOPE -->|含 iOS| I["并行执行模拟器测试和归档计划核验"]
+    SCOPE -->|含 iOS| I["并行测试模拟器包、检查能否复用 TestFlight 包"]
     A --> PASS{"所选平台的检查都通过？"}
     I --> PASS
     PASS -->|否| CHECKS["请查看《发版排障》<br/>PR 检查失败"]

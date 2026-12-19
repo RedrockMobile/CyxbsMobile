@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   create:
+    name: iOS / Create Fix Branch
     if: >-
       ${{ github.event.issue.pull_request && github.event.comment.user.login == 'github-actions[bot]' &&
           contains(github.event.comment.body, '- [x] 创建 iOS 修复分支') }}

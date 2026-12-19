@@ -16,6 +16,7 @@ concurrency:
 jobs:
   # 复用日常包时不创建标签。重新归档和拒审修复都固定通过测试的源提交。
   pin_source:
+    name: iOS / Pin Release Source
     if: >-
       ${{ github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository &&
           ((github.event.pull_request.head.ref == 'develop' && !endsWith(github.event.pull_request.title, '-android')) ||
@@ -57,6 +58,7 @@ jobs:
 
   # iOS 单端发版也要同步合并历史。双端发版由 Android 同步，避免与版本回写竞争。
   sync_release:
+    name: iOS / Sync Release to Develop
     needs: pin_source
     if: >-
       ${{ !cancelled() && github.event.pull_request.merged &&
@@ -99,6 +101,7 @@ jobs:
             core.setFailed('合并冲突，请按修复 PR 的评论手动同步到 develop。');
 
   archive:
+    name: iOS / Archive for App Store
     needs: pin_source
     if: needs.pin_source.outputs.archive != ''
     runs-on: ubuntu-latest
@@ -123,12 +126,14 @@ jobs:
 
   # 新归档的符号上传与提审并行，复用的日常包已经上传过符号。
   bugly:
+    name: iOS
     needs: archive
     uses: ./.github/workflows/ios-symbols.yml
     with:
       archive_action_id: ${{ needs.archive.outputs.archive_action_id }}
 
   publish:
+    name: iOS / Submit for App Review
     needs: [pin_source, archive]
     # 只有已核验的日常包允许跳过归档，重打任务失败时禁止回退到旧包。
     if: >-
@@ -158,6 +163,7 @@ jobs:
 
   # 登记评论或启用失败时可单独重跑，不会再次提审，也不需要 Apple 密钥。
   track:
+    name: iOS / Track App Store Review
     needs: publish
     if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.review != '' }}
     runs-on: ubuntu-latest

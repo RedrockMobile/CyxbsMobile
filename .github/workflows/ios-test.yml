@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   build:
-    name: 构建 Release 模拟器包
+    name: Build Release Simulator App
     runs-on: macos-26
     timeout-minutes: 120
     outputs:
@@ -79,7 +79,7 @@ jobs:
           path: ${{ runner.temp }}/DerivedData/CompilationCache.noindex
           key: ios-compiler-v1-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ steps.xcode.outputs.project }}
           restore-keys: ios-compiler-v1-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-
-      - name: 构建 iOS Release 模拟器应用和 UI 测试包
+      - name: Build the Release simulator app and UI test runner
         id: build
         shell: bash
         run: |
@@ -131,7 +131,7 @@ jobs:
           overwrite: true
 
   simulator:
-    name: 测试 · ${{ matrix.title }}
+    name: Test · ${{ matrix.title }}
     needs: build
     runs-on: macos-26
     timeout-minutes: 30
@@ -140,9 +140,9 @@ jobs:
       matrix:
         include:
           - suite: courses
-            title: 登录与课表
+            title: 登录和课表
           - suite: schedules
-            title: 事务、清单与同步
+            title: 事务和清单
     steps:
       - name: 提前启动独立 iPhone 模拟器
         run: |

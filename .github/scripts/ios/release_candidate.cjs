@@ -18,7 +18,8 @@ function findDailyRun(repo, sha) {
 /** 单独重跑外测时沿用前一次成功归档；若重跑归档本身，则只看最新一次归档结果。 */
 function readArchiveJob(id) {
   const path = `repos/${required('GITHUB_REPOSITORY')}/actions/runs/${id}/jobs?filter=all&per_page=100`;
-  const query = '[.jobs[] | select(.name == "archive")] | max_by(.id) | {status, conclusion}';
+  // Jobs API 返回 ios-daily.yml 中的显示名，只等归档完成，不等外测。
+  const query = '[.jobs[] | select(.name == "iOS / Archive for TestFlight")] | max_by(.id) | {status, conclusion}';
   const job = JSON.parse(execFileSync('gh', ['api', path, '--jq', query], { encoding: 'utf8' }));
   if (job.status) return job;
   // confirm 尚未完成时，GitHub 可能还没有创建 archive。只在这个窗口查运行状态，

@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   emulator:
-    name: 测试 · ${{ matrix.title }}
+    name: Test · ${{ matrix.title }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -31,11 +31,11 @@ jobs:
       matrix:
         include:
           - suite: update
-            title: 线上更新与下载
+            title: 更新弹窗和下载
           - suite: courses
-            title: 登录与课表
+            title: 登录和课表
           - suite: schedules
-            title: 事务、清单与同步
+            title: 事务和清单
     steps:
       - uses: actions/checkout@v7
         with:

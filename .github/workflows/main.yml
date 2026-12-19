@@ -17,7 +17,8 @@ concurrency:
 
 jobs:
   # 确认入口随日常 PR 出现，独立于构建结果评论。合入前不接触 Apple 发布环境。
-  testflight_request:
+  post_testflight_request:
+    name: iOS / Post TestFlight Request
     if: >-
       ${{ github.base_ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository &&
           !startsWith(github.head_ref, 'sync/ios-fix/') }}
@@ -36,7 +37,8 @@ jobs:
             const { postRequest } = require('./.github/scripts/ios/testflight_request.cjs');
             await postRequest({ github, context });
 
-  on_start_build:
+  notify_ci_start:
+    name: Notify CI Start
     continue-on-error: true
     runs-on: ubuntu-latest
     steps:
@@ -50,7 +52,8 @@ jobs:
           LARK_BOT_APP_SECRET: ${{ secrets.LARK_BOT_APP_SECRET }}
         run: python3 .github/scripts/notifications/lark.py start
 
-  build:
+  build_android_download:
+    name: Android / Build Download APK (test)
     runs-on: ubuntu-latest
     outputs:
       apk_url: ${{ steps.upload.outputs.artifact-url }}
@@ -85,8 +88,8 @@ jobs:
           retention-days: 15
           overwrite: true
 
-  build_pro:
-    name: Android / 构建 pro Release
+  build_android_pro:
+    name: Android / Build Release APK (pro)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     outputs:
@@ -117,7 +120,7 @@ jobs:
 
   android_test:
     name: Android
-    needs: build_pro
+    needs: build_android_pro
     uses: ./.github/workflows/android-test.yml
     with:
       apk_artifact: android-ui
@@ -127,9 +130,10 @@ jobs:
     uses: ./.github/workflows/ios-test.yml
 
   pr_checks:
+    name: Check PR Results
     # 只汇总构建与测试。失败时仍发送具体结果和已生成的下载链接。
     if: ${{ !cancelled() }}
-    needs: [build, build_pro, android_test, ios_test]
+    needs: [build_android_download, build_android_pro, android_test, ios_test]
     runs-on: ubuntu-latest
     permissions:
       contents: read

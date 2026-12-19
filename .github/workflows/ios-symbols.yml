@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   upload:
+    name: Upload dSYM to Bugly
     # 只在受保护分支合入后取密钥。符号上传失败时保留警告，外测和提审独立运行。
     if: github.event.pull_request.merged && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/release')
     environment: github-ios-distribution

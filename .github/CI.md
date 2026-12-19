@@ -9,7 +9,7 @@ flowchart LR
     PR["发起或更新 PR"] -->|目标为 develop 或 alpha/*| DAILY["生成下载包<br/>并行测试 Android 和 iOS"]
     PR -->|目标为 release| RC["按标题选择平台<br/>生成候选包并测试"]
     DAILY -->|PR 已勾选外测并合入 develop 后| DT["Xcode Cloud 构建并上传外测包"]
-    RC -->|develop 含 iOS| TF["并行核对日常包复用计划"]
+    RC -->|develop 含 iOS| TF["检查能否复用 TestFlight 包"]
     PUSH["推送到 develop"] --> WEB["部署 GitHub Pages"]
     MERGE["develop 合入 release"] -->|含 Android| APK["发布到官网和 GitHub Release"]
     MERGE -->|含 iOS| STORE["提交 App Store 审核"]
@@ -38,16 +38,18 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    PR["日常 PR 或手动运行"] --> APK["Android test Release<br/>ARM64 真机包"]
-    PR --> ANDROID["构建 Android pro ARM64 Release"]
-    PR --> IOS["构建 iOS Release 模拟器包"]
+    PR["日常 PR 或手动运行"] --> APK["Android / Build Download APK (test)<br/>ARM64 真机包"]
+    PR --> START["Notify CI Start"]
+    PR -->|符合条件的 develop PR| REQUEST["iOS / Post TestFlight Request"]
+    PR --> ANDROID["Android / Build Release APK (pro)"]
+    PR --> IOS["iOS / Build Release Simulator App"]
     APK --> UPLOAD["上传下载包，保留 15 天"]
     ANDROID --> AT["3 组并行测试"]
     IOS --> IT["2 组并行测试"]
-    UPLOAD --> RESULT["pr_checks 汇总下载包和双端测试"]
-    RESULT -->|通过且合入 develop| ASK{"合入前已勾选外测？"}
+    UPLOAD --> RESULT["Check PR Results<br/>汇总下载包和双端测试"]
+    RESULT -->|通过且合入 develop| ASK{"iOS / Check TestFlight Request<br/>合入前已勾选外测？"}
     ASK -->|否| END["不启动 Cloud"]
-    ASK -->|是| CLOUD["Xcode Cloud 真机归档、签名、上传"]
+    ASK -->|是| CLOUD["iOS / Archive for TestFlight<br/>Xcode Cloud 真机归档、签名、上传"]
     CLOUD --> BUILD["核对上传结果并保留 Build 记录"]
     BUILD --> SYMBOLS["GitHub 上传 dSYM 到 Bugly"]
     BUILD --> LATEST{"仍是 develop 最新提交？"}
@@ -62,39 +64,40 @@ GitHub 并行生成 Android 下载包、运行 Android 和 iOS 模拟器测试�
 
 **如果临近发版，必须等 `release` 发版 PR 合入并成功提交 App Store 审核后，才能勾选。**提前申请 TestFlight 外测可能导致正式版无法并行送审，延误发版。
 
-连续合入时，CI 会检查最新提交。已开始的 Cloud 归档会继续执行。`archive` 保存上传记录后，`distribute` 只向外部测试员分发最新提交。外测申请失败可以单独重跑 `distribute`，不需要重新归档。
+连续合入时，已启动的 Cloud 归档会继续执行。CI 只向外部测试员分发最新提交。外测申请失败时，单独重跑 `iOS / Distribute via TestFlight` 即可，无需重新归档。
 
 成员可以从 PR 评论、飞书消息或 Actions 运行页的 **Artifacts** 直接下载真机包。文件名末尾是打包完成时的北京时间，例如 `CyxbsMobile-test-20261219-1550.apk`。日常 CI 用同一份测试证书签名 `pro` ARM64 包和独立测试 APK。这两个包通过临时附件 `android-ui` 传给模拟器，保留 1 天。
 
-任一任务失败或意外跳过，`pr_checks` 就会失败。飞书的开始通知和结果通知都不计入检查。要让失败的检查阻止合入，请在目标分支的保护规则中将 `pr_checks` 设为必需检查。
+下载包构建或双端自动化测试失败、意外跳过时，`Check PR Results` 会失败。飞书通知和 TestFlight 勾选评论不计入汇总。要阻止检查失败的 PR 合入，请在目标分支的保护规则中将 `Check PR Results` 设为必需检查。
 
 ## 发版 PR
 
 ```mermaid
 flowchart TD
-    PR["develop、release-test 或 ios-fix → release"] --> SOURCE["检查来源分支和草稿状态"]
-    SOURCE --> TITLE["校验标题"]
-    SOURCE --> BODY["校验所选平台的文案"]
+    PR["develop、release-test 或 ios-fix → release"] --> SOURCE["Check Release Eligibility<br/>检查来源分支和草稿状态"]
+    SOURCE --> TITLE["Check Release Title<br/>校验标题"]
+    SOURCE --> BODY["Check Release Notes<br/>校验所选平台的文案"]
     TITLE --> NOTES["按标题选择平台"]
     BODY --> NOTES
-    NOTES -->|含 Android| VERSION["检查线上版本"]
-    VERSION --> ARM["构建 ARM64 正式包和同签名的 UI 测试 APK"]
-    ARM --> FILES["校验正式 APK 和 mapping"]
+    NOTES -->|含 Android| VERSION["Android / Check Release Version"]
+    VERSION --> ARM["Android / Build Release APK<br/>含同签名的 UI 测试 APK"]
+    ARM --> FILES["Android / Check Release Artifacts<br/>校验正式 APK 和 mapping"]
     ARM --> AT["Android 3 组并行测试"]
-    NOTES -->|含 iOS| IT["构建 iOS 模拟器包<br/>2 组并行测试"]
+    NOTES -->|含 iOS| IT["iOS / Build Release Simulator App<br/>2 组并行测试"]
     FILES --> CHECK{"所选平台检查通过？"}
-    AT --> CHECK
-    NOTES -->|develop 且含 iOS| TF["核对版本和日常包，记录复用或重打计划"]
-    IT --> CHECK
+    AT --> ANDROID_RESULT["Android / Check Test Results"] --> CHECK
+    NOTES -->|develop 且含 iOS| TF["iOS / Check Release Build Reuse<br/>检查能否复用 TestFlight 包"]
+    IT --> IOS_RESULT["iOS / Check Test Results"] --> CHECK
     TF --> CHECK
-    CHECK --> REPORT["更新 PR 评论，列出检查结果和测试方式"]
+    CHECK --> REPORT["Post Release Summary<br/>更新发版确认评论"]
+    SOURCE & BODY & IOS_RESULT & TF --> GATE["Check Merge Eligibility<br/>核对来源与所需的 iOS 检查"]
 ```
 
 双端发版时，GitHub 并行运行 Android 检查和 iOS 模拟器测试。发版 PR 全程不使用 Apple 密钥。模拟器按发版标题测试。版本相同才等待当前提交的日常归档，无需等待外测审核。PR 评论会列出复用的 Build 或合入后重打的原因。归档记录与来源不符时，检查失败。
 
-含 iOS 的正式发版需要模拟器测试和归档计划核验都通过，`check_source` 才允许合入。拒审修复只需通过 iOS 模拟器测试和来源校验。`release-test` 只做联调，不匹配日常包，`check_source` 会阻止合入。
+只有 `develop → release` 且包含 iOS 的 PR 才会运行 `iOS / Check Release Build Reuse`。没有可复用的包时，CI 会记录合入后重新打包的计划，检查也能通过。拒审修复和 `release-test` 联调会跳过这项检查。如果发版范围包含 iOS，模拟器测试就会照常运行。`Check Merge Eligibility` 会阻止联调分支合入。
 
-标题决定发版平台。`check_notes` 对每个选中的平台优先校验单独发版文案，留空时才校验通用发版文案。填写示例见[填写发版 PR](RELEASE.md#填写发版-pr)。
+标题决定发版平台。`Check Release Notes` 对每个选中的平台优先校验单独发版文案，留空时才校验通用发版文案。填写示例见[填写发版 PR](RELEASE.md#填写发版-pr)。
 
 ## 合入后发布
 
@@ -129,7 +132,7 @@ flowchart TD
 - **Apple 审核被拒**时，按[拒审处理流程图](RELEASE_TROUBLESHOOTING.md#ios-拒审后补发)判断是否需要换包。拒审期间暂停 `develop` 的 iOS 归档、外测和提审。
 - **补发后同步到 develop 冲突**时，按[同步冲突处理流程图](RELEASE_TROUBLESHOOTING.md#ios-修复同步冲突)解决冲突。Cloud 补发继续运行。
 
-提审成功后，`track` 在原 PR 登记构建并启用审核查询。定时任务只跟踪最新的双端或 iOS 正式发版 PR，跳过仅发 Android 的 PR 和联调 PR。没有待审构建时，任务会停用自己。手动在 Apple 后台重新提交后，请在后台跟进结果。
+提审成功后，`iOS / Track App Store Review` 在原 PR 登记构建并启用审核查询。定时任务只跟踪最新的双端或 iOS 正式发版 PR，跳过仅发 Android 的 PR 和联调 PR。没有待审构建时，任务会停用自己。手动在 Apple 后台重新提交后，请在后台跟进结果。
 
 每次推送到 `develop` 都会触发 Web 部署，包括日常 PR 合入和 Android 发布后的版本同步。部署工作流先用 Gradle 构建 Wasm，再将构建结果上传到 GitHub Pages。
 
@@ -179,7 +182,7 @@ Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → andr
 
 模拟器启动失败或 adb 断开时，可能只有部分文件。此时先查看 Actions 中模拟器步骤的日志。
 
-iOS 的 `build` 任务用 `build-for-testing` 编译一次 Release 应用和 UI 测试包。构建成功后，两个 `simulator` 任务并行启动，各自在独立模拟器上用 `test-without-building` 执行本组用例。本地和 GitHub CI 的模拟器都只编译 ARM64。真机归档使用 Xcode Cloud 的环境和依赖，不读取 GitHub 缓存。
+`iOS / Build Release Simulator App` 用 `build-for-testing` 编译一次 Release 应用和 UI 测试包。构建成功后，两组 iOS 测试并行启动，各自在独立模拟器上用 `test-without-building` 执行本组用例。本地和 GitHub CI 的模拟器都只编译 ARM64。真机归档使用 Xcode Cloud 的环境和依赖，不读取 GitHub 缓存。
 
 日常和发版 PR 的 Actions 摘要列出 Gradle 总耗时、Kotlin/Native 链接耗时、模拟器 Kotlin 编译任务和 Xcode 编译缓存的命中情况。到 **Artifacts** 下载构建日志 `ios-simulator-build` 和分组日志 `ios-simulator-courses`、`ios-simulator-schedules`，保留 7 天。构建失败时只上传已生成的部分。
 
@@ -194,18 +197,18 @@ iOS 的 `build` 任务用 `build-for-testing` 编译一次 Release 应用和 UI 
 | 构建任务 | 缓存范围 |
 | --- | --- |
 | Android 日常 PR 的 `test` 和 `pro` 构建 | Gradle 依赖和构建结果，跳过 Groovy 脚本缓存 |
-| Android 发版 PR 的 `build_release` | 仅下载的依赖和 Gradle 发行包，排除签名文件、编译脚本和任务输出 |
+| 发版 PR 的 `Android / Build Release APK` | 仅下载的依赖和 Gradle 发行包，排除签名文件、编译脚本和任务输出 |
 | iOS 模拟器的 Kotlin 构建 | Gradle 依赖和可缓存的任务输出，以及 `~/.konan/dependencies` 下的 LLVM 和 libffi |
 | Kotlin/Native Release 依赖 | 仅 GitHub 模拟器构建启用。按架构、Xcode 构建版本和依赖版本表保存编译缓存。本地默认构建和 Cloud 真机归档保持原配置。 |
 | CocoaPods 下载 | 按 `Podfile.lock` 保存下载缓存。锁文件变化时复用已有依赖，每次仍执行 `pod install --deployment`，按目标平台切换依赖。 |
 | Swift 和 Clang 编译 | 只保存 `DerivedData/CompilationCache.noindex`。同一平台、架构和 Xcode 构建版本下，原生工程变化时从上次快照恢复，由编译器按输入决定哪些结果可复用。 |
 
-发版 PR 只构建一次 `pro`。模拟器、内部群测试和合入后发布共用同一份 ARM64 正式包。独立的 UI 测试 APK 只负责运行用例，与正式包使用同一签名。[校验脚本](scripts/android/verify_test_apks.py) 会先核对版本、来源提交、文案和两个 APK 的 SHA256。若测试附件已过期，请重跑 `build_release` 和下游检查。
+发版 PR 只构建一次 `pro`。模拟器、内部群测试和合入后发布共用同一份 ARM64 正式包。独立的 UI 测试 APK 只负责运行用例，与正式包使用同一签名。[校验脚本](scripts/android/verify_test_apks.py) 会先核对版本、来源提交、文案和两个 APK 的 SHA256。若测试附件已过期，请重跑 `Android / Build Release APK` 和下游检查。
 
 | 工作流 | 测试任务 | 发版 PR 对应的检查 |
 | --- | --- | --- |
-| [android-test.yml](workflows/android-test.yml) | `android_test` | `check_update_dialog`，汇总更新、课表和日程三组结果 |
-| [ios-test.yml](workflows/ios-test.yml) | `ios_test` | `check_ios_test`，汇总课表和日程两组结果 |
+| [android-test.yml](workflows/android-test.yml) | `android_test` | `Android / Check Test Results`，汇总更新、课表和日程三组结果 |
+| [ios-test.yml](workflows/ios-test.yml) | `ios_test` | `iOS / Check Test Results`，汇总课表和日程两组结果 |
 
 <details>
 <summary>Android 线上更新检查与本地复现</summary>
@@ -257,10 +260,22 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 | 配置位置 | 内容 |
 | --- | --- |
 | `release` 分支规则 | 要求来源分支跟上最新 `release`，至少 1 人审批，仅允许 **Create a merge commit** |
-| 必需检查 | `check_source`、`check_title`、`check_notes`、`check_version`、`build_release`、`check_artifact`、`check_update_dialog`。iOS 检查汇总到 `check_source` |
+| 新工作流的必需检查 | `Check Merge Eligibility`、`Check Release Title`、`Check Release Notes`、`Android / Check Release Version`、`Android / Build Release APK`、`Android / Check Release Artifacts`、`Android / Check Test Results`。iOS 检查汇总到 `Check Merge Eligibility` |
 | GitHub App | 用于 Android 版本回写和双端同步。仅给专用 App 配置所需的 `release` 和 `develop` 写入权限 |
 | Actions 变量和密钥 | Variable `RELEASE_APP_CLIENT_ID` 和 Secret `RELEASE_APP_PRIVATE_KEY` 用于签发 App 短期令牌 |
 | Android 发布 | 沿用签名配置和 `KEY_CYXBS_URL`。Secret `RELEASE_TOKEN` 只用于官网写入。可选的 Bugly 补传需要 `BUGLY_APP_ID` 和 `BUGLY_APP_KEY` |
+
+等新工作流合入 `develop` 后，再到 [release 规则集](https://github.com/RedrockMobile/CyxbsMobile/settings/rules/23976526) 替换以下必需检查，来源均选 GitHub Actions。提前切换会让旧工作流一直等待新检查。
+
+| 原检查名 | 新检查名 |
+| --- | --- |
+| `check_source` | `Check Merge Eligibility` |
+| `check_title` | `Check Release Title` |
+| `check_notes` | `Check Release Notes` |
+| `check_version` | `Android / Check Release Version` |
+| `build_release` | `Android / Build Release APK` |
+| `check_artifact` | `Android / Check Release Artifacts` |
+| `check_update_dialog` | `Android / Check Test Results` |
 
 ### iOS 发布配置
 

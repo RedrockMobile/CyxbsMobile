@@ -25,10 +25,10 @@ function artifactTable(entries) {
 
 /** 汇总日常构建产物，仅在同仓库 develop PR 的最新提交下更新下载链接。 */
 async function reportDailyArtifacts({ github, context, core }, results) {
-  const build = results.build.outputs;
+  const download = results.build_android_download.outputs;
   const table = artifactTable([
-    ['Android test 真机下载包', build.app_size, build.apk_name, build.apk_url],
-    ['Android pro ARM64 自动化测试包', results.build_pro.outputs.app_size],
+    ['Android test 真机下载包', download.app_size, download.apk_name, download.apk_url],
+    ['Android pro ARM64 自动化测试包', results.build_android_pro.outputs.app_size],
     ['iOS Release 模拟器应用（含 Widget）', results.ios_test.outputs.app_size],
   ]);
   await core.summary.addRaw(table).write();
