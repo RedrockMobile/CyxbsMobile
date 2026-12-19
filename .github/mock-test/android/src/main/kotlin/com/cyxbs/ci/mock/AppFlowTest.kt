@@ -1,0 +1,154 @@
+package com.cyxbs.ci.mock
+
+import android.content.Intent
+import android.net.ConnectivityManager
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Condition
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import java.io.File
+import java.util.regex.Pattern
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+
+/** 按宿主机指定的阶段执行，跨阶段保留账号和本地日程。 */
+class AppFlowTest {
+  private val instrumentation = InstrumentationRegistry.getInstrumentation()
+  private val device = UiDevice.getInstance(instrumentation)
+
+  /** 在 Runner 关闭被测 Activity 前保存失败现场，避免 adb 只能截到桌面。 */
+  @get:Rule
+  val failureReport: TestWatcher = object : TestWatcher() {
+    /** 各项采集互不影响，失败时保留原始断言，由宿主机补采。 */
+    override fun failed(e: Throwable, description: Description) {
+      val directory = instrumentation.targetContext.externalCacheDir ?: return
+      runCatching { device.takeScreenshot(File(directory, "failure.png")) }
+      runCatching {
+        val activities = device.executeShellCommand("dumpsys activity activities")
+        File(directory, "failure.txt").writeText(activities.lineSequence()
+          .filter { it.contains("ResumedActivity", ignoreCase = true) }
+          .joinToString("\n"))
+      }
+      runCatching { device.dumpWindowHierarchy(File(directory, "failure.xml")) }
+    }
+  }
+
+  private val phone = Phone(device)
+  private val schedules = ScheduleFlow(phone)
+
+  /** 每一阶段都从正式包的启动 Activity 进入。 */
+  @Before
+  fun start() {
+    val context = instrumentation.targetContext
+    val intent = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
+    context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+  }
+
+  /** 首次登录、退出重登是固定前置，独立场景按种子排序，最后验证原进程联网补传。 */
+  @Test
+  fun exercise() = with(phone) {
+    login()
+    find(By.text(Pattern.compile("我的|Profile"))).click()
+    // 当前首页课表浮层覆盖设置节点，等换页动画结束再点设置行。
+    settledObject(By.text(Pattern.compile("我的|Profile")))
+    homeEntry("设置", 1.33)
+    if (!device.wait(Until.hasObject(By.text("退出登录")), 2000) && device.hasObject(By.text(Pattern.compile("我的|Profile")))) {
+      homeEntry("设置", 1.33)
+    }
+    find(By.text("退出登录")).click()
+    find(By.text("是否退出登录？"))
+    find(By.text("确定")).click()
+    login()
+    val order = plan.getJSONArray("order")
+    for (i in 0 until order.length()) {
+      val name = order.getString(i)
+      println("UI 场景 $name")
+      when (name) {
+        "courses" -> CourseFlow(phone).verify()
+        "todo" -> schedules.todo()
+        "affair" -> schedules.affair()
+        else -> error(name)
+      }
+    }
+    verifyNetworkRecovery()
+  }
+
+  /** 仅在临时模拟器断开系统网络。adb reverse 仍能访问本机，因此同时让日程接口拒绝写入。
+   * 恢复后先在原进程检查补传，不能让下一次冷启动的同步掩盖网络回调失效。
+   */
+  private fun verifyNetworkRecovery() = with(phone) {
+    val network = instrumentation.targetContext.getSystemService(ConnectivityManager::class.java)
+    check(device.executeShellCommand("getprop ro.kernel.qemu").trim() == "1") { "只允许切换模拟器网络" }
+    check(device.executeShellCommand("settings get global airplane_mode_on").trim() == "0")
+    try {
+      control("offline")
+      device.executeShellCommand("cmd connectivity airplane-mode enable")
+      check(device.wait(Condition<UiDevice, Boolean> { network.activeNetwork == null }, 15000)) { "模拟器未断网" }
+      schedules.create("offline", "Local")
+      awaitServer(failed = true)
+      control("online")
+    } finally {
+      device.executeShellCommand("cmd connectivity airplane-mode disable")
+    }
+    awaitServer("Local", "Original")
+  }
+
+  /** 恢复后冷启动，确认离线新增已上传。远端改备注，本地离线改标题。 */
+  @Test
+  fun recover() = with(phone) {
+    openWeek()
+    awaitServer("Local")
+    control("offline")
+    control("remote")
+    schedules.edit("Local", "Revised")
+    awaitServer(failed = true)
+    control("online")
+    Unit
+  }
+
+  /** 再次同步后界面和后端必须同时包含两次独立修改。 */
+  @Test
+  fun merge() = with(phone) {
+    openWeek()
+    awaitServer("Revised", "RemoteNote")
+    find(By.desc("Revised，RemoteNote")).click()
+    find(By.text("RemoteNote"))
+    schedules.delete()
+  }
+
+  /** 复用同一份测试账号，首次登录和退出重登都处理协议提示。 */
+  private fun login() = with(phone) {
+    val consent = By.text("同意并继续")
+    var button = device.wait(Until.findObject(consent), 5_000L)
+    // Mock 测试前执行了 pm clear，系统可能再次显示更新检查时已关闭的兼容提示。
+    if (button == null && dismissPageSizeWarning()) {
+      button = device.wait(Until.findObject(consent), 5_000L)
+    }
+    (button ?: find(By.desc("同意用户协议和隐私政策"))).click()
+    val input = By.clazz("android.widget.EditText")
+    find(input)
+    val fields = device.findObjects(input).sortedBy { it.visibleBounds.top }
+    check(fields.size == 2) { "登录页预期有学号和密码两个输入框" }
+    fields.first().setText(requireNotNull(InstrumentationRegistry.getArguments().getString("mockTestStudent")))
+    fields.last().setText("000000")
+    find(By.text("登 录")).click()
+
+    find(By.text(Pattern.compile("今天和明天都没课咯～|样例课程 [0-9]{2}")))
+    Unit
+  }
+
+  /** 只在 Android 的 16 KB 兼容提示中点击“不再提示”，返回是否已点击。 */
+  private fun dismissPageSizeWarning(): Boolean {
+    if (!device.hasObject(By.pkg("android").res("android:id/alertTitle").text("Android App Compatibility"))) return false
+    if (!device.hasObject(By.pkg("android").res("android:id/message").textContains("16 KB compatible"))) return false
+    val button = device.findObject(By.pkg("android").res("android:id/button1").text("Don't Show Again"))
+      ?: return false
+    button.click()
+    return true
+  }
+
+}

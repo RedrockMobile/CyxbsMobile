@@ -100,7 +100,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Verify update dialog and course flow on Android emulator
+      - name: 验证 Android 更新、登录、课表、事务和清单
         id: emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -124,4 +124,4 @@ jobs:
           if-no-files-found: warn
       - name: 提示模拟器检查失败原因
         if: failure()
-        run: echo '::error::Android 模拟器检查失败：请查看上方日志，区分真实更新检查与 Mock 课表测试的失败步骤。'
+        run: echo '::error::Android 模拟器检查失败：请查看上方日志，区分真实更新检查与 Mock UI 测试的失败步骤。'

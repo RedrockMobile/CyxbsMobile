@@ -1,4 +1,4 @@
-"""在同一台 CI 模拟器上依次检查线上更新和 Mock 课表，失败时在关机前保存现场。"""
+"""在同一台 CI 模拟器上依次检查线上更新和 Mock UI 场景，失败时在关机前保存现场。"""
 
 import os
 from pathlib import Path
@@ -67,7 +67,7 @@ def main() -> int:
     with (directory / "logcat.txt").open("wb") as output:
         logcat = subprocess.Popen([
             "adb", "logcat", "-T", "1", "-v", "threadtime", "-b", "main", "-b", "system", "-b", "crash",
-            "crash:V", "AndroidRuntime:V", "System.err:V", "DEBUG:V", "libc:W", "linker:W",
+            "MockFlow:I", "crash:V", "AndroidRuntime:V", "System.err:V", "DEBUG:V", "libc:W", "linker:W",
             "ActivityManager:I", "ActivityTaskManager:I", "WindowManager:W", "ndk_translation:V", "*:S",
         ], stdout=output)
         try:

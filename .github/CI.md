@@ -21,8 +21,8 @@ flowchart LR
 | [main.yml](workflows/main.yml) | 向 `develop` 或 `alpha/*` 发起 PR、追加提交、重新打开 PR，或手动运行 | 生成下载包，汇总双端测试结果 |
 | [ios-daily.yml](workflows/ios-daily.yml) | 本仓库日常 PR 合入 `develop`（跳过 `sync/ios-fix/*` 同步） | 仅在合入前勾选外测时触发 Xcode Cloud 归档、上传并申请外测 |
 | [ios-symbols.yml](workflows/ios-symbols.yml) | 日常、正式或拒审修复归档成功后 | 从同一次 Cloud 归档提取主应用 dSYM，核对 UUID 后上传到 Bugly |
-| [android-test.yml](workflows/android-test.yml) | 由日常或发版工作流调用 | 在 Android 模拟器上检查线上更新和课表 |
-| [ios-test.yml](workflows/ios-test.yml) | 由日常或发版工作流调用 | 在 iPhone 模拟器上检查登录和课表 |
+| [android-test.yml](workflows/android-test.yml) | 由日常或发版工作流调用 | 在 Android 模拟器上检查线上更新并执行 UI 测试 |
+| [ios-test.yml](workflows/ios-test.yml) | 由日常或发版工作流调用 | 在 iPhone 模拟器上执行 UI 测试 |
 | [release-candidate.yml](workflows/release-candidate.yml) | 向 `release` 发起 PR、追加提交、重新打开、编辑 PR 或将草稿标为就绪 | 校验文案，按需生成 Android 包、核对 iOS 日常包 |
 | [android-publish.yml](workflows/android-publish.yml) | 推送到 `release` | 核对合入的 PR，选中 Android 才发布 |
 | [ios-publish.yml](workflows/ios-publish.yml) | 关闭目标为 `release` 的 PR | 复用匹配的日常包，或按标题重新归档并提审。拒审补发与同步到 `develop` 并行 |
@@ -43,8 +43,8 @@ flowchart TD
     PR --> IOS["iOS Release<br/>iPhone 模拟器"]
     APK --> UPLOAD["上传下载包，保留 15 天"]
     ANDROID --> UPDATE["检查线上更新弹窗和下载地址"]
-    UPDATE --> AT["清空应用数据，测试登录和课表"]
-    IOS --> IT["测试登录和课表"]
+    UPDATE --> AT["清空应用数据，执行 UI 测试"]
+    IOS --> IT["执行 UI 测试"]
     UPLOAD --> RESULT["pr_checks 汇总下载包和双端测试"]
     RESULT -->|通过且合入 develop| ASK{"合入前已勾选外测？"}
     ASK -->|否| END["不启动 Cloud"]
@@ -79,8 +79,8 @@ flowchart TD
     NOTES -->|含 Android| VERSION["检查线上版本"]
     VERSION --> ARM["构建 ARM64 正式包和同签名的 UI 测试 APK"]
     ARM --> FILES["校验正式 APK 和 mapping"]
-    ARM --> AT["Android 更新和课表测试"]
-    NOTES -->|含 iOS| IT["iOS 登录和课表测试"]
+    ARM --> AT["Android 更新和 UI 测试"]
+    NOTES -->|含 iOS| IT["iOS UI 测试"]
     FILES --> CHECK{"所选平台检查通过？"}
     AT --> CHECK
     IT -->|develop| TF["核对版本和日常包，记录复用或重打计划"]
@@ -136,16 +136,27 @@ flowchart TD
 
 | 平台 | 运行环境 | 测试步骤 |
 | --- | --- | --- |
-| Android | Ubuntu，Medium Phone（1080×2400，420 dpi），Google APIs 16 KB x86_64 镜像 | 先用真实接口检查更新，再通过 [UI Automator](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/CourseFlowTest.kt) 操作登录页和课表 |
-| iOS | GitHub macOS，正式工程的 `CyxbsMockTests` Scheme | 在新建的 iPhone 模拟器上通过 [XCUITest](../cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOSUITests/) 操作登录页和课表 |
+| Android | Ubuntu，Medium Phone（1080×2400，420 dpi），Google APIs 16 KB x86_64 镜像 | 先用真实接口检查更新，再通过 [UI Automator](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/AppFlowTest.kt) 验证登录、课表、事务和清单 |
+| iOS | GitHub macOS，正式工程的 `CyxbsMockTests` Scheme | 在新建的 iPhone 模拟器上通过 [XCUITest](../cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOSUITests/) 验证登录、课表、事务和清单 |
 
-两端都会查看整学期和第 1、2、6、7 周的课表，并打开课程详情。模拟器测试无需 Apple API 密钥。
+两端各自运行，不依赖另一台设备或 Apple API 密钥。先清数据登录、退出重登，再按随机顺序执行独立场景。场景内部的操作顺序固定。
+
+| 场景 | 检查内容 |
+| --- | --- |
+| 课表 | 整学期抽查，第 1–16 周逐周对照课程、教室、星期、首尾节次，核对同名不同教师、完全和部分重叠 |
+| 事务 | 在空闲日随机选取同一半天的起止节次，长按拖动、新建、编辑、关联清单，核对两处显示并删除 |
+| 清单 | 新增、编辑标题与备注、完成、恢复、删除 |
+| 离线与合并 | 最后单独运行。日程接口不可用时新增，恢复后检查补传。模拟远端改备注和本地改标题，重启后核对后端和页面是否同时保留两次修改 |
+
+Android 首次离线新增会切换模拟器飞行模式，恢复网络后在原进程检查补传。iOS 通过临时后端返回 503 模拟服务中断，恢复后重启应用检查补传。
+
+复现失败时，在下方运行命令末尾加上日志中 `UI seed=` 对应的值，例如 `--seed 5`。种子控制顺序和拖动选区，运行时的日期取自模拟器。
 
 Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → android-emulator-failure** 下载诊断附件，保留 7 天。日常和发版 PR 共用这套采集流程。
 
 | 文件 | 排查用途 |
 | --- | --- |
-| `stage.txt` | `update` 表示线上更新或下载检查失败，`mock` 表示登录或课表测试失败 |
+| `stage.txt` | `update` 表示线上更新或下载检查失败，`mock` 表示应用 UI 场景失败 |
 | `screenshot.png`、`hierarchy.xml` | 对照屏幕和控件树查看是否有系统弹窗。Mock 用例优先保存断言失败时的画面 |
 | `foreground.txt`、`exit-info.txt` | 确认前台 Activity、窗口焦点和应用进程退出原因 |
 | `logcat.txt` | 从安装前记录应用异常、系统崩溃和进程切换。用 `crash` 标签查看 CrashMonitor 捕获的 Error 日志 |
@@ -200,7 +211,7 @@ ANDROID_SERIAL=emulator-5556 PATH="$HOME/Library/Android/sdk/platform-tools:$PAT
   --apk /path/to/CyxbsMobile-v7.0.1-95-20261219-1550.apk --require-16kb
 ```
 
-复现课表测试时，从同一次发版 CI 下载正式包和 UI 测试附件，只解压 UI 测试附件，再传入两个 APK。脚本会清空目标模拟器上掌上重邮的应用数据，请使用测试模拟器。
+复现 UI 测试时，从同一次发版 CI 下载正式包和 UI 测试附件，只解压 UI 测试附件，再传入两个 APK。脚本会清空应用数据并临时切换飞行模式，请使用独立的测试模拟器。
 
 ```sh
 ANDROID_SERIAL=emulator-5556 python3 .github/mock-test/run.py android \
@@ -212,7 +223,7 @@ ANDROID_SERIAL=emulator-5556 python3 .github/mock-test/run.py android \
 <details>
 <summary>iOS 模拟器测试的本地复现</summary>
 
-在仓库根目录安装模拟器依赖，再用 `xcrun simctl list devices available` 查找未登录账号的 iPhone 模拟器 UUID。
+在仓库根目录安装模拟器依赖，再用 `xcrun simctl list devices available` 查找全新的 iPhone 测试模拟器 UUID。CI 使用 iPhone 17。复跑前请在测试模拟器卸载掌上重邮，确保再次从首次登录开始。
 
 ```sh
 IS_SIMULATOR=1 sh cyxbs-applications/pro/iosApp/ci_scripts/install_pods.sh
@@ -274,6 +285,8 @@ python3 .github/mock-test/run.py ios --action test-without-building \
 │   └── notifications/           # 飞书通知和 PR 评论
 ├── mock-test/
 │   ├── run.py                   # 临时后端和双端测试入口
+│   ├── scenarios.py             # 随机顺序、选区和逐周预期
+│   ├── schedules.py             # 日程写入、服务恢复和远端修改
 │   ├── fixtures/course.json     # 学号和模拟接口响应
 │   └── android/                 # 独立的 UI Automator 工程
 ├── PULL_REQUEST_TEMPLATE/

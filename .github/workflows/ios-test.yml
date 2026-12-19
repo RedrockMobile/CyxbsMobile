@@ -102,7 +102,7 @@ jobs:
             cp -R build/reports/profile "$RUNNER_TEMP/gradle-profile"
           fi
           python3 .github/scripts/ios/build_summary.py | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: 在 iPhone 模拟器上测试登录和课表
+      - name: 在 iPhone 模拟器上测试登录、课表、事务和清单
         shell: bash
         env:
           DEVICE_ID: ${{ steps.build.outputs.device }}

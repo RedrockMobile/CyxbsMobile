@@ -169,6 +169,8 @@
 		1A5A5EF12361A82E00543BAE /* UserItemTool.m in Sources */ = {isa = PBXBuildFile; fileRef = 1A5A5EF02361A82E00543BAE /* UserItemTool.m */; };
 		1A9B7684235F50A900725937 /* CyxbsMobile2019_iOSTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 1A9B7683235F50A900725937 /* CyxbsMobile2019_iOSTests.m */; };
 		1A9B768F235F50A900725937 /* CyxbsMobile2019_iOSUITests.m in Sources */ = {isa = PBXBuildFile; fileRef = 1A9B768E235F50A900725937 /* CyxbsMobile2019_iOSUITests.m */; };
+		AC100001235F50A900725937 /* CourseFlow.m in Sources */ = {isa = PBXBuildFile; fileRef = AC200001235F50A900725937 /* CourseFlow.m */; };
+		AC100002235F50A900725937 /* ScheduleFlow.m in Sources */ = {isa = PBXBuildFile; fileRef = AC200002235F50A900725937 /* ScheduleFlow.m */; };
 		1ABE8026238D01EC00E88C4E /* CheckInViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 1ABE8025238D01EC00E88C4E /* CheckInViewController.m */; };
 		1AC2550523C9AB3700DF0475 /* CheckedInDot.m in Sources */ = {isa = PBXBuildFile; fileRef = 1AC2550423C9AB3700DF0475 /* CheckedInDot.m */; };
 		1AC2550823C9B14F00DF0475 /* DidNotCheckInDot.m in Sources */ = {isa = PBXBuildFile; fileRef = 1AC2550723C9B14F00DF0475 /* DidNotCheckInDot.m */; };
@@ -818,6 +820,9 @@
 		1A9B7685235F50A900725937 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		1A9B768A235F50A900725937 /* CyxbsMobile2019_iOSUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CyxbsMobile2019_iOSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1A9B768E235F50A900725937 /* CyxbsMobile2019_iOSUITests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CyxbsMobile2019_iOSUITests.m; sourceTree = "<group>"; };
+		AC200000235F50A900725937 /* AppFlow.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppFlow.h; sourceTree = "<group>"; };
+		AC200001235F50A900725937 /* CourseFlow.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CourseFlow.m; sourceTree = "<group>"; };
+		AC200002235F50A900725937 /* ScheduleFlow.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ScheduleFlow.m; sourceTree = "<group>"; };
 		1A9B7690235F50A900725937 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		1ABE8024238D01EC00E88C4E /* CheckInViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CheckInViewController.h; sourceTree = "<group>"; };
 		1ABE8025238D01EC00E88C4E /* CheckInViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CheckInViewController.m; sourceTree = "<group>"; };
@@ -2971,6 +2976,9 @@
 			isa = PBXGroup;
 			children = (
 				1A9B768E235F50A900725937 /* CyxbsMobile2019_iOSUITests.m */,
+				AC200000235F50A900725937 /* AppFlow.h */,
+				AC200001235F50A900725937 /* CourseFlow.m */,
+				AC200002235F50A900725937 /* ScheduleFlow.m */,
 				1A9B7690235F50A900725937 /* Info.plist */,
 			);
 			path = CyxbsMobile2019_iOSUITests;
@@ -6080,6 +6088,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				1A9B768F235F50A900725937 /* CyxbsMobile2019_iOSUITests.m in Sources */,
+				AC100001235F50A900725937 /* CourseFlow.m in Sources */,
+				AC100002235F50A900725937 /* ScheduleFlow.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

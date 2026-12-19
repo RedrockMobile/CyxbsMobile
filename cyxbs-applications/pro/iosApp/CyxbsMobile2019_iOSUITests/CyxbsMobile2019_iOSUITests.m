@@ -1,112 +1,131 @@
-//
-//  CyxbsMobile2019_iOSUITests.m
-//  CyxbsMobile2019_iOSUITests
-//
-//  Created by 方昱恒 on 2019/10/22.
-//  Copyright © 2019 Redrock. All rights reserved.
-//
-
-#import <XCTest/XCTest.h>
-
-@interface CyxbsMobile2019_iOSUITests : XCTestCase
-
-@end
+#import "AppFlow.h"
 
 @implementation CyxbsMobile2019_iOSUITests
 
-/// 通过启动环境传入完整的临时后端地址，再操作登录、课表和课程详情。
-- (void)testLoginAndBrowseCourses {
+/// 只允许模拟器使用此入口，真机 Release 没有 Mock 地址注入能力。
+- (void)testAppFlows {
+#if TARGET_OS_SIMULATOR
     self.continueAfterFailure = NO;
-    NSDictionary<NSString *, NSString *> *environment = NSProcessInfo.processInfo.environment;
-    // GitHub 与本地共用启动脚本，端口由系统分配，学号来自同一份课表数据。
-    NSString *baseURL = environment[@"CYXBS_MOCK_TEST_BASE_URL"];
-    NSString *studentNumber = environment[@"CYXBS_MOCK_TEST_STUDENT"];
-    XCTAssertTrue(baseURL.length > 0, @"请通过 .github/mock-test/run.py 启动临时后端");
-    XCTAssertTrue(studentNumber.length > 0);
-
-    XCUIApplication *app = [[XCUIApplication alloc] init];
-    app.launchEnvironment = @{@"CYXBS_MOCK_TEST_BASE_URL": baseURL};
-    [app launch];
-
-    XCUIElement *consent = app.staticTexts[@"同意并继续"];
-    if ([consent waitForExistenceWithTimeout:5]) {
-        [consent tap];
-    } else {
-        [[self elementWithLabel:@"同意用户协议和隐私政策" type:XCUIElementTypeButton inApp:app] tap];
+    NSString *url = NSProcessInfo.processInfo.environment[@"CYXBS_MOCK_TEST_BASE_URL"];
+    XCTAssertTrue([url hasPrefix:@"http://127.0.0.1:"], @"需要本地测试服务");
+    self.app = [[XCUIApplication alloc] init];
+    self.app.launchEnvironment = @{@"CYXBS_MOCK_TEST_BASE_URL": url};
+    self.plan = [self request:@"plan"];
+    [self.app launch];
+    [self login];
+    // 课表抽屉在首页上层，部分系统无法直接读取下层的「设置」行。
+    [[[self.app.staticTexts matchingPredicate:[NSPredicate predicateWithFormat:@"label IN %@", @[@"我的", @"Profile"]]] firstMatch] tap];
+    [self tapX:0.2 y:self.app.frame.size.width * 1.33 / self.app.frame.size.height];
+    [[self element:@"退出登录" type:XCUIElementTypeAny] tap];
+    [self element:@"是否退出登录？" type:XCUIElementTypeAny];
+    [[self element:@"确定" type:XCUIElementTypeAny] tap];
+    [self login];
+    for (NSString *name in self.plan[@"order"]) {
+        [XCTContext runActivityNamed:name block:^(id<XCTActivity> activity) {
+            if ([name isEqualToString:@"courses"]) [self verifyCourses];
+            else if ([name isEqualToString:@"affair"]) [self verifyAffair];
+            else if ([name isEqualToString:@"todo"]) [self verifyTodo];
+            else XCTFail(@"未知场景 %@", name);
+        }];
     }
-    XCUIElement *studentField = [self elementWithLabel:@"请输入学号" type:XCUIElementTypeTextView inApp:app];
-    [studentField tap];
-    [studentField typeText:studentNumber];
-    XCUIElement *passwordField = [self elementWithLabel:@"默认统一认证码后六位" type:XCUIElementTypeTextView inApp:app];
-    [passwordField tap];
-    [passwordField typeText:@"000000"];
-    // 点击页面标题收起软键盘，露出登录按钮。
-    [app.staticTexts[@"登录"] tap];
-    [[self elementWithLabel:@"登 录" type:XCUIElementTypeButton inApp:app] tap];
+    [self verifySync];
+#else
+    XCTSkip(@"真机不允许使用模拟账号");
+#endif
+}
 
-    // 摘要只显示课程名，网格里的卡片还会读出教室，避免滑到网格卡片上。
-    NSPredicate *summaryLabel = [NSPredicate predicateWithFormat:@"label MATCHES %@ OR label == %@", @"样例课程 [0-9]{2}", @"今天和明天都没课咯～"];
-    XCUIElement *summary = [[app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:summaryLabel].firstMatch;
-    XCTAssertTrue([summary waitForExistenceWithTimeout:20]);
-    XCUICoordinate *header = [summary coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.5)];
-    XCUICoordinate *top = [app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.3)];
-    [header pressForDuration:0.05 thenDragToCoordinate:top];
-    // 冷启动可能先显示整学期，直接走界面上的「回到本周」。
-    if (![app.staticTexts[@"第六周"] waitForExistenceWithTimeout:2]) {
-        [[self elementWithLabel:@"回到本周" type:XCUIElementTypeButton inApp:app] tap];
-    }
-    [self elementWithLabel:@"第六周" type:XCUIElementTypeStaticText inApp:app];
+/// 首次安装和退出后均从登录页操作，通过同一份 fixture 校验账号是否正确。
+- (void)login {
+    NSString *student = NSProcessInfo.processInfo.environment[@"CYXBS_MOCK_TEST_STUDENT"];
+    XCTAssertTrue(student.length > 0);
+    XCUIElement *consent = self.app.staticTexts[@"同意并继续"];
+    if ([consent waitForExistenceWithTimeout:5]) [consent tap];
+    else [[self button:@"同意用户协议和隐私政策"] tap];
+    XCUIElement *number = [self element:@"请输入学号" type:XCUIElementTypeTextView];
+    [number tap];
+    [number typeText:student];
+    XCUIElement *password = [self element:@"默认统一认证码后六位" type:XCUIElementTypeTextView];
+    [password tap];
+    [password typeText:@"000000"];
+    [[self text:@"登录"] tap];
+    [[self button:@"登 录"] tap];
+    NSPredicate *loaded = [NSPredicate predicateWithFormat:@"label MATCHES %@ OR label == %@", @"样例课程 [0-9]{2}", @"今天和明天都没课咯～"];
+    XCTAssertTrue([[[self.app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:loaded].firstMatch waitForExistenceWithTimeout:20]);
+}
 
-    // 同名课程的另一堂是周三的常规课，连同教室定位周五的双周课。
-    NSPredicate *evenWeekLabel = [NSPredicate predicateWithFormat:@"label CONTAINS %@ AND label CONTAINS %@", @"样例课程 05", @"教学楼 109"];
-    XCUIElement *evenWeekCourse = [app.buttons matchingPredicate:evenWeekLabel].firstMatch;
-    for (NSString *page in @[@"第五周", @"第四周", @"第三周", @"第二周", @"第一周", @"整学期"]) {
-        [self swipeCoursePage:page earlier:YES inApp:app];
-        if ([page isEqualToString:@"第二周"]) {
-            XCTAssertTrue([evenWeekCourse waitForExistenceWithTimeout:20]);
-        } else if ([page isEqualToString:@"第一周"]) {
-            [self courseCard:@"样例课程 03" inApp:app];
-            NSPredicate *hidden = [NSPredicate predicateWithFormat:@"exists == NO"];
-            XCTNSPredicateExpectation *expectation = [[XCTNSPredicateExpectation alloc] initWithPredicate:hidden object:evenWeekCourse];
-            XCTAssertEqual([XCTWaiter waitForExpectations:@[expectation] timeout:10], XCTWaiterResultCompleted, @"第一周不应出现双周课程");
-        } else if ([page isEqualToString:@"整学期"]) {
-            XCTAssertTrue([evenWeekCourse waitForExistenceWithTimeout:20]);
-            // 这门课从第九周开始，确认整学期也包含未抽查周的课程。
-            [self courseCard:@"样例课程 09" inApp:app];
+/// Runner 只读计划或控制模拟后端，不通过应用内部接口更改测试数据。
+- (NSDictionary *)request:(NSString *)action {
+    NSString *base = self.app.launchEnvironment[@"CYXBS_MOCK_TEST_BASE_URL"];
+    NSURL *url = [NSURL URLWithString:[base stringByAppendingFormat:@"/__test/%@", action]];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.HTTPMethod = [action isEqualToString:@"plan"] ? @"GET" : @"POST";
+    XCTestExpectation *done = [[XCTestExpectation alloc] initWithDescription:action];
+    __block NSDictionary *result;
+    [[[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        if (data && [(NSHTTPURLResponse *)response statusCode] == 200) {
+            result = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
         }
-    }
-
-    [[self elementWithLabel:@"回到本周" type:XCUIElementTypeButton inApp:app] tap];
-    [self elementWithLabel:@"第六周" type:XCUIElementTypeStaticText inApp:app];
-    [self courseCard:@"样例课程 01" inApp:app];
-    [self swipeCoursePage:@"第七周" earlier:NO inApp:app];
-    [[self courseCard:@"样例课程 01" inApp:app] tap];
-    [self elementWithLabel:@"教学楼 101" type:XCUIElementTypeAny inApp:app];
-    // 同名课程分周更换教师，通过教师字段核对详情来自第七周。
-    [self elementWithLabel:@"测试教师 03" type:XCUIElementTypeStaticText inApp:app];
+        [done fulfill];
+    }] resume];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[done] timeout:5], XCTWaiterResultCompleted);
+    XCTAssertNotNil(result, @"后端请求失败 %@", action);
+    return result;
 }
 
-/// 滑动一页并确认目标周次标题，防止连续手势跳过抽查页。
-- (void)swipeCoursePage:(NSString *)expectedTitle earlier:(BOOL)earlier inApp:(XCUIApplication *)app {
-    XCUICoordinate *left = [app coordinateWithNormalizedOffset:CGVectorMake(0.2, 0.5)];
-    XCUICoordinate *right = [app coordinateWithNormalizedOffset:CGVectorMake(0.8, 0.5)];
-    [(earlier ? left : right) pressForDuration:0.05 thenDragToCoordinate:(earlier ? right : left)];
-    [self elementWithLabel:expectedTitle type:XCUIElementTypeStaticText inApp:app];
+/// 轮询实际服务端快照。传入空标题表示必须没有遗留记录。
+- (void)expectTitle:(NSString *)title note:(NSString *)note {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:15];
+    NSArray *records;
+    do {
+        records = [self request:@"state"][@"records"];
+        if (!title && records.count == 0) return;
+        NSDictionary *row = records.firstObject;
+        if (records.count == 1 && [row[@"title"][@"data"] isEqual:title] &&
+            (!note || [row[@"description"][@"data"] isEqual:note])) return;
+        [NSThread sleepForTimeInterval:0.3];
+    } while (deadline.timeIntervalSinceNow > 0);
+    XCTFail(@"服务端预期 %@ / %@ 实际 %@", title, note, records);
 }
 
-/// 课表卡片的无障碍名称可以合并课程名和教室，按课程名匹配可点击的卡片。
-- (XCUIElement *)courseCard:(NSString *)name inApp:(XCUIApplication *)app {
-    NSPredicate *courseLabel = [NSPredicate predicateWithFormat:@"label CONTAINS %@", name];
-    XCUIElement *card = [app.buttons matchingPredicate:courseLabel].firstMatch;
-    XCTAssertTrue([card waitForExistenceWithTimeout:20], @"找不到课程卡片：%@", name);
-    return card;
-}
-
-/// 通过现有界面文字和类型定位控件，超时时在报告中标明相应文字。
-- (XCUIElement *)elementWithLabel:(NSString *)label type:(XCUIElementType)type inApp:(XCUIApplication *)app {
-    XCUIElement *element = [[app descendantsMatchingType:type] matchingIdentifier:label].firstMatch;
-    XCTAssertTrue([element waitForExistenceWithTimeout:20], @"等待控件超时：%@", label);
+/// 按无障碍名称等待控件，超时时报告目标名称。
+- (XCUIElement *)element:(NSString *)name type:(XCUIElementType)type {
+    XCUIElement *element = [[self.app descendantsMatchingType:type] matchingIdentifier:name].firstMatch;
+    // 已经呈现的网格、编辑页元素无需每次都等待一轮 XCTest 轮询。
+    XCTAssertTrue(element.exists || [element waitForExistenceWithTimeout:15], @"找不到 %@", name);
     return element;
 }
 
+/// 定位可点击控件，避免误点同名的下层文字。
+- (XCUIElement *)button:(NSString *)name { return [self element:name type:XCUIElementTypeButton]; }
+
+/// 定位 Compose 静态文字节点。
+- (XCUIElement *)text:(NSString *)name { return [self element:name type:XCUIElementTypeStaticText]; }
+
+/// 等待旧弹层退出，避免事件落在动画中的控件上。
+- (void)gone:(XCUIElement *)element {
+    XCTAssertTrue([element waitForNonExistenceWithTimeout:10], @"控件未消失 %@", element);
+}
+
+/// 仅用于没有独立无障碍节点的首页入口，按窗口比例定位。
+- (void)tapX:(CGFloat)x y:(CGFloat)y {
+    [[self.app coordinateWithNormalizedOffset:CGVectorMake(x, y)] tap];
+}
+
+/// 从底部课表摘要向上拖动，兼容事务占用摘要的情况。
+- (void)openWeek {
+    XCUIElement *tab = [self.app.staticTexts matchingPredicate:[NSPredicate predicateWithFormat:@"label IN %@", @[@"我的", @"Profile"]]].firstMatch;
+    XCTAssertTrue([tab waitForExistenceWithTimeout:20]);
+    XCUICoordinate *header = [self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.87)];
+    [header pressForDuration:0.05 thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.25)]];
+    if (![self.app.staticTexts[@"第六周"] waitForExistenceWithTimeout:3]) [[self button:@"回到本周"] tap];
+    [self text:@"第六周"];
+}
+
+/// 从抽屉标题栏下拉，避开课表网格的长按手势。
+- (void)closeWeek {
+    XCUICoordinate *header = [self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.12)];
+    [header pressForDuration:0.05 thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.85)]];
+    // 抽屉收起后仍有少量课表节点留在屏幕底部，底栏重新出现才表示已回到首页。
+    [self text:@"发现"];
+}
 @end

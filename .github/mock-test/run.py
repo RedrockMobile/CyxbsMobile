@@ -6,11 +6,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.parse import urlsplit
+
+from scenarios import make_plan
+from schedules import Schedules
 
 
 HERE = Path(__file__).resolve().parent
@@ -19,22 +23,33 @@ IOS_WORKSPACE = ROOT / "cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOS.xcwork
 ANDROID_TEST_PROJECT = HERE / "android"
 
 
-def request_handler(responses):
+def request_handler(responses, plan):
     """把 fixture 按 HTTP 方法和路径提供给原有客户端，检查配置的表单字段。"""
 
+    schedules = Schedules()
+
     class MockRequestHandler(BaseHTTPRequestHandler):
-        """按场景数据响应 GET 和 POST 请求。"""
+        """在同一端口处理应用请求和测试进程的场景指令。"""
 
         def respond(self):
-            """返回匹配的固定 JSON，缺少路由或请求参数时返回对应错误。"""
+            """日程变更走有状态的模拟后端，其他请求按方法和路径读取固定响应。"""
             path = urlsplit(self.path).path
             route = responses.get(f"{self.command} {path}")
-            if path == "/health" and self.command == "GET":
+            content = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            if path == "/__test/plan" and self.command == "GET":
+                status, body = 200, plan
+            elif path.startswith("/__test/") and self.command == "POST":
+                action = path.split("/")[-1]
+                status, body = 200, schedules.control(action)
+            elif (path == "/magipoke-todo/schedule" and self.command in ("POST", "PUT", "DELETE")) or (
+                path == "/magipoke-todo/schedule/sync" and self.command == "POST"
+            ):
+                status, body = schedules.respond(json.loads(content), path.endswith("/sync"))
+            elif path == "/health" and self.command == "GET":
                 status, body = 200, {"status": "ok"}
             elif route is None:
                 status, body = 404, {"info": f"Mock 未配置该请求：{self.command} {path}"}
             else:
-                content = self.rfile.read(int(self.headers.get("Content-Length", "0")))
                 fields = route.get("requestContains", [])
                 if any(field.encode() not in content for field in fields):
                     status, body = 400, {"info": "Mock 请求参数不匹配"}
@@ -50,6 +65,8 @@ def request_handler(responses):
 
         do_GET = respond
         do_POST = respond
+        do_PUT = respond
+        do_DELETE = respond
 
     return MockRequestHandler
 
@@ -94,25 +111,28 @@ def run_android(base_url, port, student, serial, app_apk, test_apk):
     endpoint = f"tcp:{port}"
     subprocess.run([*adb, "reverse", "--no-rebind", endpoint, endpoint], check=True)
     try:
-        result = subprocess.run(
-            [
-                *adb, "shell", "am", "instrument", "-w",
-                "-e", "mockTestBaseUrl", base_url,
-                "-e", "mockTestStudent", student,
-                "-e", "class", "com.cyxbs.ci.mock.CourseFlowTest",
-                "com.mredrock.cyxbs.mocktest/com.cyxbs.ci.mock.MockTestRunner",
-            ],
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            # 进程异常退出时也要先输出 instrumentation 的原始错误。
-            check=False,
-        )
-        print(result.stdout, end="", flush=True)
-        result.check_returncode()
-        # adb 有时在用例失败时仍返回 0，检查 AndroidJUnitRunner 的最终结果。
-        if not any(line.strip() == "OK (1 test)" for line in result.stdout.splitlines()):
-            raise SystemExit(1)
+        # Android 的 instrumentation 与 App 共进程。重新启动 Runner 保留 Room 和账号，模拟恢复联网后冷启动。
+        for phase in ("exercise", "recover", "merge"):
+            print(f"Android UI · {phase}", flush=True)
+            result = subprocess.run(
+                [
+                    *adb, "shell", "am", "instrument", "-w",
+                    "-e", "mockTestBaseUrl", base_url,
+                    "-e", "mockTestStudent", student,
+                    "-e", "class", f"com.cyxbs.ci.mock.AppFlowTest#{phase}",
+                    "com.mredrock.cyxbs.mocktest/com.cyxbs.ci.mock.MockTestRunner",
+                ],
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                # 进程异常退出时也要先输出 instrumentation 的原始错误。
+                check=False,
+            )
+            print(result.stdout, end="", flush=True)
+            result.check_returncode()
+            # adb 有时在用例失败时仍返回 0，检查 AndroidJUnitRunner 的最终结果。
+            if not any(line.strip() == "OK (1 test)" for line in result.stdout.splitlines()):
+                raise SystemExit(1)
     finally:
         subprocess.run([*adb, "reverse", "--remove", endpoint], check=False)
 
@@ -152,15 +172,17 @@ def main():
     """选择构建或测试动作，仅在执行用例时启动临时后端。"""
     parser = argparse.ArgumentParser(description=__doc__)
     platform = parser.add_subparsers(dest="platform", required=True)
-    android = platform.add_parser("android", help="使用 pro Release 包在 Android 测试模拟器跑课表用例")
+    android = platform.add_parser("android", help="使用 pro Release 包在 Android 模拟器运行 UI 测试")
     android.add_argument("--serial", default=os.environ.get("ANDROID_SERIAL"))
     android.add_argument("--app-apk", type=Path, help="复用已构建的 pro Release APK")
     android.add_argument("--test-apk", type=Path, help="复用已构建的独立测试 APK")
-    ios = platform.add_parser("ios", help="用正式 target 的 Release 模拟器包跑课表测试")
+    ios = platform.add_parser("ios", help="用正式 target 的 Release 模拟器包运行 UI 测试")
     ios.add_argument("--destination", required=True, help="xcodebuild 测试目标，例如 id=<模拟器 UUID>")
     ios.add_argument("--action", choices=("test", "build-for-testing", "test-without-building"),
                      default="test", help="默认构建并测试，CI 分两步执行")
     ios.add_argument("--derived-data", help="分步构建和测试时共用的 DerivedData 目录")
+    for command in (android, ios):
+        command.add_argument("--seed", type=int, help="复现独立场景顺序和课表长按选区")
     args = parser.parse_args()
 
     if args.platform == "ios" and args.action != "test":
@@ -171,7 +193,8 @@ def main():
             return run_ios(args, args.derived_data)
 
     fixture = json.loads((HERE / "fixtures/course.json").read_text(encoding="utf-8"))
-    with ThreadingHTTPServer(("127.0.0.1", 0), request_handler(fixture["responses"])) as server:
+    plan = make_plan(fixture["responses"], args.seed if args.seed is not None else secrets.randbits(32))
+    with ThreadingHTTPServer(("127.0.0.1", 0), request_handler(fixture["responses"], plan)) as server:
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
         host, port = server.server_address
