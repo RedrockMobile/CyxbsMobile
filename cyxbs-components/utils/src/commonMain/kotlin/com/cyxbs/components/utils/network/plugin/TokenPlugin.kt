@@ -51,7 +51,7 @@ private val AccountRequestSourceKey = AttributeKey<AccountRequestSource>("Accoun
 /**
  * 将网校请求切换至指定服务地址，保留请求参数和原账户，按新域名及端口更新认证来源。
  *
- * [path] 已包含需要的服务前缀，切回主站时传入原始路径。仅容灾切换可更新认证来源，
+ * [path] 已包含备用站的服务前缀和原业务路径。仅容灾切换可更新认证来源，
  * 普通 HTTP 重定向不能调用此入口，避免将任意跳转域名视为可信备用服务。
  */
 internal fun HttpRequestBuilder.switchServiceAddress(address: Url, path: String) {

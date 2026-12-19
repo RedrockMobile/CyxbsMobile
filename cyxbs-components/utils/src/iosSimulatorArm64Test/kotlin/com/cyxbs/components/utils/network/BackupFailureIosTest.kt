@@ -18,13 +18,14 @@ import platform.Foundation.NSURLErrorNotConnectedToInternet
 import platform.Foundation.NSURLErrorTimedOut
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** 直接使用 Darwin 引擎的异常类型，核对 iOS 的连接故障分类。 */
 @OptIn(ExperimentalForeignApi::class)
 class BackupFailureIosTest {
-  /** 在 iOS 上模拟主站无法解析，核对重试和后续请求都保留路径前缀及端口。 */
+  /** 模拟主站无法解析和切换后断连，验证 iOS 后续请求仍沿用备用站的路径和端口。 */
   @Test
   fun dnsFailureSwitchesCourseRequests() = runBlocking {
     val sends = mutableListOf<String>()
@@ -37,12 +38,17 @@ class BackupFailureIosTest {
       if (sends.size == 1) {
         throw DarwinHttpRequestException(NSError(NSURLErrorDomain, NSURLErrorCannotFindHost, null))
       }
+      if (sends.size == 3) {
+        throw DarwinHttpRequestException(NSError(NSURLErrorDomain, NSURLErrorCannotConnectToHost, null))
+      }
       jsonResponse("{}")
     }) { install(createBackupPlugin(state) { primary }) }
     try {
-      repeat(2) { client.get(primary + path) }
+      client.get(primary + path)
+      assertFailsWith<DarwinHttpRequestException> { client.get(primary + path) }
       assertEquals(backup + path, state.nativeBackupUrl(primary + path))
-      assertEquals(listOf(primary + path, backup + path, backup + path), sends)
+      client.get(primary + path)
+      assertEquals(listOf(primary + path, backup + path, backup + path, backup + path), sends)
     } finally { client.close() }
   }
 

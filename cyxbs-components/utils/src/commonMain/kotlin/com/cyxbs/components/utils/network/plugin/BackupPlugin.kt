@@ -41,8 +41,8 @@ fun nativeBackupUrl(originalUrl: String): String? = sharedBackupState.nativeBack
 private data class BackupUrlStatus(@SerialName("base_url") val baseUrl: String? = null)
 
 /**
- * 只在正式服务解析域名或建立连接失败时切换一次。[state] 由登录和业务客户端共用，
- * [baseUrl] 按请求读取以排除开发和模拟环境。
+ * 只在正式服务解析域名或建立连接失败时尝试备用地址。登录和业务客户端共用 [state]，
+ * 切换成功后本进程只请求备用站。[baseUrl] 按请求读取以排除开发和模拟环境。
  */
 internal fun createBackupPlugin(
   state: BackupState,
@@ -57,17 +57,15 @@ internal fun createBackupPlugin(
       ) return@on proceed(request)
 
       val cached = state.current
-      if (cached != null) request.switchServiceAddress(cached, cached.withPath(primary))
+      if (cached != null) {
+        // 备用站失败直接交给调用方，避免短暂断网导致全局回切和重复查询配置。
+        request.switchServiceAddress(cached, cached.withPath(primary))
+        return@on proceed(request)
+      }
       try {
         return@on proceed(request)
       } catch (failure: Exception) {
         if (!failure.shouldTryBackup()) throw failure
-        if (cached != null) {
-          // 清除失效的应急地址，恢复原始端口和路径，本次请求不再查询配置。
-          state.clear(cached)
-          request.switchServiceAddress(primary, primary.encodedPath)
-          return@on proceed(request)
-        }
         val backup = state.lookup() ?: throw failure
         request.switchServiceAddress(backup, backup.withPath(primary))
         val call = proceed(request)
@@ -116,14 +114,9 @@ internal class BackupState(
     return task.await()
   }
 
-  /** 并发切换时保留最先成功的地址，直到该地址失效或进程退出。 */
+  /** 并发切换时保留最先成功的地址，Ktor 和原生请求共用到进程退出。 */
   suspend fun activate(address: Url) = mutex.withLock {
     if (current == null) current = address
-  }
-
-  /** 迟到的旧请求不能清除新一轮已启用的备用地址。 */
-  suspend fun clear(address: Url) = mutex.withLock {
-    if (current === address) current = null
   }
 }
 

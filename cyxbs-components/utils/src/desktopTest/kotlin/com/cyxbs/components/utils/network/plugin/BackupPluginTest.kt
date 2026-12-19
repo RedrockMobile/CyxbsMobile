@@ -70,9 +70,9 @@ class BackupPluginTest {
     }
   }
 
-  /** 切换和回切都应沿用客户端默认超时或请求显式指定的超时。 */
+  /** 备用站沿用默认或请求指定的超时，拒绝连接时直接返回异常。 */
   @Test
-  fun connectTimeoutSwitchesAndConnectionRefusedRestoresPrimary() = runBlocking {
+  fun backupRespectsTimeoutsAndPropagatesConnectionRefused() = runBlocking {
     val sends = mutableListOf<String>()
     val client = HttpClient(RecordingHttpClientEngine { request ->
       sends += request.url.toString()
@@ -94,16 +94,19 @@ class BackupPluginTest {
     }
     try {
       client.post(primary + course)
-      client.post(primary + course) { timeout { connectTimeoutMillis = 3_000 } }
-      assertEquals(listOf(primary + course, backup + course, backup + course, primary + course), sends)
+      assertFailsWith<ConnectException> {
+        client.post(primary + course) { timeout { connectTimeoutMillis = 3_000 } }
+      }
+      assertEquals(listOf(primary + course, backup + course, backup + course), sends)
     } finally { client.close() }
   }
 
-  /** 缓存的备用地址解析失败时，本次只回主站一次，下次从主站开始，不能残留备用端口和路径。 */
+  /** 备用站连续解析失败也不重查配置，Ktor 和原生继续使用同一地址。 */
   @Test
-  fun cachedDnsFailureRestoresPrimaryOnce() = runBlocking {
+  fun repeatedDnsFailuresKeepActiveBackup() = runBlocking {
     val sends = mutableListOf<String>()
-    val state = BackupState(this) { backup }
+    var lookups = 0
+    val state = BackupState(this) { lookups++; backup }
     val client = HttpClient(RecordingHttpClientEngine { request ->
       sends += request.url.toString()
       if (sends.size in listOf(1, 3, 4)) throw UnknownHostException()
@@ -111,11 +114,13 @@ class BackupPluginTest {
     }) { install(createBackupPlugin(state) { primary }) }
     try {
       client.get(primary + course)
-      assertEquals(backup + course, state.nativeBackupUrl(primary + course))
-      assertFailsWith<UnknownHostException> { client.get(primary + course) }
-      assertNull(state.nativeBackupUrl(primary + course))
+      repeat(2) {
+        assertFailsWith<UnknownHostException> { client.get(primary + course) }
+        assertEquals(backup + course, state.nativeBackupUrl(primary + course))
+      }
       client.get(primary + course)
-      assertEquals(listOf(primary + course, backup + course, backup + course, primary + course, primary + course), sends)
+      assertEquals(1, lookups)
+      assertEquals(listOf(primary + course) + List(4) { backup + course }, sends)
     } finally { client.close() }
   }
 
