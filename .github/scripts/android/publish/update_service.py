@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""非交互地上传正式 APK，并同步掌邮服务端的版本信息。"""
+"""上传正式 APK，同步掌邮官网并生成 GitHub Release 更新附件。"""
 
 import argparse
 import hashlib
@@ -14,6 +14,26 @@ from release.version import read_online_version
 
 
 BASE_URL = "https://app.redrock.team"
+
+
+def update_info(metadata: dict, notes: str, apk_url: str) -> dict:
+    """官网与 GitHub 共用同一份版本和文案，仅下载地址随发布渠道变化。"""
+    return {
+        "apk_url": apk_url,
+        "update_content": notes,
+        "version_code": metadata["versionCode"],
+        "version_name": metadata["versionName"],
+    }
+
+
+def write_release_json(apk: Path, metadata: dict, notes: str, repository: str) -> None:
+    """在 APK 旁生成固定名称的更新附件，供客户端通过 latest 查询。"""
+    # 下载地址锁定本次 tag，避免用户点击更新时 latest 已指向下一版。代理前缀由客户端按线路添加。
+    url = f"https://github.com/{repository}/releases/download/{metadata['tag']}/{apk.name}"
+    payload = update_info(metadata, notes, url)
+    apk.with_name("cyxbsAppUpdate.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 def verify_download(session: requests.Session, url: str, apk: Path) -> None:
@@ -71,12 +91,7 @@ def publish(apk: Path, metadata: dict, notes: str, token: str,
         raise ValueError("服务端没有返回有效 APK 下载地址")
     apk_url = uploaded["data"]
     verify_download(session, apk_url, apk)
-    payload = {
-        "apk_url": apk_url,
-        "update_content": notes,
-        "version_code": new_code,
-        "version_name": new_name,
-    }
+    payload = update_info(metadata, notes, apk_url)
     response = session.post(f"{BASE_URL}/cyxbsAppUpdate.json", json=payload, timeout=(30, 60))
     response.raise_for_status()
     result = response.json()
@@ -86,17 +101,19 @@ def publish(apk: Path, metadata: dict, notes: str, token: str,
 
 
 def main() -> None:
-    """从 CI 环境读取令牌，日志仅输出非敏感的下载链接。"""
+    """发布成功或重跑确认官网已更新后，均生成相同的 Release 附件。"""
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--metadata", type=Path, required=True)
     parser.add_argument("--notes", type=Path, required=True)
     parser.add_argument("--online-file", type=Path, required=True)
+    parser.add_argument("--repository", required=True)
     args = parser.parse_args()
     metadata = json.loads(args.metadata.read_text(encoding="utf-8"))
     notes = args.notes.read_text(encoding="utf-8").strip()
     checked_online = read_online_version(args.online_file)
     print(publish(args.apk, metadata, notes, os.environ.get("RELEASE_TOKEN", ""), checked_online))
+    write_release_json(args.apk, metadata, notes, args.repository)
 
 
 if __name__ == "__main__":

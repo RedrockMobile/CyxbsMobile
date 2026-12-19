@@ -57,4 +57,6 @@ flowchart TD
 | Android 发布后 | 从 GitHub Release 下载正式 `.Apk` 发到掌上重邮交流群，删除旧版群文件。CI 会同步下一版版本号 |
 | iOS 提审后 | 每小时查询审核状态，结果在原 PR @ 作者和合并人。审核通过后自动发布 |
 
+Android 发版时，CI 会把 `cyxbsAppUpdate.json` 和 APK 一起上传到 GitHub Release。客户端通过 `releases/latest/download/cyxbsAppUpdate.json` 查询版本，文件里的 `apk_url` 指向该版本标签下的原始 GitHub 附件。使用 GH-Proxy 查询成功时，客户端会自动给下载地址加代理前缀。
+
 只想联调时，用 `release-test → release` 发起 PR。联调禁止合入，iOS 只跑模拟器测试，完成后关闭 PR。

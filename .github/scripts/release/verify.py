@@ -173,6 +173,7 @@ def verify_github_release(release: dict, artifacts: Path, target: str) -> None:
     expected = {
         f"CyxbsMobile-{metadata['tag']}.Apk",
         f"proguardMapping-{metadata['tag']}.txt",
+        "cyxbsAppUpdate.json",
     }
     assets = {asset["name"]: asset for asset in release.get("assets", [])}
     if set(assets) != expected:

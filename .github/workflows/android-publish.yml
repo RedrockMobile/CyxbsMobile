@@ -223,6 +223,7 @@ jobs:
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           python .github/scripts/android/publish/update_service.py \
+            --repository "$GITHUB_REPOSITORY" \
             --apk release-artifacts/*.Apk \
             --metadata release-artifacts/release-metadata.json \
             --notes release-artifacts/release-notes.txt \
@@ -249,6 +250,7 @@ jobs:
           else
             # 标题沿用已有 Release 的版本号和构建号格式，与候选 tag 一致。
             gh release create "$TAG" release-artifacts/*.Apk release-artifacts/proguardMapping-*.txt \
+              release-artifacts/cyxbsAppUpdate.json \
               --repo "$GITHUB_REPOSITORY" --title "$TAG" \
               --notes-file release-artifacts/release-notes.txt --target "$RELEASE_COMMIT"
           fi
