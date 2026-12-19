@@ -10,7 +10,12 @@ import kotlin.test.assertFailsWith
 /** 用预设响应验证 Android 更新源的顺序、失败边界和浏览器最终收到的下载地址。 */
 class AndroidUpdateChainTest {
   private val chain = AppUpdatePlatform.updateChain
-  private val proxies = listOf("https://gh-proxy.com/")
+  private val proxies = listOf(
+    "https://gh-proxy.com/",
+    "https://gh.geekertao.top/",
+    "https://gh-proxy.org/",
+    "https://ghfile.geekertao.top/",
+  )
   private val releases = "https://github.com/RedrockMobile/CyxbsMobile/releases"
   private val json = "$releases/latest/download/cyxbsAppUpdate.json"
   private val api = "https://api.github.com/repos/RedrockMobile/CyxbsMobile/releases/latest"

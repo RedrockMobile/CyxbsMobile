@@ -17,7 +17,7 @@ import io.ktor.client.statement.bodyAsText
 
 /** Android 通过公开更新源检查版本，在外部浏览器中下载安装包。 */
 actual object AppUpdatePlatform {
-  // 首个有效结果结束查询。每条 GitHub 线路优先读静态附件，旧版缺少附件时再查 API。
+  // 官网失败后先尝试所有代理的静态清单，再尝试代理 API，最后直连 GitHub。成功即停止。
   internal val updateChain = WebsiteUpdateSource()
     .orElse(GhProxyReleaseJsonSource())
     .orElse(GhProxyReleaseApiSource())
