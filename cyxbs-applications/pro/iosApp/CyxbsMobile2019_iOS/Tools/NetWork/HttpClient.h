@@ -78,8 +78,6 @@ typedef void (^PrepareExecuteBlock)(void);
  */
 
 - (void)cancelRequest;
-///获取baseURL
-- (void)baseUrlRequestSuccess:(void(^)(NSString *str))success;
 
 - (void)logInWithStuNum:(NSString*)stuNum idnum:(NSString*)idNum success:(void(^_Nonnull)(NSString * _Nonnull refreshToken, NSString * _Nonnull token))success failure:(void(^_Nonnull)(void))failure;
 

@@ -7,9 +7,14 @@ import com.cyxbs.components.config.service.implOrNull
 import com.cyxbs.components.config.time.MinuteTime
 import com.cyxbs.components.config.time.Today
 import com.cyxbs.components.config.time.toMinuteTimeDate
+import com.cyxbs.components.utils.extensions.toast
+import com.cyxbs.pages.course.api.courseItemWeekOrNull
 import com.cyxbs.pages.course.view.AbstractCourseFrame
+import com.cyxbs.pages.course.view.item.CourseItemIdProvider
 import com.cyxbs.pages.course.view.item.CourseItemState
 import com.cyxbs.pages.course.view.overlay.OverlapCover
+import com.cyxbs.pages.course.view.widget.CourseWidgetManager
+import com.cyxbs.pages.widget.api.CourseWidgetSnapshot
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
@@ -19,11 +24,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.isActive
@@ -43,7 +50,9 @@ import kotlin.time.Duration.Companion.seconds
  */
 class CoursePageDecorationManager internal constructor(
   val courseFrame: AbstractCourseFrame,
-  val decorations: List<CoursePageDecoration<*>>
+  val decorations: List<CoursePageDecoration<*>>,
+  /** 仅主页传入；具体小组件协议和持久化由顶层 course 模块适配。 */
+  private val widgetSnapshotPublisher: (suspend (CourseWidgetSnapshot) -> Unit)? = null,
 ) : AutoCloseable {
 
   /**
@@ -76,6 +85,7 @@ class CoursePageDecorationManager internal constructor(
   private val refreshDateSet = HashSet<Int>()
   private val refreshDateMapSynchronized = SynchronizedObject()
   private val isClosed = atomic(false)
+  private var courseWidgetManager: CourseWidgetManager? = null
 
   init {
     try {
@@ -83,13 +93,25 @@ class CoursePageDecorationManager internal constructor(
         it.itemHierarchy.bindCourseItemViewModel(this)
         it.attach(this)
       }
+      runCatching {
+        courseWidgetManager = widgetSnapshotPublisher?.let { publisher ->
+          CourseWidgetManager(
+            courseFrame = courseFrame,
+            decorations = decorations,
+            coroutineScope = courseCoroutineScope,
+            snapshotPublisher = publisher,
+          )
+        }
+      }.onFailure {
+        toast("widgetSnapshotPublisher: ${it.message}")
+      }
     } catch (throwable: Throwable) {
       try {
         close()
       } catch (closeThrowable: Throwable) {
         throwable.addSuppressed(closeThrowable)
       }
-      throw throwable
+      toast("CoursePageDecorationManager: ${throwable.message}")
     }
   }
 
@@ -100,6 +122,8 @@ class CoursePageDecorationManager internal constructor(
    */
   override fun close() {
     if (!isClosed.compareAndSet(expect = false, update = true)) return
+    courseWidgetManager?.close()
+    courseWidgetManager = null
     courseCoroutineScope.cancel()
     var failure: Throwable? = null
     for (index in decorations.lastIndex downTo 0) {
@@ -134,6 +158,32 @@ class CoursePageDecorationManager internal constructor(
         }
       }
       refreshDateSet.clear()
+    }
+    courseWidgetManager?.requestSnapshotPublish()
+  }
+
+  /**
+   * 等待同一批重叠刷新稳定后再发布一次快照，避免把不同层级的中间裁剪状态持久化给 Widget。
+   * 背景型 Decoration 可通过此入口在非 Hierarchy 数据变化后复用同一套防抖发布流程。
+   */
+  internal fun requestWidgetSnapshotPublish() {
+    courseWidgetManager?.requestSnapshotPublish()
+  }
+
+  /**
+   * 根据通用课表 Item ID 观察对应 ItemState，供主页等外部入口模拟用户点击原课表条目。
+   *
+   * 教学周已包含在 [itemId] 中；条目尚未载入、已删除或 ID 非法时发出 null。同一 Item 被裁剪出的
+   * 多个可见区间不会生成额外 ItemState，因此无需向调用方暴露绘制片段身份。
+   */
+  fun observeItemStateById(itemId: String): Flow<CourseItemState?> {
+    val week = courseItemWeekOrNull(itemId) ?: return flowOf(null)
+    val weeklyItems = decorations.map { it.itemHierarchy.observeWeek(week) }
+    if (weeklyItems.isEmpty()) return flowOf(null)
+    return combine(weeklyItems) { itemLists ->
+      itemLists.asSequence()
+        .flatMap { it.asSequence() }
+        .firstOrNull { state -> (state.item as? CourseItemIdProvider)?.courseItemId == itemId }
     }
   }
 

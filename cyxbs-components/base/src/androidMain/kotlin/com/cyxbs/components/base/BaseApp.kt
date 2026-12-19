@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.annotation.CallSuper
 import com.cyxbs.components.base.crash.CrashMonitor
 import com.cyxbs.components.config.init.InitialManager
+import com.cyxbs.components.config.initDebugMode
 import com.cyxbs.components.init.appActivities
 import com.cyxbs.components.init.appApplication
 import com.cyxbs.components.init.appCurrentProcessName
@@ -18,12 +19,12 @@ import com.cyxbs.components.utils.utils.impl.ActivityLifecycleCallbacksImpl
 import java.lang.ref.WeakReference
 
 /**
- * ...
+ * Android 应用入口。[debug] 由宿主模块指定，测试应用的 Release 包也可以开启调试功能。
  * @author 985892345 (Guo Xiangrui)
  * @email 2767465918@qq.com
  * @date 2022/5/26 14:01
  */
-abstract class BaseApp : Application() {
+abstract class BaseApp(private val debug: Boolean) : Application() {
   companion object {
     @SuppressLint("StaticFieldLeak")
     lateinit var baseApp: BaseApp
@@ -54,6 +55,8 @@ abstract class BaseApp : Application() {
     super.attachBaseContext(base)
     baseApp = this
     appApplication = this
+    // 启动阶段的异常和 Toast 也会读取调试状态，必须先于 CrashMonitor 和 KtProvider 设置。
+    initDebugMode(debug)
     CrashMonitor.install()
     initProvider()
   }

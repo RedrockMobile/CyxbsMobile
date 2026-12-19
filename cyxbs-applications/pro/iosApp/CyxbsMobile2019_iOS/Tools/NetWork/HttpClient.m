@@ -9,6 +9,7 @@
 #import "HttpClient.h"
 #import "UIImage+Helper.h"
 #import "NSDate+Timestamp.h"
+#import "掌上重邮-Swift.h"
 //是否开启CCLog
 #define CCLogEnable 1
 
@@ -52,7 +53,8 @@
          merge_error
          [self.httpRequestOperationManager setResponseSerializer:responseSerializer];
          */
-        [self.httpSessionManager.securityPolicy setValidatesDomainName:NO];
+        // 切换到备用站时也按实际请求的域名或 IP 校验证书。
+        self.httpSessionManager.securityPolicy.validatesDomainName = YES;
         
         //++++++++++++++++++debug++++++++++++++++++++  Begain
 //#ifdef DEBUG
@@ -66,6 +68,7 @@
     return self;
 }
 
+/// 旧接口只使用 Ktor 已启用的备用地址，其他服务保留原 URL。
 - (void)requestWithPath:(NSString *)url
                  method:(NSInteger)method
              parameters:(id)parameters
@@ -73,6 +76,7 @@
                progress:(void (^)(NSProgress * progress))progress
                 success:(void (^)(NSURLSessionDataTask *task, id responseObject))success
                 failure:(void (^)(NSURLSessionDataTask *task, NSError *error))failure{
+    url = [SwiftToOC backupURLForURL:url] ?: url;
     NSString *token = [UserItem defaultItem].token;
     if (token) {
         [self.httpSessionManager.requestSerializer setValue:[NSString stringWithFormat:@"Bearer %@",token]  forHTTPHeaderField:@"authorization"];
@@ -97,6 +101,7 @@
     }
 }
 
+/// JSON 请求发出前读取同一份进程内地址，不独立切换或重试。
 - (void)requestWithJson:(NSString *)url
                  method:(NSInteger)method
              parameters:(id)parameters
@@ -104,6 +109,7 @@
                progress:(void (^)(NSProgress * progress))progress
                 success:(void (^)(NSURLSessionDataTask *task, id responseObject))success
                 failure:(void (^)(NSURLSessionDataTask *task, NSError *error))failure{
+    url = [SwiftToOC backupURLForURL:url] ?: url;
     AFHTTPSessionManager *manager = [AFHTTPSessionManager manager];
     NSString *token = [UserItem defaultItem].token;
     if (token) {
@@ -250,19 +256,6 @@
     }
 }
 
-- (void)baseUrlRequestSuccess:(void (^)(NSString *))success{
-    /*
-     merge_error
-     [self.httpRequestOperationManager GET:@"https://be-prod.redrock.team/cloud-manager/check" parameters:nil success:^(AFHTTPRequestOperation * _Nonnull operation, id  _Nonnull responseObject) {
-         NSDictionary *dic = responseObject[@"data"];
-         NSString *basURl = [NSString stringWithFormat:@"https://%@/",dic[@"base_url"]];
-         NSLog(@"%@",basURl);
-         success(basURl);
-     } failure:^(AFHTTPRequestOperation * _Nullable operation, NSError * _Nonnull error) {
-         
-     }];
-     */
-}
 //- (BOOL)isReachability{
 //    AFNetworkReachabilityManager *reachabilityManager = [AFNetworkReachabilityManager sharedManager];
 //    [reachabilityManager setReachabilityStatusChangeBlock:^(AFNetworkReachabilityStatus status) {

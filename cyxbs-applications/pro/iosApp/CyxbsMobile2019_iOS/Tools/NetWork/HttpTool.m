@@ -12,6 +12,7 @@
 #import "AliyunConfig.h"
 #import "ReduceAFSecurityPolicy.h"
 #import "CustomSessionManager.h"
+#import "掌上重邮-Swift.h"
 
 #pragma mark - HttpTool ()
 
@@ -63,6 +64,7 @@ RisingSingleClass_IMPLEMENTATION(Tool)
 
 #pragma mark - Method
 
+/// 在发包前读取 Ktor 选中的地址，避免页面缓存的完整 URL 在切换后仍指向主站。
 - (void)request:(NSString * _Nonnull)URLString
            type:(HttpToolRequestType)requestType
      serializer:(HttpToolRequestSerializer)requestSerializer
@@ -93,22 +95,19 @@ RisingSingleClass_IMPLEMENTATION(Tool)
         return;
     }
 
-    NSString *originalUrl = URLString;
-    // 异步接口获取IP
-    NSString* ip = [AliyunConfig ipByHost:url.host];
-    if (ip) {
-        // 通过HTTPDNS获取IP成功，进行URL替换和HOST头设置
-        NSRange hostFirstRange = [originalUrl rangeOfString:url.host];
-        if (NSNotFound != hostFirstRange.location) {
-            NSString *newUrl = [originalUrl stringByReplacingCharactersInRange:hostFirstRange withString:ip];
-            //URL替换
-            URLString = newUrl;
-            [self.sessionManager.requestSerializer setValue:url.host forHTTPHeaderField:@"host"];
+    // 备用地址可能包含独立端口或 IP，由系统生成 Host。只有 HTTPDNS 直连才传入原域名。
+    NSString *backup = [SwiftToOC backupURLForURL:URLString];
+    NSDictionary *headers = nil;
+    if (backup) {
+        URLString = backup;
+    } else {
+        NSString *ip = [AliyunConfig ipByHost:url.host];
+        NSRange range = [URLString rangeOfString:url.host];
+        if (ip && range.location != NSNotFound) {
+            URLString = [URLString stringByReplacingCharactersInRange:range withString:ip];
+            headers = @{@"Host": url.host};
         }
     }
-    
-    //HOST头设置
-    [self.sessionManager.requestSerializer setValue:url.host forHTTPHeaderField:@"host"];
     
     switch (requestSerializer) {
         case HttpToolRequestSerializerPropertyList:
@@ -145,7 +144,7 @@ RisingSingleClass_IMPLEMENTATION(Tool)
       dataTaskWithHTTPMethod:methodType
       URLString:URLString
       parameters:parameters
-      headers:nil
+      headers:headers
       uploadProgress:nil // 这里源码有if...else判断
       downloadProgress:progress
       success:success
@@ -153,6 +152,7 @@ RisingSingleClass_IMPLEMENTATION(Tool)
      resume];
 }
 
+/// 表单上传也跟随 Ktor 的地址，切换时保留原始表单和上传回调。
 - (void)form:(NSString *)URLString
         type:(HttpToolRequestType)requestType
   parameters:(id)parameters
@@ -183,7 +183,7 @@ bodyConstructing:(void (^)(id<AFMultipartFormData> _Nonnull))block
     //多表单(multipart request):POST＆PUT
     NSMutableURLRequest *request =[self.sessionManager.requestSerializer
      multipartFormRequestWithMethod:methodType
-     URLString:URLString
+     URLString:([SwiftToOC backupURLForURL:URLString] ?: URLString)
      parameters:parameters
      constructingBodyWithBlock:block
      error:nil];
@@ -255,11 +255,12 @@ bodyConstructing:(void (^)(id<AFMultipartFormData> _Nonnull))block
 
 @implementation HttpTool (WKWebView)
 
+/// 为消息详情等页面生成使用当前服务地址的 GET 请求。
 - (NSURLRequest *)URLRequestWithURL:(NSString *)url
                      bodyParameters:(id _Nullable)parameters {
     return [self.defaultJSONRequest
             requestWithMethod:@"GET"
-            URLString:url
+            URLString:([SwiftToOC backupURLForURL:url] ?: url)
             parameters:parameters
             error:nil];
 }

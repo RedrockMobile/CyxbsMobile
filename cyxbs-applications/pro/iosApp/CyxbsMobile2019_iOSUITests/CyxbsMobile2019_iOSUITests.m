@@ -1,38 +1,166 @@
-//
-//  CyxbsMobile2019_iOSUITests.m
-//  CyxbsMobile2019_iOSUITests
-//
-//  Created by 方昱恒 on 2019/10/22.
-//  Copyright © 2019 Redrock. All rights reserved.
-//
-
-#import <XCTest/XCTest.h>
-
-@interface CyxbsMobile2019_iOSUITests : XCTestCase
-
-@end
+#import "AppFlow.h"
 
 @implementation CyxbsMobile2019_iOSUITests
 
-- (void)setUp {
-    // Put setup code here. This method is called before the invocation of each test method in the class.
+/// 在 XCTest 结束测试并关闭应用前，把失败时的屏幕和应用无障碍树附到原始错误上。
+- (void)recordIssue:(XCTIssue *)issue {
+#if TARGET_OS_SIMULATOR
+    if (issue.isFailure && self.app) {
+        XCTMutableIssue *failure = [issue mutableCopy];
+        XCTAttachment *screen = [XCTAttachment attachmentWithScreenshot:XCUIScreen.mainScreen.screenshot];
+        screen.name = @"failure-screen";
+        [failure addAttachment:screen];
+        // 应用崩溃后无法查询控件，仍然保留系统截图和原始错误。
+        if (self.app.state == XCUIApplicationStateRunningForeground) {
+            XCTAttachment *tree = [XCTAttachment attachmentWithString:self.app.debugDescription];
+            tree.name = @"failure-hierarchy";
+            [failure addAttachment:tree];
+        }
+        issue = failure;
+    }
+#endif
+    [super recordIssue:issue];
+}
 
-    // In UI tests it is usually best to stop immediately when a failure occurs.
+/// 只允许模拟器使用此入口，真机 Release 没有 Mock 地址注入能力。
+- (void)testAppFlows {
+#if TARGET_OS_SIMULATOR
     self.continueAfterFailure = NO;
-
-    // UI tests must launch the application that they test. Doing this in setup will make sure it happens for each test method.
-    [[[XCUIApplication alloc] init] launch];
-
-    // In UI tests it’s important to set the initial state - such as interface orientation - required for your tests before they run. The setUp method is a good place to do this.
+    NSString *url = NSProcessInfo.processInfo.environment[@"CYXBS_MOCK_TEST_BASE_URL"];
+    XCTAssertTrue([url hasPrefix:@"http://127.0.0.1:"], @"需要本地测试服务");
+    self.app = [[XCUIApplication alloc] init];
+    self.app.launchEnvironment = @{@"CYXBS_MOCK_TEST_BASE_URL": url};
+    self.plan = [self request:@"plan"];
+    [self.app launch];
+    [self login];
+    for (NSString *name in self.plan[@"cases"]) {
+        [XCTContext runActivityNamed:name block:^(id<XCTActivity> activity) {
+            if ([name isEqualToString:@"relogin"]) [self relogin];
+            else if ([name isEqualToString:@"courses"]) [self verifyCourses];
+            else if ([name isEqualToString:@"affair"]) [self verifyAffair];
+            else if ([name isEqualToString:@"todo"]) [self verifyTodo];
+            else if ([name isEqualToString:@"sync"]) [self verifySync];
+            else XCTFail(@"未知场景 %@", name);
+        }];
+    }
+#else
+    XCTSkip(@"真机不允许使用模拟账号");
+#endif
 }
 
-- (void)tearDown {
-    // Put teardown code here. This method is called after the invocation of each test method in the class.
+/// 账号组验证退出重登，日程组使用自己的全新模拟器登录一次即可。
+- (void)relogin {
+    // 课表抽屉在首页上层，部分系统无法直接读取下层的「设置」行。
+    [[self element:@"home_nav_mine" type:XCUIElementTypeAny] tap];
+    [self tapX:0.2 y:self.app.frame.size.width * 1.33 / self.app.frame.size.height];
+    [[self element:@"退出登录" type:XCUIElementTypeAny] tap];
+    [self element:@"是否退出登录？" type:XCUIElementTypeAny];
+    [[self element:@"确定" type:XCUIElementTypeAny] tap];
+    [self login];
 }
 
-- (void)testExample {
-    // Use recording to get started writing UI tests.
-    // Use XCTAssert and related functions to verify your tests produce the correct results.
+/// 首次安装和退出后均从登录页操作，通过同一份 fixture 校验账号是否正确。
+- (void)login {
+    NSString *student = NSProcessInfo.processInfo.environment[@"CYXBS_MOCK_TEST_STUDENT"];
+    XCTAssertTrue(student.length > 0);
+    XCUIElement *consent = self.app.staticTexts[@"同意并继续"];
+    if ([consent waitForExistenceWithTimeout:5]) [consent tap];
+    else [[self button:@"同意用户协议和隐私政策"] tap];
+    XCUIElement *number = [self element:@"请输入学号" type:XCUIElementTypeTextView];
+    [number tap];
+    [number typeText:student];
+    XCUIElement *password = [self element:@"默认统一认证码后六位" type:XCUIElementTypeTextView];
+    [password tap];
+    [password typeText:@"000000"];
+    [[self text:@"登录"] tap];
+    [[self button:@"登 录"] tap];
+    NSPredicate *loaded = [NSPredicate predicateWithFormat:@"label MATCHES %@ OR label == %@", @"样例课程 [0-9]{2}", @"今天和明天都没课咯～"];
+    XCTAssertTrue([[[self.app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:loaded].firstMatch waitForExistenceWithTimeout:20]);
 }
 
+/// Runner 只读计划或控制模拟后端，不通过应用内部接口更改测试数据。
+- (NSDictionary *)request:(NSString *)action {
+    NSString *base = self.app.launchEnvironment[@"CYXBS_MOCK_TEST_BASE_URL"];
+    NSURL *url = [NSURL URLWithString:[base stringByAppendingFormat:@"/__test/%@", action]];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    BOOL isPlan = [action isEqualToString:@"plan"];
+    request.HTTPMethod = isPlan ? @"GET" : @"POST";
+    XCTestExpectation *done = [[XCTestExpectation alloc] initWithDescription:action];
+    __block NSDictionary *result;
+    [[[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        if (data && [(NSHTTPURLResponse *)response statusCode] == 200) {
+            result = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        }
+        [done fulfill];
+    }] resume];
+    // 仅首次获取测试计划时为模拟器冷启动预留时间，后续控制请求仍需快速反馈。
+    NSTimeInterval timeout = isPlan ? 30 : 5;
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[done] timeout:timeout], XCTWaiterResultCompleted);
+    XCTAssertNotNil(result, @"后端请求失败 %@", action);
+    return result;
+}
+
+/// 轮询实际服务端快照。传入空标题表示必须没有遗留记录。
+- (void)expectTitle:(NSString *)title note:(NSString *)note {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:15];
+    NSArray *records;
+    do {
+        records = [self request:@"state"][@"records"];
+        if (!title && records.count == 0) return;
+        NSDictionary *row = records.firstObject;
+        if (records.count == 1 && [row[@"title"][@"data"] isEqual:title] &&
+            (!note || [row[@"description"][@"data"] isEqual:note])) return;
+        [NSThread sleepForTimeInterval:0.3];
+    } while (deadline.timeIntervalSinceNow > 0);
+    XCTFail(@"服务端预期 %@ / %@ 实际 %@", title, note, records);
+}
+
+/// 按无障碍名称等待控件，超时时报告目标名称。
+- (XCUIElement *)element:(NSString *)name type:(XCUIElementType)type {
+    XCUIElement *element = [[self.app descendantsMatchingType:type] matchingIdentifier:name].firstMatch;
+    // 已经呈现的网格、编辑页元素无需每次都等待一轮 XCTest 轮询。
+    XCTAssertTrue(element.exists || [element waitForExistenceWithTimeout:15], @"找不到 %@", name);
+    return element;
+}
+
+/// 定位可点击控件，避免误点同名的下层文字。
+- (XCUIElement *)button:(NSString *)name { return [self element:name type:XCUIElementTypeButton]; }
+
+/// 定位 Compose 静态文字节点。
+- (XCUIElement *)text:(NSString *)name { return [self element:name type:XCUIElementTypeStaticText]; }
+
+/// 等待旧弹层退出，避免事件落在动画中的控件上。
+- (void)gone:(XCUIElement *)element {
+    XCTAssertTrue([element waitForNonExistenceWithTimeout:10], @"控件未消失 %@", element);
+}
+
+/// 仅用于没有独立无障碍节点的首页入口，按窗口比例定位。
+- (void)tapX:(CGFloat)x y:(CGFloat)y {
+    [[self.app coordinateWithNormalizedOffset:CGVectorMake(x, y)] tap];
+}
+
+/// 转场时首页可能已出现在无障碍树里，等到底栏可以响应触摸再继续。
+- (void)waitForHomeNav {
+    XCUIElement *bar = [self.app descendantsMatchingType:XCUIElementTypeAny][@"home_bottom_nav"];
+    NSPredicate *ready = [NSPredicate predicateWithFormat:@"exists == YES AND hittable == YES"];
+    XCTestExpectation *visible = [self expectationForPredicate:ready evaluatedWithObject:bar handler:nil];
+    [self waitForExpectations:@[visible] timeout:20];
+}
+
+/// 从底部课表摘要向上拖动，兼容事务占用摘要的情况。
+- (void)openWeek {
+    [self waitForHomeNav];
+    XCUICoordinate *header = [self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.87)];
+    [header pressForDuration:0.05 thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.25)]];
+    if (![self.app.staticTexts[@"第六周"] waitForExistenceWithTimeout:3]) [[self button:@"回到本周"] tap];
+    [self text:@"第六周"];
+}
+
+/// 从抽屉标题栏下拉，避开课表网格的长按手势。
+- (void)closeWeek {
+    XCUICoordinate *header = [self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.12)];
+    [header pressForDuration:0.05 thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.85)]];
+    // 抽屉收起后仍有少量课表节点留在屏幕底部，底栏重新出现才表示已回到首页。
+    [self waitForHomeNav];
+}
 @end

@@ -11,7 +11,6 @@
 #import <Bugly/BuglyConfig.h>
 
 NSString * const XBSBuglyAppID = @"41e7a3c1b3";
-NSString * const XBSBuglyAppKey = @"c2299ab6-1680-4c45-a84a-a01b75e13709";
 
 @interface XBSBugly () <BuglyDelegate>
 
@@ -59,12 +58,32 @@ NSString * const XBSBuglyAppKey = @"c2299ab6-1680-4c45-a84a-a01b75e13709";
     
 }
 
+/// 使用 Bugly 的 Cocoa 自定义异常入口，保留 Kotlin 栈帧、源码位置与异常来源。
++ (void)reportKotlinExceptionFrom:(NSString *)source
+                            name:(NSString *)name
+                          reason:(NSString *)reason
+                           stack:(NSString *)stack {
+    @try {
+        // Bugly 的类别 3 对应 Cocoa。Compose 和应用协程只结束当前任务，不能由 SDK 退出应用。
+        [Bugly reportExceptionWithCategory:3
+                                      name:name
+                                    reason:reason
+                                 callStack:[stack componentsSeparatedByString:@"\n"]
+                                 extraInfo:@{@"source": source}
+                              terminateApp:NO];
+    } @catch (NSException *exception) {
+        // Kotlin 的 runCatching 无法处理 Objective-C 异常，避免 SDK 故障覆盖原始错误。
+        NSLog(@"Bugly 上报 Kotlin 异常失败：%@", exception.name);
+    }
+}
+
 // MARK: <BuglyDelegate>
 
 - (NSString * BLY_NULLABLE)attachmentForException:(NSException * BLY_NULLABLE)exception {
     NSString *str = [NSString stringWithFormat:@"[Bugly] attachmentForException name:%@ reason:%@ info:%@", exception.name, exception.reason, exception.userInfo.debugDescription];
     
-    NSLog(str);
+    // 异常描述可能包含百分号，只作为日志内容传递，避免处理崩溃时再次解析格式串。
+    NSLog(@"%@", str);
     
     return str;
 }
@@ -72,7 +91,7 @@ NSString * const XBSBuglyAppKey = @"c2299ab6-1680-4c45-a84a-a01b75e13709";
 - (NSString * BLY_NULLABLE)attachmentForSigkill {
     NSString *str = [NSString stringWithFormat:@"[Bugly] attachmentForSigkill"];
     
-    NSLog(str);
+    NSLog(@"%@", str);
     
     return str;
 }
@@ -81,7 +100,7 @@ NSString * const XBSBuglyAppKey = @"c2299ab6-1680-4c45-a84a-a01b75e13709";
     
     NSString *str = [NSString stringWithFormat:@"[Bugly] h5AlertForTactic: %@", tacticInfo.debugDescription];
     
-    NSLog(str);
+    NSLog(@"%@", str);
     
     return NO;
 }

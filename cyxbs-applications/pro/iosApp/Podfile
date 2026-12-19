@@ -1,4 +1,4 @@
-source 'https://github.com/CocoaPods/specs'
+source 'https://cdn.cocoapods.org/'
 source 'https://github.com/aliyun/aliyun-specs.git'
 
 platform :ios, '26.0'
@@ -58,17 +58,14 @@ target 'CyxbsWidgetExtension' do
   # 这里可以添加扩展目标的 Pods 配置
 end
 
-# 定义 M1 芯片相关的宏定义变量
-M1_VALID_ARCHS = ['Pods-CyxbsMobile2019_iOS']
-M1_EXCLUDED_ARCHS_iphonesimulator = ['YYKit', 'UMDevice']
-
 post_install do |installer|
   installer.pods_project.targets.each do |target|
     # 打印目标名称，仅用于调试目的
     puts "target #{target}"
     
     target.build_configurations.each do |config|
-      config.build_settings['ONLY_ACTIVE_ARCH'] = 'NO'  # 不仅仅针对当前激活的架构编译，适用于多架构编译
+      # Pods 是独立工程，模拟器架构需与主工程和 KMP 的 iosSimulatorArm64 对齐。
+      config.build_settings['ARCHS[sdk=iphonesimulator*]'] = 'arm64'
       config.build_settings['HEADER_SEARCH_PATHS'] = '$(PROJECT_DIR)/**'  # 头文件搜索路径
       config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'  # 部署目标版本注释补全的部分：
 
@@ -122,7 +119,6 @@ post_install do |installer|
     dev_a    = "#{tmp}/arm64-dev.a"
     objs_dir = "#{tmp}/objs"
     sim_a    = "#{tmp}/arm64-sim.a"
-    x86_a    = "#{tmp}/x86_64.a"
 
     # 提取 arm64-device 静态库
     next unless system("lipo '#{fw_source}' -thin arm64 -output '#{dev_a}' 2>/dev/null")
@@ -149,14 +145,8 @@ post_install do |installer|
     end
     next unless File.exist?(sim_a)
 
-    # 用 arm64-sim 替换（保留 x86_64-sim 如果存在）
-    # 注意：lipo 不允许同一 fat 里有两个 arm64，无法同时保留 device + sim slice
-    has_x86 = system("lipo '#{fw_source}' -thin x86_64 -output '#{x86_a}' 2>/dev/null") && File.exist?(x86_a)
-    if has_x86
-      system("lipo -create '#{sim_a}' '#{x86_a}' -output '#{fw_bin}'")
-    else
-      FileUtils.cp(sim_a, fw_bin)
-    end
+    # 模拟器只链接 arm64，真机仍从原始备份恢复。
+    FileUtils.cp(sim_a, fw_bin)
     FileUtils.rm_rf(tmp)
     puts "Patched #{fw_name} for arm64 simulator"
   end
@@ -187,31 +177,3 @@ post_install do |installer|
     File.write(af, patched)
   end
 end
-
-=begin
-如果你是 M1 芯片:
-每次 pod install 之前，删除 podfile.lock 后再执行
-真机子/发版: 
-修改 IS_Simulator 为 false
-然后删除 podfile.lock 后再执行 pod install 就行，这样，你就可以正常在真机和发版的时候跑了
-
-备注 XC 的 Ruby 来源：
-https://www.rubydoc.info/github/CocoaPods/Xcodeproj/Xcodeproj/Project/Object/XCBuildConfiguration
-这个文档对应的是下面这个 config 的属性
-
-target.build_configurations.each do |config|
-  ...
-end
-
-!!!: 适配指南
-
-1. if target.name == 'Release'
-  这个方法将导致 YYKit 内部判断出错
-
-2. M1_EXCLUDED_ARCHS_iphonesimulator = [...]
-  这个方法无法使 UMCommon 正常编译
-
-3. M1_VALID_ARCHS = [...]
-  这个方法只对 主.project 有用，并不对第三方库 Pods.project 有用
-
-=end

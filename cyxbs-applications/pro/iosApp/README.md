@@ -20,21 +20,22 @@
 
 ## 环境配置 & pod install 说明
 
+### GitHub Actions / TestFlight / App Store
+
+[GitHub Actions](../../../.github/CI.md#ios-发布配置) 负责模拟器测试、申请 TestFlight 外部测试和提审。[Xcode Cloud](XCODE_CLOUD.md) 负责真机归档、签名和上传。
+
 ### 模拟器开发（默认）
 
+本地和 GitHub CI 的 iOS 模拟器只编译 ARM64，与 KMP 的 `iosSimulatorArm64` 目标一致。请在 Apple Silicon（M 系列）Mac 上运行，不支持 Intel 或 Rosetta 的 x86_64 模拟器。
+
 ```bash
-# 以 iosApp 作为 iOS 项目的根目录 
 cd cyxbs-applications/pro/iosApp
 
-# 安装依赖 (⚠️注意：如果真机调试/打发布包时使用 IS_SIMULATOR=0 pod install)
+# 首次运行或 Podfile 更新后，重新生成 Pods 工程并适配 Bugly 模拟器依赖
 pod install
 
-# 进入 xcworkspace 而不是进入 xcworkspace
 open CyxbsMobile2019_iOS.xcworkspace
 ```
-
-> 默认即为模拟器模式。AMap（高德地图）和 Bugly 等预编译 fat framework  
-> 不含 arm64-simulator slice，脚本会自动 patch 为 arm64-sim 以支持 Apple Silicon 模拟器。
 
 ### 真机调试 / 打发布包
 

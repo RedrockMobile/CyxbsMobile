@@ -70,22 +70,23 @@ class SessionManager: Session {
         CacheManager.shared.getCodable(TokenModel.self, in: .token)?.token
     }
     
+    /// 发送普通接口请求。仅 HTTPDNS 直连需要显式传递原域名，备用站由系统生成 Host。
     @discardableResult
-    open func ry_request(_ convertible: URLConvertible,
+    open func ry_request(_ endpoint: APIConfig.Endpoint,
                       method: HTTPMethod = .get,
                       parameters: Parameters? = nil,
                       encoding: ParameterEncoding = URLEncoding.default,
                       headers: HTTPHeaders = [],
                       interceptor: RequestInterceptor? = nil,
                       requestModifier: RequestModifier? = nil) -> DataRequest {
-        var convertible = BaseConvertible(url: convertible,
+        var convertible = BaseConvertible(url: endpoint.url,
                                              method: method,
                                              parameters: parameters,
                                              encoding: encoding,
                                              headers: headers,
                                              requestModifier: requestModifier)
         
-        convertible.headers.add(.host(APIConfig.current.environment.host))
+        if let host = endpoint.hostHeader { convertible.headers.add(.host(host)) }
 
         if let bearerToken = currentToken() {
             convertible.headers.add(.authorization(bearerToken: bearerToken))
@@ -95,8 +96,9 @@ class SessionManager: Session {
         return request(convertible, interceptor: interceptor)
     }
     
+    /// 上传与普通接口使用相同的地址和 Host 规则，保留原有表单内容。
     @discardableResult
-    open func ry_upload(_ convertible: URLConvertible,
+    open func ry_upload(_ endpoint: APIConfig.Endpoint,
                         method: HTTPMethod = .post,
                         parameters: Parameters? = nil,
                         fileData: Data? = nil,
@@ -105,14 +107,14 @@ class SessionManager: Session {
                         mimeType: String? = nil,
                         headers: HTTPHeaders = [],
                         requestModifier: RequestModifier? = nil) -> UploadRequest {
-        var convertible = BaseConvertible(url: convertible,
+        var convertible = BaseConvertible(url: endpoint.url,
                                            method: method,
                                            parameters: nil, // 设置为nil，不再在convertible中定义参数
                                            encoding: URLEncoding.default, // Use default encoding
                                            headers: headers,
                                            requestModifier: requestModifier)
 
-        convertible.headers.add(.host(APIConfig.current.environment.host))
+        if let host = endpoint.hostHeader { convertible.headers.add(.host(host)) }
 
         if let bearerToken = currentToken() {
             convertible.headers.add(.authorization(bearerToken: bearerToken))
@@ -157,8 +159,7 @@ extension HTTPHeader {
 
 extension DataRequest {
     
-    static var error_500_count = 0
-    
+    /// 将 JSON 或请求错误交给调用方，HTTP 状态码不会改变后续请求的服务地址。
     @discardableResult
     func ry_JSON(decoder: DataDecoder = JSONDecoder(), completionHandler: @escaping (NetResponse<JSON>) -> Void) -> Self {
         responseDecodable(of: JSON.self, decoder: decoder) { response in
@@ -174,18 +175,6 @@ extension DataRequest {
                 let error = NetError(request: response.request, response: response.response, error: response.error)
                 print(error)
                 completionHandler(.failure(error))
-            }
-            
-            if let code = response.error?.responseCode {
-                if (500..<600).contains(code) {
-                    DataRequest.error_500_count += 1
-                    if DataRequest.error_500_count >= 5 {
-                        APIConfig.askHost { enviroment in
-                            // 容灾切换时同步更新新旧网络栈，避免接口 Host 不一致。
-                            APIConfig.current.apply(enviroment)
-                        }
-                    }
-                }
             }
         }
     }

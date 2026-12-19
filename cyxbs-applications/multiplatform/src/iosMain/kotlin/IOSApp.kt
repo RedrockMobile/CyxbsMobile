@@ -1,23 +1,26 @@
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.window.ComposeUIViewController
 import com.cyxbs.components.account.api.AccountState
 import com.cyxbs.components.account.api.IAccountEditService
 import com.cyxbs.components.account.api.IAccountService
-import com.cyxbs.components.account.provider.TokenProvider
-import com.cyxbs.components.config.ConfigApplicationInfo
+import com.cyxbs.components.base.crash.installIOSComposeEffectHook
 import com.cyxbs.components.config.compose.theme.AppTheme
 import com.cyxbs.components.config.compose.theme.IOSNavigationBarInsets
 import com.cyxbs.components.config.init.InitialManager
+import com.cyxbs.components.config.initDebugMode
 import com.cyxbs.components.config.service.impl
 import com.cyxbs.components.config.time.toMinuteTimeDate
 import com.cyxbs.components.init.appCoroutineScope
+import com.cyxbs.components.navigation.AppNavArgument
 import com.cyxbs.components.navigation.AppNavDisplay
 import com.cyxbs.components.navigation.AppSnackbarCompose
 import com.cyxbs.components.utils.extensions.IOSToast
 import com.cyxbs.components.utils.extensions.PlatformToastCompose
+import com.cyxbs.components.utils.network.plugin.nativeBackupUrl
+import com.cyxbs.pages.course.service.CourseIosPlatform
 import com.cyxbs.pages.discover.home.DiscoverIosPlatform
 import com.cyxbs.pages.discover.home.functions.DiscoverFunctionsIosPlatform
 import com.cyxbs.pages.home.api.HomeNavArgument
-import com.cyxbs.pages.home.mobile.ui.IOSHomeViewPager
 import com.cyxbs.pages.login.api.LoginNavArgument
 import com.cyxbs.pages.login.service.LoginIosPlatform
 import com.cyxbs.pages.mine.home.MineIosPlatform
@@ -30,41 +33,58 @@ import com.cyxbs.pages.schedule.api.ScheduleExternalSource
 import com.cyxbs.pages.schedule.api.ScheduleOccurrenceKind
 import com.cyxbs.pages.schedule.api.ScheduleOccurrenceTiming
 import com.cyxbs.pages.ufield.fairground.FairgroundIosPlatform
-import com.cyxbs.pages.course.service.CourseIosPlatform
 import com.g985892345.provider.api.annotation.ImplProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import platform.UIKit.UIOpenURLContext
+import platform.UIKit.UIRectEdgeAll
+import platform.UIKit.UIScene
+import platform.UIKit.UISceneConnectionOptions
 import platform.UIKit.UIViewController
+import platform.UIKit.UIWindow
+import platform.UIKit.UIWindowScene
 import kotlin.time.Instant
 
+/** 原生转入的 URL 和上次崩溃报告可能早于首帧，等 AppNavDisplay 建立导航栈后依次打开。 */
+private val externalNavigationRequests = Channel<() -> Unit>(capacity = 8)
+
+/** 将外部导航排队交给 Compose 主页面，返回队列是否接收本次请求。 */
+internal fun enqueueIOSNavigation(navigate: () -> Unit): Boolean {
+  return externalNavigationRequests.trySend(navigate).isSuccess
+}
+
 /**
- * .
+ * 由 AppDelegate 启动共享模块，先从 [impl] 读取 Swift 宿主的调试模式，再注册服务。
  *
  * @author 985892345
  * @date 2025/2/23
  */
-
-// 在 iOS 项目 AppDelegate#application 调用
 fun doInitApp(impl: IOSKmpInterface) {
+  initDebugMode(impl.isDebug())
   IOSKmpInterfaceLink.impl = impl
   initProvider()
   InitialManager.init(isMainProcess = true)
 
-  // 监听 token 变化，同步到 iOS 原生侧
+  // 账户切换后监听新 session；同一 session 内的 token 刷新也同步到 iOS 原生侧。
+  val accountService = IAccountService::class.impl()
   appCoroutineScope.launch(Dispatchers.Main) {
-    TokenProvider.stateFlow.collect {
-      impl.setToken(it?.token ?: "")
+    accountService.session.collectLatest { session ->
+      (session.tokenState?.tokenFlow ?: flowOf(null)).collect { token ->
+        impl.setToken(token?.token ?: "")
+      }
     }
   }
 
   // 监听账户状态变化，登录成功后同步 iOS 原生数据（待办、用户信息、邮箱绑定等）。
   // drop(1) 跳过初始值：app 启动时有缓存 token 则 state 已经是 Login，
   // 不跳过会误触发 onLoginSuccess 导致重复同步。
-  val accountService = IAccountService::class.impl()
   appCoroutineScope.launch(Dispatchers.Main) {
     accountService.state
       .drop(1)
@@ -75,19 +95,71 @@ fun doInitApp(impl: IOSKmpInterface) {
   }
 }
 
-fun MainViewController(): UIViewController {
-  return ComposeUIViewController {
-    IOSNavigationBarInsets {
-      AppTheme {
-        AppNavDisplay()
-        AppSnackbarCompose()
-        if (!IOSKmpInterfaceLink.enableUsePlatformToast()) {
-          PlatformToastCompose()
+/** 管理一个 UIKit Scene 的窗口与外部导航，由 Swift 的 SceneDelegate 在主线程转发生命周期回调。 */
+class IOSScene {
+  /** 持有当前窗口，也供 UIKit 通过 SceneDelegate 的 window 属性访问。 */
+  var window: UIWindow? = null
+
+  /**
+   * 将 Compose 主页装到 [scene]，然后依次处理冷启动链接和上次的崩溃报告。
+   * [wrapRootController] 保留原生返回手势与页面跳转，[showPendingCrashReport] 由原生侧读写报告文件。
+   */
+  fun connect(
+    scene: UIScene,
+    options: UISceneConnectionOptions,
+    wrapRootController: (UIViewController) -> UIViewController,
+    showPendingCrashReport: () -> Unit,
+  ) {
+    val windowScene = scene as? UIWindowScene ?: return
+    val rootController = createMainViewController().apply {
+      edgesForExtendedLayout = UIRectEdgeAll
+      extendedLayoutIncludesOpaqueBars = true
+    }
+    val navigationController = wrapRootController(rootController)
+    val composeWindow = UIWindow(windowScene = windowScene)
+    window = composeWindow
+    installIOSComposeEffectHook(composeWindow) // 使用特殊手段给 iOS Compose 设置上异常兜底
+    composeWindow.rootViewController = navigationController
+    composeWindow.makeKeyAndVisible()
+
+    openExternalAppUrls(options.URLContexts)
+    showPendingCrashReport()
+  }
+
+  /** 创建供 connect 挂载的 Compose 主页控制器。 */
+  private fun createMainViewController(): UIViewController {
+    return ComposeUIViewController {
+      IOSNavigationBarInsets {
+        AppTheme {
+          AppNavDisplay()
+          LaunchedEffect(Unit) {
+            for (navigate in externalNavigationRequests) {
+              navigate()
+            }
+          }
+          AppSnackbarCompose()
+          if (!IOSKmpInterfaceLink.enableUsePlatformToast()) {
+            PlatformToastCompose()
+          }
         }
       }
     }
   }
+
+  /** 冷启动和运行中的系统 URL 共用此入口，一次最多将一个可识别的链接加入导航队列。 */
+  fun openExternalAppUrls(contexts: Set<*>?) {
+    // 真机上 UIKit 无启动链接时可能返回 nil，进入 Kotlin 后先判空再遍历。
+    if (contexts == null) return
+    for (context in contexts) {
+      val url = (context as? UIOpenURLContext)?.URL?.absoluteString ?: continue
+      val argument = AppNavArgument.decodeFromUrl(url) ?: continue
+      if (enqueueIOSNavigation(argument::navigate)) return
+    }
+  }
 }
+
+/** 供 Swift 和 Objective-C 发包前查询 Ktor 已启用的备用地址，返回 null 时沿用 [originalUrl]。 */
+fun iosBackupUrl(originalUrl: String): String? = nativeBackupUrl(originalUrl)
 
 fun onLogout() {
   IAccountEditService::class.impl().onLogout()
@@ -149,7 +221,6 @@ internal expect fun initProvider()
 interface IOSKmpInterface {
   fun isDebug(): Boolean
   fun setToken(token: String)
-  fun getDefaultExpandCourse(): Boolean
   fun enableUsePlatformToast(): Boolean
   fun toast(s: String, isLong: Boolean)
 
@@ -186,8 +257,8 @@ interface IOSKmpInterface {
   /** push 我的页签到（iOS 原生 CheckInViewController，与 jumpCheckIn 的 present 不同） */
   fun jumpSign()
 
-  /** push 设置页（iOS 原生 MineSettingViewController） */
-  fun jumpSetting()
+  /** push 账号与安全页（iOS 原生 selfSafeViewController） */
+  fun jumpAccountSecurity()
 
   /** push 活动中心（iOS 原生 ActivityCenterVC） */
   fun jumpActivityCenter()
@@ -227,9 +298,7 @@ interface IOSKmpInterface {
   fun exitApp()
 }
 
-@ImplProvider(IOSHomeViewPager::class)
 @ImplProvider(IOSToast::class)
-@ImplProvider(ConfigApplicationInfo::class)
 @ImplProvider(DiscoverFunctionsIosPlatform::class)
 @ImplProvider(DiscoverIosPlatform::class)
 @ImplProvider(FairgroundIosPlatform::class)
@@ -237,9 +306,7 @@ interface IOSKmpInterface {
 @ImplProvider(CourseIosPlatform::class)
 @ImplProvider(LoginIosPlatform::class)
 internal object IOSKmpInterfaceLink :
-  IOSHomeViewPager,
   IOSToast,
-  ConfigApplicationInfo,
   DiscoverFunctionsIosPlatform,
   DiscoverIosPlatform,
   FairgroundIosPlatform,
@@ -248,14 +315,6 @@ internal object IOSKmpInterfaceLink :
   LoginIosPlatform {
 
   lateinit var impl: IOSKmpInterface
-
-  override fun isDebug(): Boolean {
-    return impl.isDebug()
-  }
-
-  override fun getDefaultExpandCourse(): Boolean {
-    return impl.getDefaultExpandCourse()
-  }
 
   override fun enableUsePlatformToast(): Boolean {
     return impl.enableUsePlatformToast()
@@ -309,8 +368,8 @@ internal object IOSKmpInterfaceLink :
     impl.jumpSign()
   }
 
-  override fun jumpSetting() {
-    impl.jumpSetting()
+  override fun jumpAccountSecurity() {
+    impl.jumpAccountSecurity()
   }
 
   override fun jumpActivityCenter() {

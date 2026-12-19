@@ -1,0 +1,120 @@
+name: iOS Daily TestFlight
+# 日常 PR 的 head SHA 与实际归档的合入提交不同。发版 PR 按完整合入 SHA 查找这一轮。
+run-name: ${{ github.event.pull_request.merged && format('develop {0}', github.event.pull_request.merge_commit_sha) || '未合入 develop' }}
+
+on:
+  pull_request:
+    branches: [develop]
+    types: [closed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  confirm:
+    name: iOS / Check TestFlight Request
+    # 冲突解决 PR 只补齐 develop 历史，补发包已经交由 release 流程处理。
+    if: >-
+      ${{ github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository &&
+          !startsWith(github.event.pull_request.head.ref, 'sync/ios-fix/') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      requested: ${{ steps.check.outputs.result }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 核对合入前的 TestFlight 勾选
+        id: check
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { approved } = require('./.github/scripts/ios/testflight_request.cjs');
+            return await approved({ github, context });
+
+  archive:
+    name: iOS / Archive for TestFlight
+    needs: confirm
+    if: needs.confirm.outputs.requested == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    environment: github-ios-distribution
+    outputs:
+      build_id: ${{ steps.archive.outputs.build_id }}
+      archive_action_id: ${{ steps.archive.outputs.archive_action_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+      - name: 确认本次合入的 PR 已通过日常检查
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -eo pipefail
+          # 同一提交也可能发起其他 PR，限定工作流、仓库、目标分支和 PR 编号。
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run=$(gh api "$api/workflows/main.yml/runs?event=pull_request&head_sha=$SOURCE_SHA&per_page=100" |
+            jq -c '[.workflow_runs[] | select(.head_repository.full_name == env.GITHUB_REPOSITORY and
+              (.display_title | startswith("develop #" + env.PR_NUMBER + " · ")))] | max_by(.id)')
+          if ! jq -e '.conclusion == "success"' <<< "$run" >/dev/null; then
+            echo "::error::找不到当前提交已通过的日常 CI，请检查 PR #$PR_NUMBER 的最新运行。"
+            exit 1
+          fi
+      - name: 触发 Xcode Cloud 归档并核验上传结果
+        id: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          XCODE_CLOUD_WORKFLOW_ID: ${{ vars.CYXBS_XCODE_CLOUD_WORKFLOW_ID }}
+        run: node .github/scripts/ios/testflight.cjs archive
+      - name: 保存正式发版可复用的 Build 记录
+        if: steps.archive.outputs.build_id != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-daily-build
+          path: ${{ runner.temp }}/daily-build.json
+          if-no-files-found: error
+          overwrite: true
+
+  # 上传符号与外测并行，发版复用同一包时，无需再次上传。
+  bugly:
+    name: iOS
+    needs: archive
+    if: needs.archive.outputs.build_id != ''
+    uses: ./.github/workflows/ios-symbols.yml
+    with:
+      archive_action_id: ${{ needs.archive.outputs.archive_action_id }}
+      build_id: ${{ needs.archive.outputs.build_id }}
+
+  # 外测失败可单独重跑。正式发版只等 archive，不依赖测试组配置和外测审核。
+  distribute:
+    name: iOS / Distribute via TestFlight
+    needs: archive
+    if: needs.archive.outputs.build_id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: github-ios-distribution
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 仅为当前 develop 提交申请 TestFlight 外测
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          TESTFLIGHT_BETA_GROUP_ID: ${{ vars.CYXBS_TESTFLIGHT_BETA_GROUP_ID }}
+          TESTFLIGHT_BUILD_ID: ${{ needs.archive.outputs.build_id }}
+        run: node .github/scripts/ios/testflight.cjs distribute

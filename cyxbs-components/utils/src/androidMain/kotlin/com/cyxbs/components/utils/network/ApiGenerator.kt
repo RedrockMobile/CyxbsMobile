@@ -1,32 +1,23 @@
 package com.cyxbs.components.utils.network
 
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
-import android.widget.Toast
 import com.cyxbs.components.account.api.IAccountService
-import com.cyxbs.components.account.api.ITokenService
-import com.cyxbs.components.account.api.TokenLifecycleLease
+import com.cyxbs.components.account.api.AccountSession
 import com.cyxbs.components.config.isDebug
 import com.cyxbs.components.config.serializable.defaultJson
 import com.cyxbs.components.config.service.allImpl
 import com.cyxbs.components.config.service.impl
-import com.cyxbs.components.init.appContext
-import com.cyxbs.components.utils.extensions.defaultGson
 import com.cyxbs.components.utils.network.plugin.handleAuthenticatedTypedResponse
+import com.cyxbs.components.utils.network.plugin.AccountRequestAuthentication
+import com.cyxbs.components.utils.network.plugin.nativeBackupUrl
 import com.cyxbs.components.utils.utils.LogLocal
 import com.cyxbs.components.utils.utils.LogUtils
 import com.cyxbs.components.utils.utils.get.getAppVersionName
-import com.google.gson.annotations.SerializedName
-import com.google.gson.reflect.TypeToken
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.rx3.asSingle
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
-import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody
@@ -39,8 +30,6 @@ import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.lang.reflect.Type
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 import kotlin.reflect.KClass
 
 /**
@@ -169,7 +158,6 @@ object ApiGenerator {
             configRetrofitBuilder {
                 it.apply {
                     defaultConfig()
-                    configureCommonOkHttp()
                     networkConfigs.forEach { config -> config.onCreateOkHttp(this) }
                 }.build()
             }
@@ -241,9 +229,7 @@ object ApiGenerator {
                     if (okHttpClientConfig == null)
                         this.defaultConfig()
                     else
-                        okHttpClientConfig.invoke(
-                            it.addInterceptor(BackupInterceptor)
-                        )
+                        okHttpClientConfig.invoke(it)
                 }.build()
             }.build()
     }
@@ -260,8 +246,12 @@ object ApiGenerator {
             }
             logging.level = HttpLoggingInterceptor.Level.BODY
             addInterceptor(Interceptor {
+                // Retrofit 会缓存主站地址，每次发包时读取 Ktor 已验证的备用地址，不额外重试。
+                val request = it.request()
+                val backup = nativeBackupUrl(request.url.toString())
                 it.proceed(
-                    it.request().newBuilder()
+                    request.newBuilder()
+                        .apply { if (backup != null) url(backup) }
                         .addHeader("APPVersion", getAppVersionName())
                         .build()
                 )
@@ -285,7 +275,7 @@ object ApiGenerator {
                 })
             }
         }))
-            // 必须位于实际 converter 之前：委托一次反序列化后，才能用同一请求 lease 处理 typed 状态码。
+            // 必须位于实际 converter 之前：反序列化后按请求所属账户生命周期处理业务状态码。
             .addConverterFactory(LifecycleAwareConverterFactory())
             .addConverterFactory(KotlinXSerializationFactory()) // 需要放在 gson 之前
             .addConverterFactory(GsonConverterFactory.create())
@@ -293,13 +283,13 @@ object ApiGenerator {
     }
 
     /**
-     * 携带本次 OkHttp 请求实际附加的认证 lease，不读取、缓存或复制响应字节。
+     * 携带本次 OkHttp 请求实际附加的生命周期与凭据快照，不读取、缓存或复制响应字节。
      *
      * Retrofit converter 最终仍消费 [delegate] 的同一个 source；本包装只把请求上下文带到 typed 转换完成点。
      */
-    private class TokenLifecycleResponseBody(
+    private class AccountResponseBody(
         private val delegate: ResponseBody,
-        val lease: TokenLifecycleLease,
+        val authentication: AccountRequestAuthentication,
     ) : ResponseBody() {
         override fun contentType() = delegate.contentType()
         override fun contentLength(): Long = delegate.contentLength()
@@ -309,12 +299,11 @@ object ApiGenerator {
     /**
      * 委托既有 KotlinX/Gson converter 完成一次反序列化，再处理 typed 认证状态码。
      *
-     * 未携带 lease 的 common/login 响应以及非 [IApiStatus] 结果由公共 helper fail-closed；delegate 抛错时不会执行
+     * 未携带账户生命周期的 common/login 响应以及非 [IApiStatus] 结果由公共 helper 忽略；delegate 抛错时不会执行
      * 任何账号副作用。
      */
     private class LifecycleAwareConverterFactory : Converter.Factory() {
 
-        private val tokenService = ITokenService::class.impl()
 
         override fun responseBodyConverter(
             type: Type,
@@ -324,10 +313,10 @@ object ApiGenerator {
             val delegate = retrofit.nextResponseBodyConverter<Any?>(this, type, annotations)
             return Converter<ResponseBody?, Any?> { body ->
                 val responseBody = requireNotNull(body)
-                val lease = (responseBody as? TokenLifecycleResponseBody)?.lease
+                val authentication = (responseBody as? AccountResponseBody)?.authentication
                 val result = delegate.convert(responseBody)
-                if (result != null) {
-                    handleAuthenticatedTypedResponse(tokenService, lease, result)
+                if (result != null && authentication != null) {
+                    handleAuthenticatedTypedResponse(authentication, result)
                 }
                 result
             }
@@ -389,21 +378,18 @@ object ApiGenerator {
     }
 
 
-    //不带token请求的OkHttp配置
-    private fun OkHttpClient.Builder.configureCommonOkHttp(): OkHttpClient {
-        return this.apply {
-            /**
-             * 连接失败时切换备用url的Interceptor
-             * 一旦切换，只有重启app才能切回来（因为如果请求得到的url不是原来的@{link getBaseUrl()}，则切换到新的url，而以后访问都用这个新的url了）
-             * 放在tokenInterceptor上游的理由是：因为那里面还有token刷新机制，无法判断是否真正是因为服务器的原因请求失败
-             */
-            interceptors().add(BackupInterceptor)
-        }.build()
-    }
-
-    //带token请求的OkHttp配置
+    /** 为旧版 Retrofit 绑定请求所属账户并附加版本号和登录凭据。 */
     private fun OkHttpClient.Builder.configureTokenOkHttp(): OkHttpClient {
         return this.apply {
+            // 先绑定请求所属账户，避免后续获取凭据时使用已切换的账户。
+            interceptors().add(Interceptor {
+                val request = it.request()
+                it.proceed(if (request.header("Authorization") == null) {
+                    request.newBuilder()
+                        .tag(AccountSession::class.java, mAccountService.session.value)
+                        .build()
+                } else request)
+            })
             /**
              * 发送版本号
              */
@@ -415,164 +401,51 @@ object ApiGenerator {
                         .build()
                 )
             })
-            /**
-             * 连接失败时切换备用url的Interceptor
-             * 一旦切换，只有重启app才能切回来（因为如果请求得到的url不是原来的@{link getBaseUrl()}，则切换到新的url，而以后访问都用这个新的url了）
-             * 放在tokenInterceptor上游的理由是：因为那里面还有token刷新机制，无法判断是否真正是因为服务器的原因请求失败
-             */
-            interceptors().add(BackupInterceptor)
-
-
-            interceptors().add(Interceptor {
-
-                if (!mAccountService.isLogin()) {
-                    // 未登录直接请求，有些人对于不需要 token 的请求也使用了这个
-                    return@Interceptor it.proceed(it.request())
-                }
-                it.proceedWithToken()
-            })
+            interceptors().add(Interceptor { it.proceedWithToken() })
         }.build()
     }
 
     /**
-     * 冻结请求实际附加的 token lease，并把它随 ResponseBody 传播到 Retrofit converter。
+     * 自动附加当前 token，调用方指定 Authorization 时保留原值。
      *
-     * lease 获取结束后即使切号，响应仍携带原 AccountSession 与源 TokenBean identity；converter 只能条件处理原
-     * lifecycle。没有登录或冻结失败时按无认证请求继续，响应不会获得 lease。
+     * 等待 token 前后检查账户生命周期，响应携带实际使用的凭据，忽略刷新或重新登录后的旧过期提示。
      */
-    private fun Interceptor.Chain.proceedWithToken(
-        block: (Request.Builder.() -> Unit)? = null
-    ): Response {
-        val tokenService = ITokenService::class.impl()
-        val lease = tokenService.getOrRequestTokenLease2 {
-            it.asSingle(Dispatchers.IO).blockingGet() // 无奈之举，先使用这种方式转换成 rxjava 在堵塞等待结果
+    private fun Interceptor.Chain.proceedWithToken(): Response {
+        if (request().header("Authorization") != null) return proceed(request())
+        val session = request().tag(AccountSession::class.java) ?: mAccountService.session.value
+        if (mAccountService.session.value !== session) {
+            throw TokenAcquisitionException("请求所属账户生命周期已结束")
+        }
+        val token = try {
+            session.tokenState?.let {
+                // 优先取无阻塞的 token，如果 token 已过期，再进行阻塞获取新的 token。
+                it.token ?: runBlocking { it.getOrRefreshToken() }
+            }
+        } catch (exception: Exception) {
+            // 将获取凭据失败转为 OkHttp 能通过 onFailure 返回的网络异常。
+            throw TokenAcquisitionException("获取账户 token 失败", exception)
+        }
+        if (mAccountService.session.value !== session) {
+            throw TokenAcquisitionException("等待 token 时账户已切换")
         }
         val response = proceed(
             request()
                 .newBuilder()
-                .apply { if (lease != null) header("Authorization", "Bearer ${lease.token}") }
-                .also { block?.invoke(it) }
+                .apply { if (token != null) header("Authorization", "Bearer ${token.token}") }
                 .build()
         )
-        return if (lease == null) {
+        return if (token == null) {
             response
         } else {
             response.newBuilder()
-                .body(TokenLifecycleResponseBody(response.body, lease))
+                .body(AccountResponseBody(response.body, AccountRequestAuthentication(session, token)))
                 .build()
         }
     }
 
-    object BackupInterceptor : Interceptor {
-
-        @Volatile
-        private var mBackupUrl: String? = null
-
-        private var mLastToastTime = 0L
-
-        override fun intercept(chain: Interceptor.Chain): Response {
-
-            // 如果切换过url，则直接用这个url请求
-            val backupUrl = mBackupUrl
-            if (backupUrl != null) {
-                return useBackupUrl(backupUrl, chain)
-            }
-
-            // 正常请求，照理说应该进入tokenInterceptor
-            // 除了登录和部分接口使用的 CommonApiService 以外，他们不会跑进 tokenInterceptor
-            var response: Response? = null
-            val exception: Exception
-            val request = chain.request()
-            try {
-                response = chain.proceed(request)
-                return response // 这里不能检查 code，因为部分老接口会返回 http 状态码 500
-            } catch (e: Exception) {
-                exception = BackupException(request, e)
-            }
-
-            // 分不同的环境触发不同的容灾请求
-            when (getBaseUrl()) {
-                END_POINT_REDROCK_DEV -> {
-                    // dev 环境不触发容灾，不然会导致测试接口 404
-                    val nowTime = System.currentTimeMillis()
-                    if (nowTime - mLastToastTime > 10 * 1000) { // 保证不会一直疯狂 toast
-                        mLastToastTime = nowTime
-                        Handler(Looper.getMainLooper()).post {
-                            // 使用原生 toast 醒目一点
-                            Toast.makeText(
-                                appContext,
-                                "dev 请求异常, 请查看 Pandora",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                }
-
-                END_POINT_REDROCK_PROD -> {
-                    val url = getBackupUrl()
-                    mBackupUrl = url
-                    response = useBackupUrl(url, chain)
-                }
-
-                else -> throw IllegalStateException("未知请求头！")
-            }
-
-            if (response == null) {
-                // 这里抛出异常可以被 Pandora 捕获
-                // 只有在没有触发容灾时会跑到这一步
-                throw exception
-            }
-
-            return response
-        }
-
-
-        private val mLock = ReentrantLock()
-
-        private fun getBackupUrl(): String {
-            val backupUrl = mBackupUrl
-            if (backupUrl != null) {
-                return backupUrl
-            }
-            return mLock.withLock {
-                val url = mBackupUrl
-                if (url != null) url // 如果 mBackupUrl 不为 null 则说明前一个线程已经请求到了容灾地址
-                else {
-                    val okHttpClient = OkHttpClient()
-                    val request: Request = Request.Builder()
-                        .url(BASE_NORMAL_BACKUP_GET)
-                        .build()
-                    val call = okHttpClient.newCall(request)
-                    val json = call.execute().body.string()
-                    val backupUrlStatus = defaultGson.fromJson<ApiWrapper<BackupUrlStatus>>(
-                        json,
-                        object : TypeToken<ApiWrapper<BackupUrlStatus>>() {}.type
-                    )
-                    backupUrlStatus.data.baseUrl
-                }
-            }
-        }
-
-        private fun useBackupUrl(backupUrl: String, chain: Interceptor.Chain): Response {
-            val newUrl: HttpUrl = chain.request().url
-                .newBuilder()
-                .scheme("https")
-                .host(backupUrl)
-                .build()
-            val builder: Request.Builder = chain.request().newBuilder()
-            return chain.proceed(builder.url(newUrl).build())
-        }
-
-        data class BackupUrlStatus(
-            @SerializedName("base_url")
-            val baseUrl: String
-        )
-
-        private class BackupException(
-            request: Request,
-            exception: Exception,
-        ) : RuntimeException("BackupInterceptor: url = ${request.url}, method = ${request.method}", exception)
-    }
+    /** 标识发送前的认证失败；满足 OkHttp 的 IOException 约定。 */
+    private class TokenAcquisitionException(message: String, cause: Exception? = null) :
+        java.io.IOException(message, cause)
 
     //是否是游客模式
     private fun isTouristMode() = IAccountService::class.impl().isTouristMode()
