@@ -33,6 +33,8 @@ flowchart LR
 
 ## 日常 PR
 
+在本仓库的 `develop` PR 评论或 Actions 摘要中找到 **构建产物**，即可下载 Android test 真机包。每次推送更新同一条评论。表中大小按原文件计算，1 MB = 1,000,000 字节，保留两位小数。iOS 统计整个模拟器 `.app`，包含 Widget，真机下载大小以 App Store 为准。
+
 ```mermaid
 flowchart TD
     PR["日常 PR 或手动运行"] --> APK["Android test Release<br/>ARM64 真机包"]

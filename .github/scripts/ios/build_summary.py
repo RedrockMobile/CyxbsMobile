@@ -28,6 +28,8 @@ def main() -> None:
     """显示编译器实际复用情况。构建提前失败时只汇总已生成的日志。"""
     temp = Path(os.environ["RUNNER_TEMP"])
     print("### iOS Release 模拟器构建")
+    if os.environ.get("IOS_APP_SIZE"):
+        print(f"- 模拟器应用大小（含 Widget） {os.environ['IOS_APP_SIZE']}")
     log = temp / "ios-build.log"
     if log.is_file():
         with log.open(encoding="utf-8", errors="replace") as lines:

@@ -237,6 +237,8 @@ jobs:
     needs: [check_notes, check_version]
     runs-on: ubuntu-latest
     timeout-minutes: 240
+    outputs:
+      artifact_sizes: ${{ steps.artifacts.outputs.sizes }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -324,7 +326,10 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: 展示正式产物文件与下载入口
+        id: artifacts
         env:
+          APK_NAME: ${{ needs.check_version.outputs.apk_artifact_name }}
+          MAPPING_NAME: ${{ needs.check_version.outputs.mapping_artifact_name }}
           APK_ARTIFACT_URL: ${{ steps.apk_artifact.outputs.artifact-url }}
           MAPPING_ARTIFACT_URL: ${{ steps.mapping_artifact.outputs.artifact-url }}
         run: |
@@ -332,14 +337,19 @@ jobs:
           import json
           import os
           from pathlib import Path
-          metadata = json.loads(Path('release-artifacts/release-metadata.json').read_text())
-          # 两个正式文件分开下载；Actions 仍将每个下载项包装为 ZIP。
+          from notifications.artifact_size import format_size
+          # 统计解压后的单个文件，避免把 ZIP 压缩和 mapping 附带的发布元数据算进去。
+          apk, mapping = os.environ['APK_NAME'], os.environ['MAPPING_NAME']
+          files = {'apk': apk, 'mapping': mapping, 'ui_test': 'course-mock-test.apk'}
+          sizes = {key: format_size(Path('release-artifacts') / name) for key, name in files.items()}
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              print(f"sizes={json.dumps(sizes)}", file=output)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
               summary.write('## 正式 ARM64 产物\n\n')
               summary.write('APK 与 mapping 分开下载，下载后解压 ZIP。内部群测试只需下载 APK。\n\n')
-              summary.write('| 类型 | 下载入口 |\n| --- | --- |\n')
-              summary.write(f"| 安装包 | [CyxbsMobile-{metadata['tag']}.Apk]({os.environ['APK_ARTIFACT_URL']}) |\n")
-              summary.write(f"| 混淆文件及发布元数据 | [proguardMapping-{metadata['tag']}.txt]({os.environ['MAPPING_ARTIFACT_URL']}) |\n")
+              summary.write('| 类型 | 原文件大小 | 下载入口 |\n| --- | ---: | --- |\n')
+              summary.write(f"| 安装包 | {sizes['apk']} | [{apk}]({os.environ['APK_ARTIFACT_URL']}) |\n")
+              summary.write(f"| 混淆文件 | {sizes['mapping']} | [{mapping}]({os.environ['MAPPING_ARTIFACT_URL']}) |\n")
           PY
       - uses: actions/upload-artifact@v7
         with:
@@ -438,7 +448,7 @@ jobs:
 
   comment_artifacts:
     # 来源检查通过后才更新评论。联调分支禁止合入，但仍可查看检查结果。
-    needs: [check_candidate_source, check_notes, check_version, build_release, check_artifact, check_update_dialog, check_ios_test, check_ios_build]
+    needs: [check_candidate_source, check_notes, check_version, build_release, check_artifact, check_update_dialog, ios_test, check_ios_test, check_ios_build]
     if: ${{ always() && !cancelled() && needs.check_candidate_source.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -450,12 +460,13 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          sparse-checkout: .github/scripts/notifications/release_comment.cjs
-          sparse-checkout-cone-mode: false
+          sparse-checkout: .github/scripts/notifications
       - name: 更新 PR 发版候选确认
         uses: actions/github-script@v9
         env:
           ANDROID_RELEASE_TITLE: ${{ needs.check_version.outputs.github_release_title }}
+          ARTIFACT_SIZES: ${{ needs.build_release.outputs.artifact_sizes }}
+          IOS_APP_SIZE: ${{ needs.ios_test.outputs.app_size }}
           APK_ARTIFACT_NAME: ${{ needs.check_version.outputs.apk_artifact_name }}
           MAPPING_ARTIFACT_NAME: ${{ needs.check_version.outputs.mapping_artifact_name }}
           UI_TEST_ARTIFACT_NAME: ${{ needs.check_version.outputs.ui_test_artifact_name }}

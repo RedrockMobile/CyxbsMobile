@@ -1,3 +1,5 @@
+const { updateComment, artifactTable } = require('./pr_comment.cjs');
+
 /**
  * 更新发版 PR 的汇总评论，接收 GitHub API 客户端、运行上下文和日志工具。
  * 从本次 CI 的环境读取实际发版文案和检查结果，只更新当前 PR 中本机器人的评论。
@@ -16,7 +18,7 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
   const plan = JSON.parse(process.env.RELEASE_PLAN || 'null');
   const runUrl = `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${context.runId}`;
   const checks = [];
-  const downloads = [];
+  const entries = [];
   if (plan?.android) {
     checks.push(
       ['Android 版本检查', process.env.VERSION_RESULT],
@@ -27,23 +29,21 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
     const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
       ...repo, run_id: context.runId, per_page: 100,
     });
-    const entries = [
-      ['**ARM64 正式 APK（内部群测试用）**', process.env.APK_ARTIFACT_NAME],
-      ['UI 测试 APK（仅自动化测试用，保留一天）', process.env.UI_TEST_ARTIFACT_NAME],
-      ['ARM64 mapping 混淆文件', process.env.MAPPING_ARTIFACT_NAME],
-    ];
-    downloads.push('', '### Android 产物', '', '| 产物 | 下载地址 |', '| --- | --- |');
+    // 构建失败时可能没有大小输出，仍要展示已完成的检查和下载入口。
+    const sizes = JSON.parse(process.env.ARTIFACT_SIZES || '{}');
     // 只展示本次运行仍可下载的附件，避免把上一次的结果当作当前候选。
-    for (const [label, name] of entries) {
+    for (const [label, size, name] of [
+      ['**Android ARM64 正式 APK（内部群测试用）**', sizes.apk, process.env.APK_ARTIFACT_NAME],
+      ['Android UI 测试 APK（仅自动化测试用，保留一天）', sizes.ui_test, process.env.UI_TEST_ARTIFACT_NAME],
+      ['Android ARM64 mapping 混淆文件', sizes.mapping, process.env.MAPPING_ARTIFACT_NAME],
+    ]) {
       const matches = artifacts.filter(item => name && item.name === name && !item.expired);
-      const download = matches.length === 1
-        ? `[下载 ${name}](${runUrl}/artifacts/${matches[0].id})`
-        : '未生成或已过期，请查看 CI 日志并重跑';
-      downloads.push(`| ${label} | ${download} |`);
+      const url = matches.length === 1 ? `${runUrl}/artifacts/${matches[0].id}` : null;
+      entries.push([label, size, name, url]);
     }
-    downloads.push('', 'Actions 下载的是 ZIP，内部群安装请下载第一项并解压。');
   }
   if (plan?.ios) {
+    entries.push(['iOS Release 模拟器应用（含 Widget）', process.env.IOS_APP_SIZE]);
     checks.push(['iOS GitHub 模拟器测试', process.env.IOS_TEST_RESULT]);
     if (eventPr.head.ref === 'develop') {
       checks.push(['iOS 核对 develop 的 TestFlight 包', process.env.IOS_BUILD_RESULT]);
@@ -95,22 +95,13 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
     for (const [label, result] of checks) {
       lines.push(`- ${label} ${statusLabels[result] || '状态未知'}`);
     }
-    lines.push(...downloads);
+    lines.push('', artifactTable(entries));
+    if (plan.android) {
+      lines.push('', 'Actions 下载的是 ZIP，内部群安装请下载第一项并解压。');
+    }
   } else {
     lines.push('**发版标题或文案检查未通过，请查看 CI 日志。**');
   }
   lines.push('', `[查看本次 CI 检查和日志](${runUrl}) · 提交 \`${eventPr.head.sha.slice(0, 12)}\` · 第 ${process.env.GITHUB_RUN_ATTEMPT} 次运行`);
-  const body = lines.join('\n');
-
-  const comments = await github.paginate(github.rest.issues.listComments, {
-    ...repo, issue_number: eventPr.number, per_page: 100,
-  });
-  // 沿用原评论标记，单端切换、失败和重跑都更新同一条评论。
-  const previous = comments.find(comment => comment.user?.login === 'github-actions[bot]'
-    && comment.body?.startsWith(marker));
-  if (previous) {
-    await github.rest.issues.updateComment({ ...repo, comment_id: previous.id, body });
-  } else {
-    await github.rest.issues.createComment({ ...repo, issue_number: eventPr.number, body });
-  }
+  await updateComment({ github, context }, marker, lines.join('\n'));
 };
