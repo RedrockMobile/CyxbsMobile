@@ -425,15 +425,15 @@ private fun FeedSection() {
         .clip(cornerShape)
         .background(color = containerColor),
     ) {
-      // 体育打卡
-      ISportService::class.impl().SportFeed(Modifier.fillMaxWidth())
+      // 邮子清单紧跟临期提醒，方便直接查看和处理待办。
+      scheduleService.ScheduleFeed(Modifier.fillMaxWidth())
       Spacer(
         modifier = Modifier.fillMaxWidth().height(1.dp)
           .alpha(0.1F)
           .background(color = LocalAppColors.current.tvLv4)
       )
-      // 邮子清单
-      scheduleService.ScheduleFeed(Modifier.fillMaxWidth())
+      // 体育打卡
+      ISportService::class.impl().SportFeed(Modifier.fillMaxWidth())
       Spacer(
         modifier = Modifier.fillMaxWidth().height(1.dp)
           .alpha(0.1F)
