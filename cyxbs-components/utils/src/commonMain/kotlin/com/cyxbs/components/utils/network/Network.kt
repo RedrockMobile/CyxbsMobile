@@ -76,12 +76,25 @@ fun createHttpClient(
     }
     // 网校备用域名容灾处理，需要在 HttpTimeout 之前
     install(BackupPlugin)
-    // 统一设置客户端默认超时，单个请求可按需覆盖。
+    // 单个请求可覆盖默认值。读写超时按连续无数据传输的时间计算，不包含建连耗时。
+    // 下图以 Android 为例，iOS Darwin 不支持单独设置连接超时。
+    //
+    // 第 4 秒连上主站，此后一直没有数据，则第 14 秒触发读写超时。
+    // 0s              4s                                      14s 15s
+    // |---------------|---------------------------------------|   |
+    // |   连接 4s      |             连续等待 10s               |   |
+    // |----------------------- 总时限 15s -------------------------|
+    //
+    // 主站连接超时后，用 1 秒查配置、2 秒连接备用站。原请求的总时限仍在计时，只剩 7 秒。
+    // 0s                  5s  6s      8s                          15s
+    // |-------------------|---|-------|---------------------------|
+    // |   主站连接超时 5s   | 1s|建连 2s |        最多再等 7s         |
+    //                      ↑ 查配置
+    // |----------------------- 总时限 15s -------------------------|
     install(HttpTimeout) {
-      requestTimeoutMillis = 10.seconds.inWholeMilliseconds
-      // 让引擎先报告连接超时，避免请求总超时先取消请求，导致无法尝试备用地址。
-      connectTimeoutMillis = 8.seconds.inWholeMilliseconds
+      connectTimeoutMillis = 5.seconds.inWholeMilliseconds
       socketTimeoutMillis = 10.seconds.inWholeMilliseconds
+      requestTimeoutMillis = 15.seconds.inWholeMilliseconds
     }
     // http 状态码处理，3XX 抛出 RedirectResponseException，4XX 抛出 ClientRequestException，5XX 抛出 ServerResponseException
     expectSuccess = true
