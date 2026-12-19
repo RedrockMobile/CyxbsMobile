@@ -59,7 +59,7 @@ GitHub 并行生成 Android 下载包、运行 Android 和 iOS 模拟器测试�
 
 连续合入时，每次合入都立即检查最新提交。已开始的 Cloud 归档会继续执行。`archive` 保存上传记录后，`distribute` 只向外部测试员分发最新提交。外测申请失败可以单独重跑 `distribute`，不需要重新归档。
 
-成员可以从飞书消息或 Actions 运行页的 **Artifacts → CyxbsMobile-test** 下载真机包。日常 CI 用同一份测试证书签名 `pro` ARM64 包和独立测试 APK。这两个包只在模拟器上运行，不会上传。
+成员可以从 PR 评论、飞书消息或 Actions 运行页的 **Artifacts → CyxbsMobile-test.apk** 直接下载真机包。日常 CI 用同一份测试证书签名 `pro` ARM64 包和独立测试 APK。这两个包只在模拟器上运行，不会上传。
 
 任一任务失败或意外跳过，`pr_checks` 就会失败。飞书的开始通知和结果通知都不计入检查。要让失败的检查阻止合入，请在目标分支的保护规则中将 `pr_checks` 设为必需检查。
 
@@ -183,7 +183,7 @@ CI 在最新稳定 Android 主版本中，选择同时提供 SDK 和 `google_api
 
 本地已有签名配置时，可用 `./gradlew :cyxbs-applications:pro:assembleRelease --no-configuration-cache` 构建 ARM64 包。
 
-在仓库根目录执行以下命令。`ANDROID_SERIAL` 是指定目标模拟器的环境变量，可通过 `adb devices` 查看设备编号。先将解压后的安装包扩展名改为小写 `.apk`，以便 adb 识别。只复现页面操作时可以省略 `--require-16kb`，使用普通 ARM64 模拟器。
+在仓库根目录执行以下命令。`ANDROID_SERIAL` 是指定目标模拟器的环境变量，可通过 `adb devices` 查看设备编号。先将发版 PR 下载的 `.Apk` 扩展名改为小写 `.apk`，以便 adb 识别。只复现页面操作时可以省略 `--require-16kb`，使用普通 ARM64 模拟器。
 
 ```sh
 ANDROID_SERIAL=emulator-5556 PATH="$HOME/Library/Android/sdk/platform-tools:$PATH" \
@@ -191,7 +191,7 @@ ANDROID_SERIAL=emulator-5556 PATH="$HOME/Library/Android/sdk/platform-tools:$PAT
   --apk /path/to/CyxbsMobile-vX.Y.Z-code.apk --require-16kb
 ```
 
-复现课表测试时，从同一次发版 CI 下载正式包和 UI 测试附件，解压后传入两个 APK。脚本会清空目标模拟器上掌上重邮的应用数据，请使用测试模拟器。
+复现课表测试时，从同一次发版 CI 下载正式包和 UI 测试附件，只解压 UI 测试附件，再传入两个 APK。脚本会清空目标模拟器上掌上重邮的应用数据，请使用测试模拟器。
 
 ```sh
 ANDROID_SERIAL=emulator-5556 python3 .github/mock-test/run.py android \

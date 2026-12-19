@@ -89,6 +89,7 @@ jobs:
           printf '%s\n' "$MERGED_PR" > "$RUNNER_TEMP/pr.json"
           jq -rj '.head.sha' "$RUNNER_TEMP/pr.json" > "$RUNNER_TEMP/head.sha"
       - name: Locate successful candidate artifact
+        id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.select_release.outputs.tag }}
@@ -152,13 +153,20 @@ jobs:
                       and not artifact['expired']]
           if len(mappings) != 1:
               raise SystemExit('对应发版检查必须保存唯一、未过期且与 APK 同版本的 mapping 及发布元数据产物')
-          # 两份正式产物来自同一运行并恢复到原目录，后续继续核对版本、来源提交和文件哈希。
-          (temp / 'artifact-names.txt').write_text(apk_name + '\n' + mapping_name + '\n')
+          # 按已核对的运行和产物 ID 下载，避免按名称重新选择时取到重跑后的其他包。
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              print(f"run_id={run['id']}", file=output)
+              print(f"artifact_ids={matches[0]['id']},{mappings[0]['id']}", file=output)
           PY
-          while IFS= read -r ARTIFACT_NAME; do
-            gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
-              --name "$ARTIFACT_NAME" --dir release-artifacts
-          done < "$RUNNER_TEMP/artifact-names.txt"
+      # v8 原样保存 APK 并解压 mapping 附件，恢复候选目录后继续核对版本、来源和文件哈希。
+      - name: 下载已校验的候选 APK 与发布元数据
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.candidate.outputs.run_id }}
+          artifact-ids: ${{ steps.candidate.outputs.artifact_ids }}
+          merge-multiple: true
+          path: release-artifacts
       - name: Verify exact PR artifact and merge commit
         run: |
           python .github/scripts/release/verify.py merge \

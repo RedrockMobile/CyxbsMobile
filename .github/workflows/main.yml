@@ -42,16 +42,21 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-android
       - name: 构建供成员下载的 test Release 真机包
-        run: ./gradlew :cyxbs-applications:test:channelRelease --no-configuration-cache
+        run: |
+          ./gradlew :cyxbs-applications:test:channelRelease --no-configuration-cache
+          # 单文件上传沿用文件名，固定下载名称。匹配不到或匹配到多个官方渠道包时让构建失败。
+          cp cyxbs-applications/test/build/channel/*official*.apk "$RUNNER_TEMP/CyxbsMobile-test.apk"
       - name: 统计 test 真机包大小
         id: size
         continue-on-error: true
-        run: python3 .github/scripts/notifications/artifact_size.py cyxbs-applications/test/build/channel/*official*.apk >> "$GITHUB_OUTPUT"
+        run: python3 .github/scripts/notifications/artifact_size.py "$RUNNER_TEMP/CyxbsMobile-test.apk" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         id: upload
         with:
-          name: CyxbsMobile-test
-          path: cyxbs-applications/test/build/channel/*official*.apk
+          # 覆盖旧产物时按 name 查找，必须与单文件上传采用的文件名一致。
+          name: CyxbsMobile-test.apk
+          path: ${{ runner.temp }}/CyxbsMobile-test.apk
+          archive: false
           if-no-files-found: error
           retention-days: 15
           overwrite: true

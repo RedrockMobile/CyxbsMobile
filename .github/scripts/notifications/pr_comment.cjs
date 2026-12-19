@@ -27,7 +27,7 @@ function artifactTable(entries) {
 async function reportDailyArtifacts({ github, context, core }, results) {
   const build = results.build.outputs;
   const table = artifactTable([
-    ['Android test 真机下载包', build.app_size, 'CyxbsMobile-test', build.apk_url],
+    ['Android test 真机下载包', build.app_size, 'CyxbsMobile-test.apk', build.apk_url],
     ['Android pro ARM64 自动化测试包', results.android_test.outputs.app_size],
     ['iOS Release 模拟器应用（含 Widget）', results.ios_test.outputs.app_size],
   ]);

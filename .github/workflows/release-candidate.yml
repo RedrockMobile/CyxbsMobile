@@ -305,11 +305,14 @@ jobs:
           # 测试附件只存测试程序和校验信息，模拟器从正式附件下载同一份 ARM64 APK。
           cp ../.github/mock-test/android/build/outputs/apk/debug/cyxbs-mock-android-debug.apk course-mock-test.apk
           sha256sum *.Apk course-mock-test.apk > UI-SHA256SUMS
+      # 群测直接下载签名后的 .Apk，产物名沿用文件名，供测试和合入后发布复用。
       - uses: actions/upload-artifact@v7
         id: apk_artifact
         with:
+          # 重跑时按 name 覆盖旧产物，与单文件上传采用的文件名保持一致。
           name: ${{ needs.check_version.outputs.apk_artifact_name }}
           path: release-artifacts/${{ needs.check_version.outputs.apk_artifact_name }}
+          archive: false
           if-no-files-found: error
           overwrite: true
       # 正式 APK 和 mapping 分开下载，发布校验文件随 mapping 保存。
@@ -338,7 +341,7 @@ jobs:
           import os
           from pathlib import Path
           from notifications.artifact_size import format_size
-          # 统计解压后的单个文件，避免把 ZIP 压缩和 mapping 附带的发布元数据算进去。
+          # 统计原文件大小，排除 UI 测试和 mapping 压缩包内附带的校验文件。
           apk, mapping = os.environ['APK_NAME'], os.environ['MAPPING_NAME']
           files = {'apk': apk, 'mapping': mapping, 'ui_test': 'course-mock-test.apk'}
           sizes = {key: format_size(Path('release-artifacts') / name) for key, name in files.items()}
@@ -346,7 +349,7 @@ jobs:
               print(f"sizes={json.dumps(sizes)}", file=output)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
               summary.write('## 正式 ARM64 产物\n\n')
-              summary.write('APK 与 mapping 分开下载，下载后解压 ZIP。内部群测试只需下载 APK。\n\n')
+              summary.write('内部群测试直接下载安装包即可。mapping 和发布校验文件打包为 ZIP。\n\n')
               summary.write('| 类型 | 原文件大小 | 下载入口 |\n| --- | ---: | --- |\n')
               summary.write(f"| 安装包 | {sizes['apk']} | [{apk}]({os.environ['APK_ARTIFACT_URL']}) |\n")
               summary.write(f"| 混淆文件 | {sizes['mapping']} | [{mapping}]({os.environ['MAPPING_ARTIFACT_URL']}) |\n")
