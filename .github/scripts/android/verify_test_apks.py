@@ -17,7 +17,7 @@ def verify_test_artifacts(directory, metadata, head, notes):
         raise ValueError("ARM64 候选包的更新文案与 PR 不一致")
 
     app, _ = candidate_files(directory / "UI-SHA256SUMS", metadata["tag"])
-    apks = (app, directory / "course-mock-test.apk")
+    apks = (app, directory / "android-ui-test.apk")
     for apk in apks:
         if not apk.is_file() or not apk.stat().st_size:
             raise ValueError(f"模拟器测试产物缺失或为空：{apk.name}")

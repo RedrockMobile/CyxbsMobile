@@ -173,7 +173,7 @@ Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → andr
 | 文件 | 排查用途 |
 | --- | --- |
 | `stage.txt` | `update` 表示线上更新或下载检查失败，`courses` 和 `schedules` 分别对应课表和日程 |
-| `screenshot.png`、`hierarchy.xml` | 对照屏幕和控件树查看是否有系统弹窗。Mock 用例优先保存断言失败时的画面 |
+| `screenshot.png`、`hierarchy.xml` | 对照屏幕和控件树查看是否有系统弹窗。三组都优先保存断言失败时的画面 |
 | `foreground.txt`、`exit-info.txt` | 确认前台 Activity、窗口焦点和应用进程退出原因 |
 | `logcat.txt` | 从安装前记录应用异常、系统崩溃和进程切换。用 `crash` 标签查看 CrashMonitor 捕获的 Error 日志 |
 
@@ -210,7 +210,7 @@ iOS 的 `build` 任务用 `build-for-testing` 编译一次 Release 应用和 UI 
 <details>
 <summary>Android 线上更新检查与本地复现</summary>
 
-[检测脚本](scripts/android/verify_update_dialog.py) 会读取官网的更新信息。即使候选包版本更高，弹窗也应显示官网当前的版本名和完整文案。脚本点击“立即更新”后，在 30 秒内核对前台浏览器的完整地址，再读取前 4 个字节确认 APK 文件头。它不会安装线上旧版本。
+三组都由同一个测试 APK 执行。[更新用例](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/UpdateFlow.kt) 不启动临时后端，也不登录。它独立读取官网更新信息，触发应用的更新弹窗，逐字核对版本名和完整文案。点击“立即更新”后，用例在 30 秒内核对前台浏览器打开的完整地址，再读取下载文件的前 4 个字节检查 ZIP 文件头，不安装旧版。
 
 CI 在最新稳定 Android 主版本中，选择同时提供 SDK 和 `google_apis_ps16k` x86_64 镜像的最高小版本，并在 Actions 摘要中显示所选 API。若该主版本没有对应镜像，检查会失败。
 
@@ -218,22 +218,14 @@ CI 在最新稳定 Android 主版本中，选择同时提供 SDK 和 `google_api
 
 如果 Android 启动应用时提示 16 KB 不兼容，更新检查会在 GitHub Actions 中发出警告，记录系统列出的库，点击“不再提示”后继续测试。课表和日程组也会独立处理同一个提示。在兼容模式下通过功能测试，不能证明 APK 已适配 16 KB。
 
-本地已有签名配置时，可用 `./gradlew :cyxbs-applications:pro:assembleRelease --no-configuration-cache` 构建 ARM64 包。
-
-在仓库根目录执行以下命令。`ANDROID_SERIAL` 是指定目标模拟器的环境变量，可通过 `adb devices` 查看设备编号。先将发版 PR 下载的 `.Apk` 扩展名改为小写 `.apk`，以便 adb 识别。只复现页面操作时可以省略 `--require-16kb`，使用普通 ARM64 模拟器。
+在仓库根目录运行以下命令。`ANDROID_SERIAL` 是目标模拟器编号的环境变量。使用同一次发版 CI 的正式 APK 和解压后的 UI 测试 APK。脚本会清空应用数据，请使用独立测试模拟器。
 
 ```sh
-ANDROID_SERIAL=emulator-5556 PATH="$HOME/Library/Android/sdk/platform-tools:$PATH" \
-  python3 .github/scripts/android/verify_update_dialog.py \
-  --apk /path/to/CyxbsMobile-v7.0.1-95-20261219-1550.apk --require-16kb
+ANDROID_SERIAL=emulator-5556 python3 .github/mock-test/run.py android --suite update \
+  --app-apk /path/to/CyxbsMobile-v7.0.1-95-20261219-1550.Apk --test-apk /path/to/android-ui-test.apk
 ```
 
-复现 UI 测试时，从同一次发版 CI 下载正式包和 UI 测试附件，只解压 UI 测试附件，再传入两个 APK。脚本会清空应用数据并临时切换飞行模式，请使用独立的测试模拟器。
-
-```sh
-ANDROID_SERIAL=emulator-5556 python3 .github/mock-test/run.py android \
-  --app-apk /path/to/CyxbsMobile-v7.0.1-95-20261219-1550.Apk --test-apk /path/to/course-mock-test.apk
-```
+将 `update` 换成 `courses` 或 `schedules` 可分别复现登录和课表、事务和清单。日程组会临时切换模拟器飞行模式。省略 `--suite` 时只运行 Mock 场景。已有本地签名配置时可省略两个 APK 路径，由脚本构建并安装。
 
 </details>
 
@@ -295,7 +287,7 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 ├── workflows/                   # 上表中的工作流
 ├── actions/                     # Android 构建环境准备
 ├── scripts/
-│   ├── android/                 # 签名、构建、更新检查、模拟器测试和失败诊断
+│   ├── android/                 # 签名、构建、模拟器环境检查和失败诊断
 │   │   └── publish/             # 官网发布、Bugly 上传
 │   ├── ios/                     # 编译统计、触发和核对 Xcode Cloud 归档、TestFlight、App Store 提审
 │   ├── release/                 # 标题、文案、版本及产物校验
@@ -305,7 +297,7 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 │   ├── scenarios.py             # 场景分组、随机选区和逐周预期
 │   ├── schedules.py             # 日程写入、服务恢复和远端修改
 │   ├── fixtures/course.json     # 学号和模拟接口响应
-│   └── android/                 # 独立的 UI Automator 工程
+│   └── android/                 # 独立的 UI Automator 工程，包含线上更新和 Mock 测试
 ├── PULL_REQUEST_TEMPLATE/
 │   └── release.md               # 发版 PR 模板
 ├── CI.md                        # CI 总览

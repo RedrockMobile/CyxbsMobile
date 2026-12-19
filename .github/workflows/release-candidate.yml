@@ -314,8 +314,8 @@ jobs:
           cd release-artifacts
           sha256sum *.Apk proguardMapping-*.txt > SHA256SUMS
           # 测试附件只存测试程序和校验信息，模拟器从正式附件下载同一份 ARM64 APK。
-          cp ../.github/mock-test/android/build/outputs/apk/debug/cyxbs-mock-android-debug.apk course-mock-test.apk
-          sha256sum *.Apk course-mock-test.apk > UI-SHA256SUMS
+          cp ../.github/mock-test/android/build/outputs/apk/debug/cyxbs-mock-android-debug.apk android-ui-test.apk
+          sha256sum *.Apk android-ui-test.apk > UI-SHA256SUMS
       # 群测直接下载签名后的 .Apk，产物名沿用文件名，供测试和合入后发布复用。
       - uses: actions/upload-artifact@v7
         id: apk_artifact
@@ -354,7 +354,7 @@ jobs:
           from notifications.artifact_size import format_size
           # 统计原文件大小，排除 UI 测试和 mapping 压缩包内附带的校验文件。
           apk, mapping = os.environ['APK_NAME'], os.environ['MAPPING_NAME']
-          files = {'apk': apk, 'mapping': mapping, 'ui_test': 'course-mock-test.apk'}
+          files = {'apk': apk, 'mapping': mapping, 'ui_test': 'android-ui-test.apk'}
           sizes = {key: format_size(Path('release-artifacts') / name) for key, name in files.items()}
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               print(f"sizes={json.dumps(sizes)}", file=output)
@@ -369,7 +369,7 @@ jobs:
         with:
           name: ${{ needs.check_version.outputs.ui_test_artifact_name }}
           path: |
-            release-artifacts/course-mock-test.apk
+            release-artifacts/android-ui-test.apk
             release-artifacts/UI-SHA256SUMS
             release-artifacts/release-metadata.json
             release-artifacts/release-head.sha

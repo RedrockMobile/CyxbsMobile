@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""构建 iOS 测试包，或启动临时 HTTP 后端执行 Android、iOS 模拟器测试。"""
+"""构建和运行模拟器测试。仅 Android 更新组访问官网，其余分组使用临时 HTTP 后端。"""
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -71,8 +71,32 @@ def request_handler(responses, plan):
     return MockRequestHandler
 
 
-def run_android(base_url, port, student, serial, app_apk, test_apk, cases):
-    """安装 pro Release 和独立测试 APK，然后在重置的模拟器上执行用例。"""
+def run_android_phase(adb, phase, extras=()):
+    """按方法名运行一次 instrumentation，只有 Mock 组才传入临时后端和测试账号。"""
+    print(f"Android UI · {phase}", flush=True)
+    result = subprocess.run(
+        [
+            *adb, "shell", "am", "instrument", "-w",
+            *extras,
+            "-e", "class", f"com.cyxbs.ci.mock.AppFlowTest#{phase}",
+            "com.mredrock.cyxbs.mocktest/com.cyxbs.ci.mock.MockTestRunner",
+        ],
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        # 进程异常退出时也要先输出 instrumentation 的原始错误。
+        check=False,
+    )
+    print(result.stdout, end="", flush=True)
+    result.check_returncode()
+    # adb 有时在用例失败时仍返回 0，检查 AndroidJUnitRunner 的最终结果。
+    if not any(line.strip() == "OK (1 test)" for line in result.stdout.splitlines()):
+        raise SystemExit(1)
+
+
+def run_android(args, base_url=None, port=None, student=None, cases=()):
+    """在独立模拟器安装同签名 APK，清空应用数据后启动线上更新或 Mock 测试。"""
+    serial, app_apk, test_apk = args.serial, args.app_apk, args.test_apk
     adb = ["adb", "-s", serial] if serial else ["adb"]
     serial = subprocess.check_output([*adb, "get-serialno"], text=True).strip()
     if not serial.startswith("emulator-"):
@@ -108,32 +132,17 @@ def run_android(base_url, port, student, serial, app_apk, test_apk, cases):
     subprocess.run([*adb, "install", "-r", "-t", str(test_apk)], check=True)
     subprocess.run([*adb, "shell", "pm", "clear", "com.mredrock.cyxbs"], check=True)
 
+    if args.suite == "update":
+        return run_android_phase(adb, "update")
+
+    extras = ("-e", "mockTestBaseUrl", base_url, "-e", "mockTestStudent", student)
     endpoint = f"tcp:{port}"
     subprocess.run([*adb, "reverse", "--no-rebind", endpoint, endpoint], check=True)
     try:
         # Android 的 instrumentation 与 App 共进程。重新启动 Runner 保留 Room 和账号，模拟恢复联网后冷启动。
         phases = ("exercise", "recover", "merge") if "sync" in cases else ("exercise",)
         for phase in phases:
-            print(f"Android UI · {phase}", flush=True)
-            result = subprocess.run(
-                [
-                    *adb, "shell", "am", "instrument", "-w",
-                    "-e", "mockTestBaseUrl", base_url,
-                    "-e", "mockTestStudent", student,
-                    "-e", "class", f"com.cyxbs.ci.mock.AppFlowTest#{phase}",
-                    "com.mredrock.cyxbs.mocktest/com.cyxbs.ci.mock.MockTestRunner",
-                ],
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                # 进程异常退出时也要先输出 instrumentation 的原始错误。
-                check=False,
-            )
-            print(result.stdout, end="", flush=True)
-            result.check_returncode()
-            # adb 有时在用例失败时仍返回 0，检查 AndroidJUnitRunner 的最终结果。
-            if not any(line.strip() == "OK (1 test)" for line in result.stdout.splitlines()):
-                raise SystemExit(1)
+            run_android_phase(adb, phase, extras)
     finally:
         subprocess.run([*adb, "reverse", "--remove", endpoint], check=False)
 
@@ -191,7 +200,8 @@ def main():
                      default="test", help="默认构建并测试，CI 分两步执行")
     ios.add_argument("--derived-data", help="构建输出目录或测试包解压后的 DerivedData 目录")
     for command in (android, ios):
-        command.add_argument("--suite", choices=SUITES, default="all", help="选择测试分组，默认运行全部")
+        suites = [*SUITES, "update"] if command is android else SUITES
+        command.add_argument("--suite", choices=suites, default="all", help="默认运行全部 Mock 场景，Android 线上更新单独指定 update")
         command.add_argument("--seed", type=int, help="复现课表长按选区")
     args = parser.parse_args()
 
@@ -201,6 +211,10 @@ def main():
         # 构建阶段不需要测试数据或 HTTP 服务，直接生成应用和 UI 测试包。
         if args.action == "build-for-testing":
             return run_ios(args, args.derived_data)
+
+    # 更新检查必须在加载 fixture、启动临时服务前分流，不传账号和网络配置。
+    if args.platform == "android" and args.suite == "update":
+        return run_android(args)
 
     fixture = json.loads((HERE / "fixtures/course.json").read_text(encoding="utf-8"))
     plan = make_plan(fixture["responses"], args.seed if args.seed is not None else secrets.randbits(32), args.suite)
@@ -212,7 +226,7 @@ def main():
         student = fixture["studentNumber"]
         try:
             if args.platform == "android":
-                run_android(base_url, port, student, args.serial, args.app_apk, args.test_apk, plan["cases"])
+                run_android(args, base_url, port, student, plan["cases"])
             elif args.derived_data:
                 run_ios(args, args.derived_data, base_url, student)
             else:

@@ -7,4 +7,4 @@ set -euo pipefail
 
 mkdir -p ui-test-artifacts
 cp cyxbs-applications/pro/build/outputs/apk/release/pro-release.apk ui-test-artifacts/pro-release.apk
-cp .github/mock-test/android/build/outputs/apk/debug/cyxbs-mock-android-debug.apk ui-test-artifacts/course-mock-test.apk
+cp .github/mock-test/android/build/outputs/apk/debug/cyxbs-mock-android-debug.apk ui-test-artifacts/android-ui-test.apk

@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from verify_update_dialog import PACKAGE, verify_16kb_emulator
+from emulator import PACKAGE, verify_16kb_emulator
 
 
 def capture(*args: str) -> bytes:
@@ -27,16 +27,14 @@ def save_failure(directory: Path, stage: str) -> None:
     windows = capture("shell", "dumpsys", "window", "displays")
     foreground = [line.strip() for line in (activities + windows).splitlines()
                   if any(key in line for key in (b"ResumedActivity", b"mCurrentFocus", b"mFocusedApp"))]
-    hierarchy = b""
-    if stage != "update":
-        # 用例启动前已清空应用数据，文件只可能来自本次运行。
-        cache = f"/sdcard/Android/data/{PACKAGE}/cache"
-        # shell -T 保留二进制内容与远端退出码，避免把文件不存在的错误当作截图。
-        screen = capture("shell", "-T", "cat", f"{cache}/failure.png") or screen
-        hierarchy = capture("shell", "-T", "cat", f"{cache}/failure.xml")
-        activity = capture("shell", "-T", "cat", f"{cache}/failure.txt")
-        if activity:
-            foreground.insert(0, b"JUnit: " + activity)
+    # 用例启动前已清空应用数据，文件只可能来自本次运行。
+    cache = f"/sdcard/Android/data/{PACKAGE}/cache"
+    # shell -T 保留二进制内容与远端退出码，避免把文件不存在的错误当作截图。
+    screen = capture("shell", "-T", "cat", f"{cache}/failure.png") or screen
+    hierarchy = capture("shell", "-T", "cat", f"{cache}/failure.xml")
+    activity = capture("shell", "-T", "cat", f"{cache}/failure.txt")
+    if activity:
+        foreground.insert(0, b"JUnit: " + activity)
     if not hierarchy:
         # 全屏层级包含系统弹窗和浏览器，不能只筛选掌邮的包名。
         path = "/sdcard/cyxbs-failure.xml"
@@ -61,12 +59,9 @@ def main() -> int:
     os.environ["ANDROID_SERIAL"] = serial
     directory = Path(os.environ["RUNNER_TEMP"]) / "android-emulator-failure"
     directory.mkdir(exist_ok=True)
-    apk = "ui-test-artifacts/pro-release.apk"
-    if suite == "update":
-        command = [".github/scripts/android/verify_update_dialog.py", "--apk", apk]
-    else:
-        command = [".github/mock-test/run.py", "android", "--app-apk", apk,
-                   "--test-apk", "ui-test-artifacts/course-mock-test.apk", "--suite", suite]
+    command = [".github/mock-test/run.py", "android", "--suite", suite,
+               "--app-apk", "ui-test-artifacts/pro-release.apk",
+               "--test-apk", "ui-test-artifacts/android-ui-test.apk"]
     # 应用进程可能重启或切换到 :crash，不能按 PID 过滤。
     with (directory / "logcat.txt").open("wb") as output:
         logcat = subprocess.Popen([

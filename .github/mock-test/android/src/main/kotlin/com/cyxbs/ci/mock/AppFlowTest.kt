@@ -2,6 +2,7 @@ package com.cyxbs.ci.mock
 
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.os.Bundle
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Condition
@@ -48,9 +49,17 @@ class AppFlowTest {
     context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
   }
 
-  /** 每组先清数据登录，再按临时后端选定的场景顺序操作。 */
+  /** 不登录或接受隐私协议，等首次启动界面就绪再触发真实更新。 */
+  @Test
+  fun update() {
+    awaitFirstLaunch()
+    UpdateFlow(phone).verify()
+  }
+
+  /** Mock 分组先清数据登录，再按临时后端选定的场景顺序操作。 */
   @Test
   fun exercise() = with(phone) {
+    awaitFirstLaunch()
     login()
     val cases = plan.getJSONArray("cases")
     for (i in 0 until cases.length()) {
@@ -128,11 +137,7 @@ class AppFlowTest {
   /** 复用同一份测试账号，首次登录和退出重登都处理协议提示。 */
   private fun login() = with(phone) {
     val consent = By.text("同意并继续")
-    var button = device.wait(Until.findObject(consent), 5_000L)
-    // 每组独立启动新模拟器，首次登录都可能被系统的 16 KB 兼容提示遮挡。
-    if (button == null && dismissPageSizeWarning()) {
-      button = device.wait(Until.findObject(consent), 5_000L)
-    }
+    val button = device.wait(Until.findObject(consent), 5_000L)
     (button ?: find(By.desc("同意用户协议和隐私政策"))).click()
     val input = By.clazz("android.widget.EditText")
     find(input)
@@ -146,14 +151,28 @@ class AppFlowTest {
     Unit
   }
 
-  /** 只在 Android 的 16 KB 兼容提示中点击“不再提示”，返回是否已点击。 */
-  private fun dismissPageSizeWarning(): Boolean {
-    if (!device.hasObject(By.pkg("android").res("android:id/alertTitle").text("Android App Compatibility"))) return false
-    if (!device.hasObject(By.pkg("android").res("android:id/message").textContains("16 KB compatible"))) return false
-    val button = device.findObject(By.pkg("android").res("android:id/button1").text("Don't Show Again"))
-      ?: return false
-    button.click()
-    return true
+  /** 每组各自处理 16 KB 兼容提示。首次点击可能被启动动画吞掉，直到真正出现应用界面才继续。 */
+  private fun awaitFirstLaunch() {
+    var warned = false
+    val title = By.pkg("android").res("android:id/alertTitle").text("Android App Compatibility")
+    val message = By.pkg("android").res("android:id/message").textContains("16 KB compatible")
+    val dismiss = By.pkg("android").res("android:id/button1").text("Don't Show Again")
+    check(device.wait(Condition<UiDevice, Boolean> {
+      if (device.hasObject(title)) {
+        val detail = device.findObject(message) ?: return@Condition false
+        if (!warned) {
+          // System.out 默认只进 logcat，使用 Runner 状态把系统列出的库写入 CI 日志。
+          instrumentation.sendStatus(2, Bundle().apply {
+            putString("stream", "\n::warning::Android 将以 16 KB 兼容模式运行，具体库见下方日志。\n${detail.text}\n")
+          })
+          warned = true
+        }
+        device.findObject(dismiss)?.click()
+        false
+      } else {
+        device.hasObject(By.pkg(instrumentation.targetContext.packageName).text(Pattern.compile(".+")))
+      }
+    }, 30_000)) { "未进入应用首次启动界面" }
   }
 
 }

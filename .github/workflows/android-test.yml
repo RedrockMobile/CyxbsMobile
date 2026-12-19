@@ -86,7 +86,7 @@ jobs:
             echo '::error::查询 Android SDK 稳定通道失败，请检查网络和 SDK 工具后重跑。'
             exit 1
           fi
-          API_LEVEL=$(python3 .github/scripts/android/verify_update_dialog.py \
+          API_LEVEL=$(python3 .github/scripts/android/emulator.py \
             --sdk-list "$RUNNER_TEMP/android-sdk-packages.txt")
           echo "api-level=$API_LEVEL" >> "$GITHUB_OUTPUT"
           echo "Android 模拟器：API $API_LEVEL · Google APIs x86_64 · 16 KB · Medium Phone · ARM64 转译" | tee -a "$GITHUB_STEP_SUMMARY"
