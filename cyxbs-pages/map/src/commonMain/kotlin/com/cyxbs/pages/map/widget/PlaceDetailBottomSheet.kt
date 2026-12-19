@@ -4,8 +4,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,13 +35,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.constraintlayout.compose.ConstraintLayout
-import androidx.constraintlayout.compose.ConstraintSet
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cyxbs.components.config.compose.theme.LocalAppColors
 import com.cyxbs.components.config.login.rememberLoginDialogState
@@ -90,36 +89,71 @@ fun PlaceDetailBottomSheetContent() {
         modifier = Modifier.padding(24.dp),
       )
     } else {
-      val constraintSet = createConstraintSet()
-      ConstraintLayout(
-        constraintSet = constraintSet,
+      Column(
         modifier = Modifier
           .fillMaxSize()
           .verticalScroll(scrollState)
           .padding(horizontal = 16.dp),
       ) {
-        ShapeTipCompose(modifier = Modifier.layoutId(Element.ShapeTip), placeDetails)
-        PlaceTitleCompose(modifier = Modifier.layoutId(Element.PlaceTitle), placeDetails)
-        PlaceAttributeListCompose(
-          modifier = Modifier.layoutId(Element.PlaceAttributeList),
-          placeDetails
+        ShapeTipCompose(
+          modifier = Modifier
+            .align(Alignment.CenterHorizontally)
+            .padding(top = 8.dp),
+          placeDetails = placeDetails,
         )
-        PlaceFavoriteCompose(modifier = Modifier.layoutId(Element.PlaceFavorite), placeDetails)
-        PlaceNavigationCompose(
-          modifier = Modifier.layoutId(Element.PlaceNavigation),
-          placeDetails
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          PlaceTitleCompose(
+            modifier = Modifier.weight(1f),
+            placeDetails = placeDetails,
+          )
+          PlaceFavoriteCompose(placeDetails = placeDetails)
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          PlaceAttributeListCompose(
+            modifier = Modifier.weight(1f),
+            placeDetails = placeDetails,
+          )
+          PlaceNavigationCompose(placeDetails = placeDetails)
+        }
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 21.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          DetailTextCompose(placeDetails = placeDetails)
+          DetailMoreTextCompose(placeDetails = placeDetails)
+        }
+        ImageBannerCompose(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp),
+          placeDetails = placeDetails,
         )
-        DetailTextCompose(modifier = Modifier.layoutId(Element.DetailText), placeDetails)
-        DetailMoreTextCompose(modifier = Modifier.layoutId(Element.DetailMoreText), placeDetails)
-        ImageBannerCompose(modifier = Modifier.layoutId(Element.ImageBanner), placeDetails)
-        DetailShareCompose(modifier = Modifier.layoutId(Element.DetailShare), placeDetails)
+        Box(modifier = Modifier.fillMaxWidth()) {
+          DetailShareCompose(
+            modifier = Modifier.align(Alignment.CenterEnd),
+            placeDetails = placeDetails,
+          )
+        }
         DetailAboutTextCompose(
-          modifier = Modifier.layoutId(Element.DetailAboutText),
-          placeDetails
+          modifier = Modifier.padding(top = 20.dp),
+          placeDetails = placeDetails,
         )
         DetailAboutListCompose(
-          modifier = Modifier.layoutId(Element.DetailAboutList),
-          placeDetails
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 8.dp),
+          placeDetails = placeDetails,
         )
       }
     }
@@ -178,7 +212,8 @@ private fun PlaceAttributeListCompose(modifier: Modifier = Modifier, placeDetail
     ) {
       items(
         count = placeAttribute.size,
-        key = { id -> placeAttribute[id] }
+        key = { id -> placeAttribute[id] },
+        contentType = { "place_attribute" },
       ) { index ->
         val item = placeAttribute[index]
         val textColor = 0XFF778AA9.dark(0XFFA1A1A2)
@@ -323,7 +358,7 @@ private fun ImageBannerCompose(modifier: Modifier = Modifier, placeDetails: Plac
         pageCount = images.size,
         pagerState = bannerPagerState,
         modifier = Modifier.fillMaxSize(),
-        isAutoScroll = isExpanded,
+        isAutoScroll = isExpanded && images.size > 1,
         scrollTime = 3000L,
         scrollDuration = 2000,
         contentPadding = PaddingValues(horizontal = 20.dp),
@@ -418,19 +453,6 @@ private fun DetailAboutListCompose(modifier: Modifier = Modifier, placeDetails: 
           fontSize = 13.sp
         )
       }
-    }
-  }
-}
-
-@Composable
-private fun createConstraintSet(): ConstraintSet {
-  val windowSize = getWindowScreenSize()
-  return remember(windowSize) {
-    ConstraintSet {
-      PlaceDetailConstraintSet(
-        scope = this,
-        windowSize = windowSize
-      ).createConstrain()
     }
   }
 }

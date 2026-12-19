@@ -11,6 +11,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.util.fastAny
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.time.Clock
 
@@ -35,20 +37,25 @@ suspend fun PointerInputScope.detectSubsamplingGestures(
   gestureEnd: (Boolean) -> Unit = {},
   onTap: (Offset) -> Unit = {},
   onDoubleTap: (Offset) -> Unit = {},
+  onFling: (velocity: Offset) -> Unit = {},
   onGesture: (centroid: Offset, pan: Offset, zoom: Float, rotation: Float, event: PointerEvent) -> Boolean,
 ) {
   var lastReleaseTime = 0L
   supervisorScope {
     var singleTapJob: Job? = null
+    val velocityTracker = VelocityTracker()
     awaitEachGesture {
       var rotation = 0f
       var zoom = 1f
       var pan = Offset.Zero
       var pastTouchSlop = false
+      var hadMultiTouch = false
       val touchSlop = viewConfiguration.touchSlop
       var lockedToPanZoom = false
+      velocityTracker.resetTracking()
 
       val down = awaitFirstDown(requireUnconsumed = false)
+      velocityTracker.addPosition(down.uptimeMillis, down.position)
       // 新手指按下时立即取消上一次单击延迟回调，避免双击后拖动手势中途误触发旧单击
       singleTapJob?.cancel()
       singleTapJob = null
@@ -62,6 +69,15 @@ suspend fun PointerInputScope.detectSubsamplingGestures(
         if (event.type == PointerEventType.Release) releasedEvent = event
         val canceled = event.changes.fastAny { it.isConsumed }
         if (!canceled) {
+          if (event.changes.size > 1) {
+            hadMultiTouch = true
+            velocityTracker.resetTracking()
+          } else if (!hadMultiTouch && event.changes.size == 1) {
+            val change = event.changes.first()
+            if (change.pressed) {
+              velocityTracker.addPosition(change.uptimeMillis, change.position)
+            }
+          }
           val zoomChange = event.calculateZoom()
           val rotationChange = event.calculateRotation()
           val panChange = event.calculatePan()
@@ -95,7 +111,12 @@ suspend fun PointerInputScope.detectSubsamplingGestures(
       val downDuration = releaseTime - downTime
       val sinceLastRelease = releaseTime - lastReleaseTime
 
-      if (!pastTouchSlop && !isDownConsumed) {
+      if (pastTouchSlop && !hadMultiTouch && !isDownConsumed) {
+        val velocity = velocityTracker.calculateVelocity()
+        if (hypot(velocity.x.toDouble(), velocity.y.toDouble()) > 150.0) {
+          onFling(Offset(velocity.x, velocity.y))
+        }
+      } else if (!pastTouchSlop && !isDownConsumed) {
         releasedEvent?.let { event ->
           if (event.changes.isEmpty()) return@let
           val position = event.changes.first().position

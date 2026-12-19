@@ -2,6 +2,7 @@ package com.cyxbs.pages.map.widget
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
@@ -11,6 +12,7 @@ import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import com.cyxbs.components.view.subsampling.gesture.SubsamplingTransformCanvas
 import com.cyxbs.components.view.subsampling.gesture.detectSubsamplingGestures
 import com.cyxbs.components.view.subsampling.gesture.detectSubsamplingScrollGestures
+import kotlinx.coroutines.launch
 
 /**
  * @Desc : 加载Map组件
@@ -43,6 +45,7 @@ fun MapImageLoad(
   onError: ((Throwable) -> Unit)? = null,
   anchorContent: @Composable () -> Unit
 ) {
+  val flingScope = rememberCoroutineScope()
   SubsamplingTransformCanvas(
     source = source,
     transform = mapWidgetState.transform,
@@ -63,7 +66,12 @@ fun MapImageLoad(
         detectSubsamplingGestures(
           gestureStart = { mapWidgetState.stop() },
           onTap = onClick,
-          onDoubleTap = onDoubleClick
+          onDoubleTap = onDoubleClick,
+          onFling = { velocity ->
+            if (!mapWidgetState.isLock) {
+              flingScope.launch { mapWidgetState.transform.fling(velocity) }
+            }
+          },
         ) { centroid, pan, zoom, _, _ ->
           if (mapWidgetState.isLock) return@detectSubsamplingGestures true
           mapWidgetState.transform.applyGesture(centroid, pan, zoom)

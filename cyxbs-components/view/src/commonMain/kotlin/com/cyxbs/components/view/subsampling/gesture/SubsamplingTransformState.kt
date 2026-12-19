@@ -3,7 +3,9 @@ package com.cyxbs.components.view.subsampling.gesture
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.FloatExponentialDecaySpec
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.generateDecayAnimationSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -132,6 +134,40 @@ class SubsamplingTransformState(
       launch { animateScale(targetScale) }
       launch { animateOffset(targetOffset) }
     }
+  }
+
+  /** 单指甩动后的惯性衰减滑动，撞到图片边界后自动钳制收敛。 */
+  suspend fun fling(velocity: Offset) = coroutineScope {
+    if (imageAspectRatio <= 0f) return@coroutineScope
+    val containerWidth = container.width.toFloat()
+    val containerHeight = container.height.toFloat()
+    if (containerWidth <= 0f || containerHeight <= 0f) return@coroutineScope
+    offsetAnimationJob?.cancel()
+    val decaySpec = FloatExponentialDecaySpec(frictionMultiplier = 2.2f)
+      .generateDecayAnimationSpec<Offset>()
+    val animationJob = launch {
+      val currentScale = scale
+      val baseContentHeight = containerWidth / imageAspectRatio
+      val maxX = ((containerWidth * currentScale - containerWidth) / 2f).coerceAtLeast(0f)
+      val maxY = ((baseContentHeight * currentScale - containerHeight) / 2f).coerceAtLeast(0f)
+      offsetAnim.snapTo(clampOffset(offset, currentScale))
+      offsetAnim.updateBounds(
+        lowerBound = Offset(-maxX, -maxY),
+        upperBound = Offset(maxX, maxY),
+      )
+      try {
+        offsetAnim.animateDecay(
+          initialVelocity = velocity,
+          animationSpec = decaySpec,
+        ) {
+          offset = value
+        }
+      } finally {
+        offsetAnim.updateBounds(lowerBound = null, upperBound = null)
+      }
+    }
+    offsetAnimationJob = animationJob
+    animationJob.join()
   }
 
   /** 把平移量限制在图片边界内，避免拖出空白。 */

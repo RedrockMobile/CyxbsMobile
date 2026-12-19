@@ -61,7 +61,8 @@ class PlaceDetailViewModel : BaseViewModel() {
     if (placeChanged || (!hasLoadedDetails && detailsJob?.isActive != true)) {
       detailsJob = launchByViewModelScope {
         if (placeDetails.value == null) {
-          val localPlace = MapDataRepository.getMapInfo()?.placeList?.find { it.placeId == placeId }
+          val localPlace = (MapDataRepository.mapInfoFlow.value ?: MapDataRepository.getMapInfo())
+            ?.placeList?.find { it.placeId == placeId }
           if (placeDetailsId.value == placeId && localPlace != null) {
             placeDetails.value = PlaceDetails(localPlace.placeName, null, null, null)
           }
