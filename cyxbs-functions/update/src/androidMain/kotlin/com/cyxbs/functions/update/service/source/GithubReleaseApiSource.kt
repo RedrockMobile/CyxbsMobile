@@ -4,22 +4,41 @@ import com.cyxbs.components.config.serializable.defaultJson
 import com.cyxbs.functions.update.api.UpdateInfo
 import com.cyxbs.functions.update.bean.GithubUpdateInfo
 
-private val releaseTagPattern = Regex("""v(\d+\.\d+\.\d+)-([1-9]\d*)""")
+private const val releasesApi = "https://api.github.com/repos/$GITHUB_REPO/releases"
+private const val pageSize = 30
 
-/** 静态附件不可用时，从 GitHub Release API 查询更新，兼容没有 JSON 的旧版。 */
+// 双端使用无后缀标签，单发 Android 保留平台后缀。两种标签都只提取版本号和构建号。
+private val releaseTagPattern = Regex("""v(\d+\.\d+\.\d+)-([1-9]\d*)(?:-android)?""")
+
+/** 静态更新清单不可用时，从 GitHub Release API 读取最新的 Android 更新。 */
 internal class GithubReleaseApiSource : UpdateSource {
-  /** 从 v主版本.次版本.补丁-构建号 标签和 APK 附件还原更新信息，兼容发版使用的 .Apk 后缀。 */
+  /** 优先查 Latest。仅发 iOS 或尚未上传 APK 时，沿用同一条线路从新到旧查找 Android 正式包。 */
   override suspend fun request(fetch: suspend (String) -> String): UpdateInfo {
-    val body = fetch("https://api.github.com/repos/$GITHUB_REPO/releases/latest")
-    val release = defaultJson.decodeFromString<GithubUpdateInfo>(body)
-    val (versionName, versionCode) = releaseTagPattern.matchEntire(release.tag)?.destructured
-      ?: error("GitHub Release 缺少有效版本标签")
-    val apk = release.assets.firstOrNull { it.downloadUrl.endsWith(".apk", ignoreCase = true) }
-      ?: error("GitHub Release 中缺少 APK")
+    val latest = defaultJson.decodeFromString<GithubUpdateInfo>(fetch("$releasesApi/latest"))
+    latest.androidUpdate()?.let { return it }
+
+    var page = 1
+    val lastTags = mutableSetOf<String>()
+    while (true) {
+      val body = fetch("$releasesApi?per_page=$pageSize&page=$page")
+      val releases = defaultJson.decodeFromString<List<GithubUpdateInfo>>(body)
+      releases.firstNotNullOfOrNull { it.androidUpdate() }?.let { return it }
+      // 部分代理可能忽略分页参数，重复返回同一页时交给下一条线路。
+      if (releases.size < pageSize || !lastTags.add(releases.last().tag)) break
+      page++
+    }
+    error("GitHub Release 中未找到 Android 正式包")
+  }
+
+  /** 跳过无效标签、草稿、预发布和缺少 APK 的记录，避免一条不匹配的记录中断整页查找。 */
+  private fun GithubUpdateInfo.androidUpdate(): UpdateInfo? {
+    if (draft || prerelease) return null
+    val (versionName, versionCode) = releaseTagPattern.matchEntire(tag)?.destructured ?: return null
+    val apk = assets.firstOrNull { it.downloadUrl.endsWith(".apk", ignoreCase = true) } ?: return null
     return UpdateInfo(
       apkUrl = apk.downloadUrl,
-      updateContent = release.body,
-      versionCode = versionCode.toLong(),
+      updateContent = body.orEmpty(),
+      versionCode = versionCode.toLongOrNull() ?: return null,
       versionName = versionName,
     )
   }

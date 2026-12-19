@@ -19,6 +19,7 @@ class AndroidUpdateChainTest {
   private val releases = "https://github.com/RedrockMobile/CyxbsMobile/releases"
   private val json = "$releases/latest/download/cyxbsAppUpdate.json"
   private val api = "https://api.github.com/repos/RedrockMobile/CyxbsMobile/releases/latest"
+  private val history = api.removeSuffix("/latest") + "?per_page=30&page="
   private val website = "https://app.redrock.team/cyxbsAppUpdate.json"
   private val proxyJson = proxies.map { it + json }
   private val proxyApi = proxies.map { it + api }
@@ -54,6 +55,65 @@ class AndroidUpdateChainTest {
       assertEquals("7.0.1", info.versionName)
       assertEquals("更新", info.updateContent)
     }
+  }
+
+  /** 仅 Android 的下载路径保留平台后缀，版本比较只使用数字。iOS 标签即使附有 APK 也应跳过。 */
+  @Test
+  fun acceptsAndroidOnlyReleaseTag() = runTest {
+    val info = chain.request { url ->
+      when (url) {
+        in proxyApi -> release.replace("v7.0.1-95", "v7.0.1-95-ios")
+        api -> release.replace("v7.0.1-95", "v7.0.1-95-android")
+        else -> throw IOException("清单不可用")
+      }
+    }
+    assertEquals("7.0.1", info.versionName)
+    assertEquals(95L, info.versionCode)
+    assertEquals(apk.replace("v7.0.1-95", "v7.0.1-95-android"), info.apkUrl)
+  }
+
+  /** iOS 占用 Latest 时沿同一代理翻页，跳过非正式版本和无 APK 的记录，找到正式包立即停止。 */
+  @Test
+  fun findsAndroidReleaseAfterIosLatest() = runTest {
+    val proxy = proxies.first()
+    val ios = """{"tag_name":"v7.1.0-97-ios","assets":[],"body":null}"""
+    val firstPage = List(30) { ios }.joinToString(",", "[", "]")
+    val draft = release.replaceFirst("{", """{"draft":true,""")
+    val beta = release.replaceFirst("{", """{"prerelease":true,""")
+    val missingApk = release.replace(apk, "$apk.zip")
+    val android = release.replace("v7.0.1-95", "v7.0.2-96-android").replace("\"更新\"", "null")
+    val calls = mutableListOf<String>()
+    val info = chain.request { url ->
+      calls += url
+      when (url) {
+        proxy + api -> ios
+        proxy + history + 1 -> firstPage
+        proxy + history + 2 -> "[$draft,$beta,$missingApk,$android,$release]"
+        else -> throw IOException("清单不可用")
+      }
+    }
+    assertEquals(listOf(website) + proxyJson + listOf(proxy + api, proxy + history + 1, proxy + history + 2), calls)
+    assertEquals(96L, info.versionCode)
+    assertEquals("7.0.2", info.versionName)
+    assertEquals("", info.updateContent)
+    assertEquals(proxy + apk.replace("v7.0.1-95", "v7.0.2-96-android"), info.apkUrl)
+  }
+
+  /** 代理忽略页码时不重复扫描，切换线路后可从单页历史找到双端包。 */
+  @Test
+  fun skipsRepeatedPagesAndRecoversOnNextProxy() = runTest {
+    val ios = """{"tag_name":"v7.0.2-96-ios"}"""
+    val repeated = List(30) { ios }.joinToString(",", "[", "]")
+    val info = chain.request { url ->
+      when (url) {
+        in proxyApi -> ios
+        proxies[0] + history + 1, proxies[0] + history + 2 -> repeated
+        proxies[1] + history + 1 -> "[$release]"
+        website, in proxyJson -> throw IOException("清单不可用")
+        else -> error("多余请求 $url")
+      }
+    }
+    assertEquals(proxies[1] + apk, info.apkUrl)
   }
 
   /** 大小写只影响后缀识别，交给浏览器的下载路径必须与 Release 上的原始文件名一致。 */
@@ -140,12 +200,14 @@ class AndroidUpdateChainTest {
         website -> "{}"
         in proxyJson -> manifest.replace(apk, "")
         in proxyApi -> release.replace("v7.0.1-95", "v7.0.1")
+        in proxies.map { it + history + 1 } -> "[]"
         json -> "<html>502</html>"
         else -> release
       }
     }
     assertEquals(apk, info.apkUrl)
-    assertEquals(sources, calls)
+    val apiCalls = proxies.flatMap { listOf(it + api, it + history + 1) }
+    assertEquals(listOf(website) + proxyJson + apiCalls + listOf(json, api), calls)
   }
 
   /** 全部失败时向共享检查器传递最后一次错误。 */

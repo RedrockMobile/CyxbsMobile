@@ -66,7 +66,8 @@ def check_artifact(directory: Path, expected_head: str) -> dict:
     code = metadata.get("versionCode")
     if not isinstance(name, str) or not re.fullmatch(r"\d+\.\d+\.\d+", name):
         raise ValueError("候选版本名非法")
-    if not isinstance(code, int) or code <= 0 or metadata.get("tag") != f"v{name}-{code}":
+    # 候选只允许双端和 Android 单端，合入时再与实际的发版 PR 标题精确核对。
+    if type(code) is not int or code <= 0 or metadata.get("tag") not in (f"v{name}-{code}", f"v{name}-{code}-android"):
         raise ValueError("候选版本号或 tag 非法")
     if (directory / "release-head.sha").read_text(encoding="utf-8").strip() != expected_head:
         raise ValueError("候选产物的 PR 提交不匹配")
@@ -212,7 +213,12 @@ def verify_github_release(release: dict, artifacts: Path, target: str) -> None:
     apk, mapping, app_nav = candidate_files(artifacts / "SHA256SUMS", metadata["tag"])
     expected = {apk.name, mapping.name, app_nav.name, "release-metadata.zip", "cyxbsAppUpdate.json"}
     assets = {asset["name"]: asset for asset in release.get("assets", [])}
-    if set(assets) != expected:
+    # iOS 审核通过后独立追加同版本符号，重跑 Android 时仍须完整核对原有附件。
+    symbols = rf"iOS-dSYM-{re.escape(metadata['tag'])}-Build[0-9]+(?:\.[0-9]+){{0,2}}-[0-9]{{8}}-[0-9]{{4}}\.zip"
+    android_assets = set(assets)
+    if not metadata["tag"].endswith("-android"):
+        android_assets = {name for name in assets if not re.fullmatch(symbols, name)}
+    if android_assets != expected:
         raise ValueError("已有 GitHub Release 的附件不匹配")
     for name in expected:
         digest = sha256_file(artifacts / name)

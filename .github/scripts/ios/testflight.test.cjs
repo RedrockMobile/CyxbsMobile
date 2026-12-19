@@ -521,6 +521,8 @@ test('正式重打固定已测提交，重跑不移动标签，只上传可提�
     createRef: async ({ ref, sha }) => refs.push({ ref, object: { sha } }),
   } } } };
   const target = await pinRelease(client, pull, plan);
+  // 单端后缀只影响 GitHub Release，不能改变用于 Cloud 版本注入的内部标签。
+  assert.deepEqual(await pinRelease(client, pull, { ...plan, tag: plan.tag + '-ios' }), target);
   assert.deepEqual(await pinRelease(client, pull, plan), target);
   assert.equal(refs.length, 1);
   assert.equal(refs[0].object.sha, pull.head.sha);
@@ -545,7 +547,7 @@ test('发版模拟器、Cloud 正式重打和补发标签都只修改临时检�
   const cwd = mkdtempSync(join(tmpdir(), 'ios-release-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const script = join(__dirname, '../release/version.py');
-  for (const tag of ['v7.1.0-96', 'ios-release-pr-42-7.1.0-96', 'ios-fix-pr-43-7.1.0-96']) {
+  for (const tag of ['v7.1.0-96', 'v7.1.0-96-ios', 'ios-release-pr-42-7.1.0-96', 'ios-fix-pr-43-7.1.0-96']) {
     const path = join(cwd, 'gradle.properties');
     writeFileSync(path, 'other=keep\ncyxbs.versionName=7.0.1-alpha\ncyxbs.versionCode=95\n');
     execFileSync('python3', [script, 'ios', '--release-tag', tag], { cwd });

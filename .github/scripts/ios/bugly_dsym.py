@@ -1,9 +1,9 @@
-"""从当前 Xcode Cloud 真机归档中取出主应用符号，上传到 iOS Bugly 产品。"""
+"""从当前 Xcode Cloud 真机归档中取出主应用符号，分别供审核通过后的 GitHub Release 和 Bugly 使用。"""
 
 import os
 import plistlib
 import subprocess
-import tempfile
+import sys
 from pathlib import Path
 
 from release.bugly import download_tool, upload_symbols
@@ -39,17 +39,29 @@ def prepare_symbols(archive: Path, directory: Path) -> tuple[Path, dict]:
     return symbols, info
 
 
-def main() -> None:
-    """上传当前归档，密钥只从 GitHub 发布环境读取，失败由独立任务告警。"""
-    with tempfile.TemporaryDirectory(prefix="cyxbs-ios-bugly-") as temp:
-        directory = Path(temp)
-        symbols, info = prepare_symbols(Path(os.environ["RUNNER_TEMP"]) / "ios.archive", directory)
-        version = info["CFBundleShortVersionString"]
-        upload_symbols(directory, download_tool(directory), app_id=os.environ["BUGLY_IOS_APP_ID"],
-                       app_key=os.environ["BUGLY_IOS_APP_KEY"], bundle=info["CFBundleIdentifier"],
-                       version=version, platform="IOS", source=symbols)
-        print(f"Bugly dSYM 上传成功：iOS {version} ({info['CFBundleVersion']})")
+def main(command: str) -> None:
+    """同一任务中先导出原始符号，再交给 Bugly 工具，防止工具生成的文件混入 Release。"""
+    directory = Path(os.environ["RUNNER_TEMP"])
+    if command == "prepare":
+        _, info = prepare_symbols(directory / "ios.archive", directory)
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+            print(f"version={info['CFBundleShortVersionString']}", file=output)
+            print(f"build_number={info['CFBundleVersion']}", file=output)
+        return
+
+    if command != "upload":
+        raise ValueError("请选择 prepare 或 upload")
+    if not os.environ.get("BUGLY_IOS_APP_ID") or not os.environ.get("BUGLY_IOS_APP_KEY"):
+        print("::warning::未配置 iOS Bugly，跳过上传。")
+        return
+    app, = (directory / "archive").glob("**/Products/Applications/*.app")
+    info = plistlib.loads((app / "Info.plist").read_bytes())
+    version = info["CFBundleShortVersionString"]
+    upload_symbols(directory, download_tool(directory), app_id=os.environ["BUGLY_IOS_APP_ID"],
+                   app_key=os.environ["BUGLY_IOS_APP_KEY"], bundle=info["CFBundleIdentifier"],
+                   version=version, platform="IOS", source=directory / "symbols")
+    print(f"Bugly dSYM 上传成功：iOS {version} ({info['CFBundleVersion']})")
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1])

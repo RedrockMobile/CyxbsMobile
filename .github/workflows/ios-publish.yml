@@ -131,6 +131,7 @@ jobs:
     uses: ./.github/workflows/ios-symbols.yml
     with:
       archive_action_id: ${{ needs.archive.outputs.archive_action_id }}
+      build_id: ${{ fromJSON(needs.archive.outputs.candidate).buildId }}
 
   publish:
     name: iOS / Submit for App Review

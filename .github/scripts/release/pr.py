@@ -7,10 +7,9 @@ import json
 import re
 import sys
 
-from release.version import validate_release_notes
+from release.version import RELEASE_TITLE, validate_release_notes
 
 
-TITLE = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)-([1-9][0-9]*)(?:-(android|ios))?")
 TITLE_GUIDE = "<!-- release-title-guide -->"
 TEMPLATE_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 SECTION = re.compile(
@@ -21,16 +20,15 @@ SECTION = re.compile(
 
 
 def parse_release_title(title: str) -> tuple[str, str, tuple[str, ...]]:
-    """返回版本号、带构建号的 tag 和目标平台；省略平台后缀时发双端。"""
-    match = TITLE.fullmatch(title)
+    """保留完整标题作为 GitHub Release 标签，平台后缀只影响发布范围，不写入应用版本。"""
+    match = RELEASE_TITLE.fullmatch(title)
     if not match:
         raise ValueError("PR 标题必须为 vX.Y.Z-N、vX.Y.Z-N-android 或 vX.Y.Z-N-ios，N 为构建号")
-    version, build_number, suffix = match.groups()
-    tag = f"v{version}-{build_number}"
+    version, _, suffix = match.groups()
     if suffix is None:
-        return version, tag, ("Android", "iOS")
+        return version, title, ("Android", "iOS")
     platform = {"android": "Android", "ios": "iOS"}[suffix]
-    return version, tag, (platform,)
+    return version, title, (platform,)
 
 
 def parse_release_pr(title: str, body: str | None) -> dict[str, str | None]:

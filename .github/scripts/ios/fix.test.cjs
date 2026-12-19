@@ -72,6 +72,7 @@ test('修复只接受原提交上的独立变更，禁止夹带 develop 新代�
   assert.equal((await verifyFix({ github, context }, cwd)).sha, fixed);
   pr.merged = true;
   const fix = await pinFix({ github, context }, cwd);
+  assert.equal(fix.releaseTag, 'v7.0.0-94');
   assert.equal(fix.tag, 'ios-fix-pr-43-7.0.0-94');
   assert.equal(refs[0].ref, 'refs/tags/ios-fix-pr-43-7.0.0-94');
   assert.equal(git('show', `${fix.tag}:gradle.properties`), originalVersion);

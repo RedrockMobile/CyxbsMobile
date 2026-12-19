@@ -1,8 +1,12 @@
-name: iOS Bugly Symbols
+name: iOS Symbols
 
 on:
   workflow_call:
     inputs:
+      build_id:
+        description: 本次归档对应的 App Store Connect Build ID
+        type: string
+        required: true
       archive_action_id:
         description: 已通过核验的 Xcode Cloud Archive 动作 ID
         type: string
@@ -13,7 +17,7 @@ permissions:
 
 jobs:
   upload:
-    name: Upload dSYM to Bugly
+    name: Save dSYM and Upload to Bugly
     # 只在受保护分支合入后取密钥。符号上传失败时保留警告，外测和提审独立运行。
     if: github.event.pull_request.merged && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/release')
     environment: github-ios-distribution
@@ -21,17 +25,7 @@ jobs:
     timeout-minutes: 30
     continue-on-error: true
     steps:
-      - name: 检查 iOS Bugly 配置
-        id: config
-        env:
-          CONFIGURED: ${{ secrets.BUGLY_IOS_APP_KEY != '' && vars.BUGLY_IOS_APP_ID != '' }}
-        run: |
-          if [ "$CONFIGURED" != true ]; then
-            echo "::warning::缺少 BUGLY_IOS_APP_ID 或 BUGLY_IOS_APP_KEY，跳过 iOS 符号上传。"
-          fi
-          echo "ready=$CONFIGURED" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
-        if: steps.config.outputs.ready == 'true'
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           persist-credentials: false
@@ -39,19 +33,32 @@ jobs:
             .github/scripts/ios
             .github/scripts/release
       - name: 下载本次 Xcode Cloud 归档
-        if: steps.config.outputs.ready == 'true'
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           ARCHIVE_ACTION_ID: ${{ inputs.archive_action_id }}
         run: node .github/scripts/ios/download_archive.cjs
-      - name: 校验主应用 UUID 并上传 dSYM
-        if: steps.config.outputs.ready == 'true'
+      # 日常包可能在 Cloud 归档过期后才被复用。保存原始符号，不依赖 Bugly 的配置或可用性。
+      - name: 校验主应用 UUID 并提取符号
+        id: symbols
+        env:
+          PYTHONPATH: .github/scripts
+        run: python3 .github/scripts/ios/bugly_dsym.py prepare
+      - name: 暂存本次 Build 的主应用 dSYM
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-dsym-${{ inputs.build_id }}-${{ steps.symbols.outputs.version }}-${{ steps.symbols.outputs.build_number }}
+          path: ${{ runner.temp }}/symbols/
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+      - name: 上传主应用 dSYM 到 Bugly
+        if: ${{ !cancelled() && steps.symbols.outcome == 'success' }}
         env:
           PYTHONPATH: .github/scripts
           BUGLY_IOS_APP_ID: ${{ vars.BUGLY_IOS_APP_ID }}
           BUGLY_IOS_APP_KEY: ${{ secrets.BUGLY_IOS_APP_KEY }}
-        run: python3 .github/scripts/ios/bugly_dsym.py
+        run: python3 .github/scripts/ios/bugly_dsym.py upload
       - name: 提示手动补传
         if: failure()
-        run: echo "::warning::iOS 符号上传失败，请从本次 Xcode Cloud 归档补传主应用 dSYM。"
+        run: echo "::warning::iOS 符号暂存或上传失败，请检查失败步骤并重跑本任务。"

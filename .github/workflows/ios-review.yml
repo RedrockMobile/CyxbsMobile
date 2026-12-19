@@ -19,34 +19,38 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      review: ${{ steps.find.outputs.review }}
+      reviews: ${{ steps.find.outputs.reviews }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts/ios
-      - name: 查找最新一份含 iOS 的正式发版 PR
+      - name: 查找尚未通知审核结果的 Build
         id: find
         uses: actions/github-script@v9
         with:
           script: |
-            const { pendingReview } = require('./.github/scripts/ios/review.cjs');
-            const review = await pendingReview({ github, context });
-            if (review) core.setOutput('review', review);
+            const { pendingReviews } = require('./.github/scripts/ios/review.cjs');
+            const reviews = await pendingReviews({ github, context });
+            if (reviews.length) core.setOutput('reviews', reviews);
 
   notify:
-    name: iOS / Check Review and Notify
+    name: 'iOS / Check Review · PR #${{ matrix.review.number }} · ${{ matrix.review.buildId }}'
     needs: pending
     # 没有待审记录时不进入发布环境，也不读取 Apple 密钥。
-    if: needs.pending.outputs.review != ''
+    if: needs.pending.outputs.reviews != ''
+    strategy:
+      # 某个构建查询失败或附件尚未生成时，其余构建继续处理。
+      fail-fast: false
+      matrix:
+        review: ${{ fromJSON(needs.pending.outputs.reviews) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: github-ios-distribution
     permissions:
-      contents: read
+      actions: read
+      contents: write
       pull-requests: write
-    outputs:
-      finished: ${{ steps.check.outputs.result }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,7 +62,7 @@ jobs:
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-          REVIEW: ${{ needs.pending.outputs.review }}
+          REVIEW: ${{ toJSON(matrix.review) }}
         with:
           script: |
             const { notifyReview } = require('./.github/scripts/ios/review.cjs');
@@ -68,9 +72,7 @@ jobs:
   stop:
     name: iOS / Stop Review Tracking
     needs: [pending, notify]
-    if: >-
-      ${{ !cancelled() && needs.pending.result == 'success' &&
-          (needs.pending.outputs.review == '' || needs.notify.outputs.finished == 'true') }}
+    if: ${{ !cancelled() && needs.pending.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

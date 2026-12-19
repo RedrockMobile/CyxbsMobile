@@ -92,7 +92,7 @@ async function verifyFix({ github, context }, cwd = process.cwd(), pinnedSha) {
   if (!number || pr.head.repo?.full_name !== `${context.repo.owner}/${context.repo.repo}` || pr.base.ref !== 'release') {
     throw new Error('请从本仓库的 ios-fix/pr原PR号_版本号_构建号 向 release 补发，补发标题须与分支版本一致并以 -ios 结尾。');
   }
-  const { sourceSha, versionId, buildId, appId, title } = await rejectedReview({ github, context }, number);
+  const { sourceSha, versionId, buildId, appId, title, releaseTag } = await rejectedReview({ github, context }, number);
   const retryTitle = title.endsWith('-ios') ? title : `${title}-ios`;
   if (pr.title !== retryTitle) throw new Error(`补发标题必须为 ${retryTitle}。`);
   const sha = archiveSource(pr, cwd);
@@ -100,7 +100,7 @@ async function verifyFix({ github, context }, cwd = process.cwd(), pinnedSha) {
   verifyHistory(sourceSha, sha, cwd, pinnedSha === sha);
   // 原版本可能在 Cloud 临时覆盖过。以已核对的机器人提审记录为准，补发标签会再次注入此版本。
   const version = title.slice(1).split('-')[0];
-  return { versionId, buildId, appId, version, sha, tag: fixTag(pr) };
+  return { versionId, buildId, appId, version, sha, tag: fixTag(pr), releaseTag: releaseTag || title };
 }
 
 /** 合入会自动删除来源分支，使用轻量标签保留通过测试的修复提交。重跑不移动已有标签。 */

@@ -20,14 +20,14 @@ flowchart LR
 | --- | --- | --- |
 | [main.yml](workflows/main.yml) | 向 `develop` 或 `alpha/*` 发起 PR、追加提交、重新打开 PR，或手动运行 | 生成下载包，汇总双端测试结果 |
 | [ios-daily.yml](workflows/ios-daily.yml) | 本仓库日常 PR 合入 `develop`（跳过 `sync/ios-fix/*` 同步） | 仅在合入前勾选外测时触发 Xcode Cloud 归档、上传并申请外测 |
-| [ios-symbols.yml](workflows/ios-symbols.yml) | 日常、正式或拒审修复归档成功后 | 从同一次 Cloud 归档提取主应用 dSYM，核对 UUID 后上传到 Bugly |
+| [ios-symbols.yml](workflows/ios-symbols.yml) | 日常、正式或拒审修复归档成功后 | 核对主应用 UUID，暂存 dSYM 并独立上传到 Bugly |
 | [android-test.yml](workflows/android-test.yml) | 由日常或发版工作流调用 | 在 Android 模拟器上检查线上更新并执行 UI 测试 |
 | [ios-test.yml](workflows/ios-test.yml) | 由日常或发版工作流调用 | 在 iPhone 模拟器上执行 UI 测试 |
 | [release-candidate.yml](workflows/release-candidate.yml) | 向 `release` 发起 PR、追加提交、重新打开、编辑 PR 或将草稿标为就绪 | 校验文案，按需生成 Android 包、核对 iOS 日常包 |
 | [android-publish.yml](workflows/android-publish.yml) | 推送到 `release` | 核对合入的 PR，选中 Android 才发布 |
 | [ios-publish.yml](workflows/ios-publish.yml) | 关闭目标为 `release` 的 PR | 复用匹配的日常包，或按标题重新归档并提审。拒审补发与同步到 `develop` 并行 |
 | [ios-fix-branch.yml](workflows/ios-fix-branch.yml) | 在原 PR 勾选创建修复分支 | 验证操作者写权限和拒审记录，从原归档 SHA 创建修复分支，如 `ios-fix/pr42_7.0.0_94` |
-| [ios-review.yml](workflows/ios-review.yml) | 提审成功后启用，每小时第 17 分钟运行 | 查询最新一次含 iOS 的正式发版审核结果，通知作者和合并人后停用 |
+| [ios-review.yml](workflows/ios-review.yml) | 提审成功后启用，每小时第 17 分钟运行 | 逐个跟踪已提审的 Build，通过后补传 dSYM。无待办时停用 |
 | [deploy-compose-wasm.yml](workflows/deploy-compose-wasm.yml) | 推送到 `develop` 或手动运行 | 构建 Compose Wasm 并部署到 [GitHub Pages](https://redrockmobile.github.io/CyxbsMobile/) |
 
 日常和发版 PR 都没有按文件路径过滤。同一个 PR 触发新一轮检查时，GitHub 会取消上一轮尚未完成的检查。修改发版 PR 的标题或正文也会触发重跑。
@@ -51,7 +51,7 @@ flowchart TD
     ASK -->|否| END["不启动 Cloud"]
     ASK -->|是| CLOUD["iOS / Archive for TestFlight<br/>Xcode Cloud 真机归档、签名、上传"]
     CLOUD --> BUILD["核对上传结果并保留 Build 记录"]
-    BUILD --> SYMBOLS["GitHub 上传 dSYM 到 Bugly"]
+    BUILD --> SYMBOLS["暂存 dSYM 并上传到 Bugly"]
     BUILD --> LATEST{"仍是 develop 最新提交？"}
     LATEST -->|否| STOP["跳过旧包外测"]
     LATEST -->|是| TF["分配给外测组，按 Apple 状态申请审核"]
@@ -106,8 +106,10 @@ flowchart TD
     MERGE["develop 合入 release"] -->|推送到 release| A["检查合入的 PR"]
     MERGE -->|PR 已合入| I["检查 PR 来源和合入状态"]
     A -->|含 Android| APK["核对并复用 ARM64 正式包"]
-    APK --> SITE["发布到官网和 GitHub Release"]
-    SITE --> NEXT["写入下一开发版本并同步 develop"]
+    APK --> SITE["生成 GitHub 更新清单，再上传官网"]
+    SITE -->|不论官网结果| GH["发布 GitHub Release"]
+    SITE -.->|官网失败| WARN["在 PR 提醒作者和合并人，保留失败状态"]
+    GH --> NEXT["写入下一开发版本并同步 develop"]
     NEXT --> BUGLY["补传 Bugly mapping"]
     NEXT -.->|推送到 develop| WEB["部署 GitHub Pages"]
     I -->|含 iOS| MATCH{"同提交、同版本有可复用的日常包？"}
@@ -115,16 +117,17 @@ flowchart TD
     MATCH -->|否| ARCHIVE["Cloud 按固定标签归档，不分发外测"]
     BUILD --> REVIEW["写入更新文案并提交 Apple 审核"]
     FIX["ios-fix 合入 release"] --> ARCHIVE --> REVIEW
-    ARCHIVE --> DSYM["GitHub 上传新包 dSYM 到 Bugly"]
+    ARCHIVE --> DSYM["暂存新包 dSYM 并上传到 Bugly"]
     FIX --> SYNC["同步 release 合并提交到 develop"]
     I -->|仅 iOS| SYNC
     SYNC -->|冲突| MANUAL["从 release 合并提交创建独立同步分支，提醒作者和合并人处理冲突"]
     SYNC -.->|推送到 develop| WEB
     REVIEW --> STORE["审核通过后自动上架"]
     REVIEW -.-> POLL["提审成功后启用每小时查询"]
-    POLL -->|通过、拒审或撤回| COMMENT["在原 PR 提醒作者和合并人"]
-    COMMENT --> STOP["停用审核查询"]
-    POLL -->|新的双端或 iOS 发版 PR| STOP
+    POLL -->|通过| SYMBOLS["立即上传 dSYM 到 GitHub Release<br/>失败后每隔 10 秒重试，最多重试 3 次"]
+    POLL -->|被拒、撤回、换包或查满 168 次| COMMENT["在原 PR 提醒作者和合并人"]
+    SYMBOLS -->|成功或次数用尽| COMMENT
+    COMMENT -->|所有构建均已结束| STOP["停用审核查询"]
 ```
 
 两条发布工作流独立运行，各自按 PR 标题判断是否发布。关闭未合入的 PR 不会发布。
@@ -132,7 +135,14 @@ flowchart TD
 - **Apple 审核被拒**时，按[拒审处理流程图](RELEASE_TROUBLESHOOTING.md#ios-拒审后补发)判断是否需要换包。拒审期间暂停 `develop` 的 iOS 归档、外测和提审。
 - **补发后同步到 develop 冲突**时，按[同步冲突处理流程图](RELEASE_TROUBLESHOOTING.md#ios-修复同步冲突)解决冲突。Cloud 补发继续运行。
 
-提审成功后，`iOS / Track App Store Review` 在原 PR 登记构建并启用审核查询。定时任务只跟踪最新的双端或 iOS 正式发版 PR，跳过仅发 Android 的 PR 和联调 PR。没有待审构建时，任务会停用自己。手动在 Apple 后台重新提交后，请在后台跟进结果。
+`iOS / Track App Store Review` 在原 PR 的机器人评论里记录 Build 和次数。每小时并行处理各个 Build，新建或关闭其他 PR 不影响已提审的版本。重跑沿用原计数，查询异常也算一次。超过 30 天的登记记录退出自动跟踪。手动在 Apple 后台重新提交后，请在后台跟进结果。
+
+| 阶段 | 次数用完后的处理 |
+| --- | --- |
+| 查 Apple 审核，最多 168 次 | 在原 PR 提醒人工跟进，不撤回 Apple 提审 |
+| 审核通过后立即上传符号，同一任务内最多重试 3 次 | 不再按小时重试，提示从原归档任务[手动补传](RELEASE_TROUBLESHOOTING.md#发布任务失败) |
+
+归档时，Actions 按 Build ID 暂存主应用 dSYM，保留期设为 90 天。复用 TestFlight 包时读取原日常归档。公开仓库的 Actions 附件在审核期间也可供有读取权限的成员下载。
 
 每次推送到 `develop` 都会触发 Web 部署，包括日常 PR 合入和 Android 发布后的版本同步。部署工作流先用 Gradle 构建 Wasm，再将构建结果上传到 GitHub Pages。
 

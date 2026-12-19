@@ -9,7 +9,7 @@ from pathlib import Path
 
 import requests
 
-from release.verify import sha256_file
+from release.verify import candidate_files, sha256_file
 from release.version import read_online_version
 
 
@@ -67,9 +67,11 @@ def publish(apk: Path, metadata: dict, notes: str, token: str,
     new_code = metadata["versionCode"]
     new_name = metadata["versionName"]
     if current["version_code"] == new_code:
-        # 允许失败后的重跑，但不能拿同一 code 覆盖另一份更新内容。
-        if current["version_name"] != new_name or current["update_content"] != notes:
-            raise ValueError("线上 versionCode 已被其他版本占用")
+        # 官网没有占用状态。同一构建号可能来自上次部分成功的发布，逐项核对后才算官网已更新。
+        if current["version_name"] != new_name:
+            raise ValueError("官网与候选包的构建号相同，但版本名不同")
+        if current["update_content"] != notes:
+            raise ValueError("官网与候选包的构建号相同，但更新文案不同")
         verify_download(session, current["apk_url"], apk)
         return current["apk_url"]
     if (current["version_code"], current.get("version_name")) != checked_online:
@@ -101,19 +103,21 @@ def publish(apk: Path, metadata: dict, notes: str, token: str,
 
 
 def main() -> None:
-    """发布成功或重跑确认官网已更新后，均生成相同的 Release 附件。"""
+    """用同一候选包分别生成 GitHub 清单和更新官网，两次执行互不依赖。"""
     parser = argparse.ArgumentParser()
-    parser.add_argument("--apk", type=Path, required=True)
-    parser.add_argument("--metadata", type=Path, required=True)
-    parser.add_argument("--notes", type=Path, required=True)
-    parser.add_argument("--online-file", type=Path, required=True)
-    parser.add_argument("--repository", required=True)
+    parser.add_argument("--artifacts", type=Path, required=True)
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--repository", help="仅生成 GitHub Release 更新清单")
+    target.add_argument("--online-file", type=Path, help="根据候选检查时的线上快照更新官网")
     args = parser.parse_args()
-    metadata = json.loads(args.metadata.read_text(encoding="utf-8"))
-    notes = args.notes.read_text(encoding="utf-8").strip()
-    checked_online = read_online_version(args.online_file)
-    print(publish(args.apk, metadata, notes, os.environ.get("RELEASE_TOKEN", ""), checked_online))
-    write_release_json(args.apk, metadata, notes, args.repository)
+    metadata = json.loads((args.artifacts / "release-metadata.json").read_text(encoding="utf-8"))
+    notes = (args.artifacts / "release-notes.txt").read_text(encoding="utf-8").strip()
+    apk, _, _ = candidate_files(args.artifacts / "SHA256SUMS", metadata["tag"])
+    if args.repository:
+        write_release_json(apk, metadata, notes, args.repository)
+    else:
+        checked_online = read_online_version(args.online_file)
+        print(publish(apk, metadata, notes, os.environ.get("RELEASE_TOKEN", ""), checked_online))
 
 
 if __name__ == "__main__":

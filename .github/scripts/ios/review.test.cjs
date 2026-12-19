@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { recordReview, pendingReview, notifyReview, stopIfIdle } = require('./review.cjs');
+const { recordReview, pendingReviews, notifyReview, stopIfIdle } = require('./review.cjs');
 const { createFixBranch } = require('./fix.cjs');
 
 const release = {
@@ -8,11 +8,11 @@ const release = {
   head: { ref: 'develop', sha: 'a'.repeat(40), repo: { full_name: 'RedrockMobile/CyxbsMobile' } },
   user: { login: 'author' }, merged_by: { login: 'merger' },
 };
-const review = { versionId: 'version-id', buildId: 'build-id', appId: '974026615', version: '7.0.0', buildNumber: '77', sourceSha: release.head.sha };
+const review = { symbolsRunId: '123', versionId: 'version-id', buildId: 'build-id', appId: '974026615', version: '7.0.0', buildNumber: '77', sourceSha: release.head.sha };
 
 /** 在内存里模拟分页 PR、机器人评论和同一版本的 Apple 构建，不读真实凭据或发送消息。 */
 async function fixture(title = release.title) {
-  const original = { ...release, title };
+  const original = structuredClone({ ...release, title });
   const pages = [[structuredClone(original)]];
   const comments = [];
   const stopped = [];
@@ -27,27 +27,30 @@ async function fixture(title = release.title) {
         return { data: { commit: { message: '合入已测试的课表修复\n\n内部说明' } } };
       } },
       actions: { disableWorkflow: async params => stopped.push(params) },
-      pulls: { list() {}, get: async () => ({ data: pages.at(-1)[0] }) },
+      pulls: { list() {}, get: async ({ pull_number }) => ({ data: pages.flat().find(pr => pr.number === pull_number) }) },
       issues: {
         listComments() {},
         async createComment({ issue_number, body }) {
-          assert.equal(issue_number, context.payload.pull_request.number);
-          comments.push({ user: { login: 'github-actions[bot]' }, body });
+          assert.ok(pages.flat().some(pr => pr.number === issue_number));
+          comments.push({ user: { login: 'github-actions[bot]' }, body, issue_number, id: comments.length + 1 });
+        },
+        async updateComment({ comment_id, body }) {
+          comments.find(comment => comment.id === comment_id).body = body;
         },
       },
     },
-    paginate: async () => comments,
+    paginate: async (_, { issue_number }) => comments.filter(c => c.issue_number === issue_number),
   };
   github.paginate.iterator = async function* (_, options) {
-    assert.equal(options.state, 'all');
+    assert.equal(options.state, 'closed');
     assert.equal(options.head, undefined);
     assert.equal(options.base, 'release');
-    assert.equal(options.sort, 'created');
+    assert.equal(options.sort, 'updated');
     assert.equal(options.direction, 'desc');
     for (const data of pages) yield { data };
   };
   const client = { github, context };
-  assert.equal(await recordReview(client, review), true);
+  assert.equal(await recordReview(client, { ...review, releaseTag: title }), true);
   const apple = (state, buildId = review.buildId) => async path => {
     assert.equal(path, '/v1/appStoreVersions/version-id?include=build');
     return {
@@ -60,6 +63,13 @@ async function fixture(title = release.title) {
   };
   return { client, comments, pages, apple, stopped };
 }
+
+// 单条用例取第一个 Build，多条并行用例直接断言整个列表。
+async function pendingReview(client) {
+  return (await pendingReviews(client))[0];
+}
+
+const upload = async () => 'https://github.com/symbols.zip';
 
 test('首次部署无待查记录时自动停用，旧任务重跑不能停掉新一轮审核', async () => {
   const { client, comments, stopped, pages } = await fixture();
@@ -87,55 +97,45 @@ test('跨页跳过仅 Android 发版、联调、外仓和无效标题，继续�
   assert.equal(stopped.length, 0);
 });
 
-test('双端或 iOS PR 一创建就停止旧版查询，关闭未合入也不恢复，排队中的通知作废', async () => {
-  for (const title of ['v7.0.1-95-ios', 'v7.0.1-95']) {
-    const { client, pages, comments, stopped } = await fixture();
-    const pending = await pendingReview(client);
-    const next = { ...release, number: 43, title, merged_at: null, state: 'open' };
-    pages.unshift([next]);
-    assert.equal(await pendingReview(client), undefined);
-    next.state = 'closed';
-    assert.equal(await pendingReview(client), undefined);
-    assert.equal(await notifyReview(client, pending, () => assert.fail('新发版创建后不得查询旧 Build')), true);
-    assert.equal(await recordReview(client, review), false);
-    await stopIfIdle(client);
-    assert.equal(stopped.length, 1);
-    assert.equal(comments.length, 1);
-  }
-});
-
-test('补发分支须带原 PR 号，版本和构建号与 iOS 标题一致才会接替旧审核', async () => {
-  const { client, pages } = await fixture();
-  const next = { ...release, number: 43, title: 'v7.0.0-94-ios', merged_at: null, head: { ...release.head } };
+test('新发版创建或关闭不取消已提审的 Build，两个已提审构建各自结束', async () => {
+  const { client, pages, comments, stopped, apple } = await fixture();
+  const next = { ...release, number: 43, title: 'v7.0.0-94-ios', merged_at: null, state: 'open' };
   pages.unshift([next]);
-  for (const ref of ['ios-fix/42', 'pr42_7.0.0_94', 'ios-fix/pr42_7.0.1_94', 'ios-fix/pr42_7.0.0_77']) {
-    next.head.ref = ref;
-    assert.equal((await pendingReview(client)).number, 42);
-  }
-  next.head.ref = 'ios-fix/pr42_7.0.0_94';
-  assert.equal(await pendingReview(client), undefined);
+  const pending = await pendingReview(client);
+  assert.equal(pending.number, 42);
+  next.state = 'closed';
+  assert.equal((await pendingReview(client)).number, 42);
+  next.merged_at = '2026-02-01';
+  client.context.payload.pull_request = next;
+  await recordReview(client, { ...review, buildId: 'new-build', releaseTag: next.title });
+  assert.deepEqual((await pendingReviews(client)).map(item => item.number), [43, 42]);
+  await notifyReview(client, pending, apple('ACCEPTED'), upload);
+  assert.equal(comments.at(-1).issue_number, 42);
+  assert.deepEqual((await pendingReviews(client)).map(item => item.number), [43]);
+  await stopIfIdle(client);
+  assert.equal(stopped.length, 0);
+  await notifyReview(client, await pendingReview(client), apple('DEVELOPER_REJECTED', 'new-build'));
+  await stopIfIdle(client);
+  assert.equal(stopped.length, 1);
 });
 
-test('新 PR 在 Apple 请求期间创建时，不再给旧 PR 发通知', async () => {
-  const { client, pages, comments, apple } = await fixture();
-  const pending = await pendingReview(client);
-  await notifyReview(client, pending, path => {
-    pages.unshift([{ ...release, number: 43, title: 'v7.0.1-95-ios', merged_at: null }]);
-    return apple('REJECTED')(path);
-  });
-  assert.equal(comments.length, 1);
+test('同一版本换包后停止旧构建，不发布旧符号', async () => {
+  const { client, comments, apple } = await fixture();
+  await notifyReview(client, await pendingReview(client), apple('READY_FOR_DISTRIBUTION', 'other'));
+  assert.match(comments.at(-1).body, /已被替换/);
+  assert.equal(await pendingReview(client), undefined);
 });
 
 test('提审重跑、等待和审核中不重复评论，拒审只通知一次且忽略伪造的结果', async () => {
   const { client, comments, apple, stopped } = await fixture();
   assert.equal(await recordReview(client, review), true);
-  comments.push({ user: { login: 'author' }, body: '<!-- cyxbs-ios-review-result version-id build-id -->' });
+  comments.push({ issue_number: 42, user: { login: 'author' }, body: '<!-- cyxbs-ios-review-result version-id build-id -->' });
   const pending = await pendingReview(client);
   for (const state of ['WAITING_FOR_REVIEW', 'IN_REVIEW']) {
-    assert.equal(await notifyReview(client, pending, apple(state)), false);
+    await notifyReview(client, pending, apple(state));
   }
   assert.equal(comments.length, 2);
-  assert.equal(await notifyReview(client, pending, apple('METADATA_REJECTED')), true);
+  await notifyReview(client, pending, apple('METADATA_REJECTED'));
   assert.match(comments.at(-1).body, /7\.0\.0 \(77\).*未通过.*@author @merger/s);
   assert.match(comments.at(-1).body, /METADATA_REJECTED.*元数据被拒.*沿用原构建重新提交/s);
   assert.match(comments.at(-1).body, /v7\.0\.0-94-ios/);
@@ -197,7 +197,7 @@ test('勾选拒审评论只允许写入者从归档提交建分支，重复点�
 test('构建无效时不建议沿用原包，审核通过或撤回时不附补发步骤', async () => {
   for (const state of ['INVALID_BINARY', 'ACCEPTED', 'DEVELOPER_REJECTED']) {
     const { client, comments, apple } = await fixture();
-    await notifyReview(client, await pendingReview(client), apple(state));
+    await notifyReview(client, await pendingReview(client), apple(state), upload);
     const { body } = comments.at(-1);
     assert.doesNotMatch(body, /沿用原构建/);
     if (state === 'INVALID_BINARY') assert.match(body, /INVALID_BINARY.*构建无效.*需要改代码/s);
@@ -211,23 +211,23 @@ test('评论发送失败保留待查记录，重试通知成功后再停用', as
   const issues = client.github.rest.issues;
   const send = issues.createComment;
   issues.createComment = async () => { throw new Error('HTTP 503'); };
-  await assert.rejects(notifyReview(client, pending, apple('ACCEPTED')), /503/);
+  await assert.rejects(notifyReview(client, pending, apple('ACCEPTED'), upload), /503/);
   await stopIfIdle(client);
   assert.equal(stopped.length, 0);
   issues.createComment = send;
-  assert.equal(await notifyReview(client, pending, apple('ACCEPTED')), true);
+  const unexpected = () => assert.fail('通知重试时不应再次查 Apple 或上传符号');
+  await notifyReview(client, pending, unexpected, unexpected);
   await stopIfIdle(client);
   assert.equal(stopped.length, 1);
 });
 
-test('构建变化或请求失败时保留待查记录，通过时作者与合并人相同只提醒一次', async () => {
+test('请求失败时保留待查记录，通过时作者与合并人相同只提醒一次', async () => {
   const { client, comments, pages, apple } = await fixture();
   pages[0][0].merged_by.login = 'author';
   const pending = await pendingReview(client);
-  await assert.rejects(notifyReview(client, pending, apple('READY_FOR_DISTRIBUTION', 'other')), /构建已变化/);
   await assert.rejects(notifyReview(client, pending, async () => { throw new Error('HTTP 503'); }), /503/);
-  assert.deepEqual(await pendingReview(client), pending);
-  await notifyReview(client, pending, apple('READY_FOR_DISTRIBUTION'));
+  assert.deepEqual(await pendingReview(client), { ...pending, checks: 1 });
+  await notifyReview(client, pending, apple('READY_FOR_DISTRIBUTION'), upload);
   assert.match(comments.at(-1).body, /审核已通过/);
   assert.deepEqual(comments.at(-1).body.match(/@author/g), ['@author']);
   assert.equal(await pendingReview(client), undefined);
@@ -247,7 +247,77 @@ test('补发再次被拒时从真正归档的修复提交创建分支，排除�
     return { data: { commit: { message: '上次补发的修复' } } };
   };
   await assert.rejects(recordReview(client, { ...review, sourceSha: retry.head.sha }), /归档提交/);
-  await recordReview(client, { ...review, sourceSha });
+  await recordReview(client, { ...review, releaseTag: release.title, sourceSha });
   await notifyReview(client, await pendingReview(client), apple('REJECTED'));
   assert.ok(comments.at(-1).body.includes('git switch -c ios-fix/pr43_7.0.0_94 ' + sourceSha));
+});
+
+test('第 168 次等待或查询出错后停止，已排队的重跑不再请求 Apple', async () => {
+  for (const failed of [false, true]) {
+    const { client, comments, apple, stopped } = await fixture();
+    const target = await pendingReview(client);
+    for (let i = 0; i < 167; i++) await notifyReview(client, target, apple('IN_REVIEW'));
+    assert.equal((await pendingReview(client)).checks, 167);
+    assert.equal(comments.length, 1);
+    await notifyReview(client, target, failed ? async () => { throw new Error('Apple HTTP 503'); } : apple('IN_REVIEW'));
+    assert.match(comments.at(-1).body, /168.*未撤回提审.*@author @merger/s);
+    await notifyReview(client, target, () => assert.fail('已达到上限'));
+    assert.equal(comments.length, 2);
+    await stopIfIdle(client);
+    assert.equal(stopped.length, 1);
+  }
+});
+
+test('最后一次查询被拒后通知失败，重跑保留修复指引，不再查询或误报超时', async () => {
+  const { client, comments, apple } = await fixture();
+  const target = await pendingReview(client);
+  comments[0].body = comments[0].body.replace('123 0 pending -->', '123 167 pending -->');
+  const issues = client.github.rest.issues;
+  const send = issues.createComment;
+  issues.createComment = async () => { throw new Error('HTTP 503'); };
+  await assert.rejects(notifyReview(client, target, apple('REJECTED')), /503/);
+  assert.equal((await pendingReview(client)).checks, 168);
+  issues.createComment = send;
+  await notifyReview(client, target, () => assert.fail('已查到拒审结果'));
+  assert.match(comments.at(-1).body, /审核未通过.*REJECTED.*ios-fix\/pr42_7.0.0_94/s);
+  assert.equal(await pendingReview(client), undefined);
+});
+
+test('最后一次查询通过也立即上传，同一任务间隔 10 秒重试 3 次，失败后通知人工补传', async () => {
+  const { client, comments, apple } = await fixture();
+  const target = await pendingReview(client);
+  comments[0].body = comments[0].body.replace('123 0 pending -->', '123 167 pending -->');
+  let uploads = 0;
+  const waits = [];
+  const fail = async () => { uploads++; throw new Error('尚无 Android Release'); };
+  await notifyReview(client, target, apple('ACCEPTED'), fail, ms => waits.push(ms));
+  assert.equal(uploads, 4);
+  assert.deepEqual(waits, [10000, 10000, 10000]);
+  assert.equal(await pendingReview(client), undefined);
+  assert.match(comments.at(-1).body, /审核已通过.*上传失败.*actions\/runs\/123.*@author @merger/s);
+  await notifyReview(client, target, () => assert.fail('停止查 Apple'), fail);
+  assert.equal(uploads, 4);
+});
+
+test('审核通过后上传首次失败，重试成功即结束', async () => {
+  const { client, comments, apple } = await fixture();
+  let uploads = 0;
+  const retry = async () => {
+    if (++uploads === 1) throw new Error('网络超时');
+    return upload();
+  };
+  await notifyReview(client, await pendingReview(client), apple('ACCEPTED'), retry, () => {});
+  assert.equal(uploads, 2);
+  assert.match(comments.at(-1).body, /下载 dSYM/);
+  assert.equal(await pendingReview(client), undefined);
+});
+
+test('同一 PR 多个 Build 分开计数，拒审、撤回或过期均不发布符号', async () => {
+  const { client, comments, apple } = await fixture();
+  await recordReview(client, { ...review, buildId: 'second', buildNumber: '78' });
+  const [first, second] = await pendingReviews(client);
+  await notifyReview(client, first, apple('REJECTED'), () => assert.fail('已拒审'));
+  assert.deepEqual(await pendingReviews(client), [second]);
+  comments[1].created_at = '2000-01-01T00:00:00Z';
+  assert.deepEqual(await pendingReviews(client), []);
 });

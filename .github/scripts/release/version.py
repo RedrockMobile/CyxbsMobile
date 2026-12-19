@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 
-VERSION_PATTERN = re.compile(r"v(\d+)\.(\d+)\.(\d+)\Z")
+RELEASE_TITLE = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)-([1-9][0-9]*)(?:-(android|ios))?")
 PROPERTY_PATTERN = re.compile(r"^(cyxbs\.version(?:Code|Name))=(.*)$", re.MULTILINE)
 
 
@@ -30,6 +30,8 @@ def read_versions(path: Path) -> tuple[int, str]:
 
 def apply_ios_release(path: Path, tag: str) -> None:
     """只在 CI 临时检出中按发版标签设置版本，App、Widget 和 KMP 读取同一份 Gradle 属性。"""
+    # 模拟器直接接收 PR 标签，Cloud 使用固定的归档标签，二者都只写入数字版本。
+    tag = tag.removesuffix("-ios")
     match = re.fullmatch(r"(?:v|ios-(?:release|fix)-pr-[1-9][0-9]*-)([0-9]+\.[0-9]+\.[0-9]+)-([1-9][0-9]*)", tag)
     if not match:
         raise ValueError("iOS 归档标签缺少有效的 PR 号、版本号或构建号")
@@ -97,17 +99,19 @@ def validate_release_notes(body: str) -> str:
 
 def prepare(root: Path, online_code: int, online_name: object, title: str, body: str) -> dict:
     """按线上 code 加一及 PR 标题生成候选版本，写入当前 CI 工作区。"""
-    match = VERSION_PATTERN.fullmatch(title.strip())
-    if not match:
-        raise ValueError("PR 标题必须严格为 vX.Y.Z")
+    match = RELEASE_TITLE.fullmatch(title)
+    if not match or match[3] == "ios":
+        raise ValueError("Android 发版标题必须为 vX.Y.Z-N 或 vX.Y.Z-N-android")
     notes = validate_release_notes(body)
     if type(online_code) is not int or online_code <= 0:
         raise ValueError("线上 versionCode 非法")
-    new_name = title.strip()[1:]
+    new_name = match[1]
     base_parts = parse_online_version_name(online_name)
-    if base_parts is not None and tuple(int(part) for part in match.groups()) <= base_parts:
+    if base_parts is not None and tuple(map(int, new_name.split("."))) <= base_parts:
         raise ValueError("PR 版本号必须高于线上当前版本")
     new_code = online_code + 1
+    if match[2] != str(new_code):
+        raise ValueError(f"标题中的 Android 构建号须为官网当前 versionCode 加一，请填写 {new_code}")
     if new_code >= 2_100_000_000:
         raise ValueError("versionCode 即将超出 Android 可用范围")
 
@@ -120,7 +124,7 @@ def prepare(root: Path, online_code: int, online_name: object, title: str, body:
     content = re.sub(r"^cyxbs\.versionName=.*$", f"cyxbs.versionName={new_name}", content, flags=re.MULTILINE)
     properties_path.write_text(content, encoding="utf-8")
     (root / "build-logic/release-notes.txt").write_text(notes + "\n", encoding="utf-8")
-    return {"versionName": new_name, "versionCode": new_code, "tag": f"v{new_name}-{new_code}"}
+    return {"versionName": new_name, "versionCode": new_code, "tag": title}
 
 
 def bump(root: Path, metadata: dict) -> int:

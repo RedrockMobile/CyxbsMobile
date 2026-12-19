@@ -94,6 +94,7 @@ jobs:
     uses: ./.github/workflows/ios-symbols.yml
     with:
       archive_action_id: ${{ needs.archive.outputs.archive_action_id }}
+      build_id: ${{ needs.archive.outputs.build_id }}
 
   # 外测失败可单独重跑。正式发版只等 archive，不依赖测试组配置和外测审核。
   distribute:

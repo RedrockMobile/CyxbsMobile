@@ -208,9 +208,8 @@ jobs:
       - name: Check online version and derive candidate version
         id: candidate
         env:
-          PR_TITLE: v${{ fromJSON(needs.check_notes.outputs.plan).version }}
+          PR_TITLE: ${{ fromJSON(needs.check_notes.outputs.plan).tag }}
           PR_BODY: ${{ fromJSON(needs.check_notes.outputs.plan).android }}
-          RELEASE_TAG: ${{ fromJSON(needs.check_notes.outputs.plan).tag }}
         run: |
           bash .github/scripts/release/prepare_candidate.sh
           python - <<'PY'
@@ -219,9 +218,6 @@ jobs:
           from pathlib import Path
           temp = Path(os.environ['RUNNER_TEMP'])
           metadata = json.loads((temp / 'release-metadata.json').read_text())
-          # Android 仍从官网计算下一构建号，校验标题避免候选包与 PR 不一致。
-          if metadata['tag'] != os.environ['RELEASE_TAG']:
-              raise SystemExit(f"标题中的 Android 构建号须为官网当前 versionCode 加一，请填写 {metadata['versionCode']}")
           # 构建时复用本次检查的线上快照和基线，避免两次读取的版本不一致。
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               for key, filename in (('online_release', 'online-release.json'),
@@ -275,7 +271,7 @@ jobs:
           KEY_CYXBS_URL: ${{ secrets.KEY_CYXBS_URL }}
       - name: Prepare candidate release metadata
         env:
-          PR_TITLE: v${{ fromJSON(needs.check_notes.outputs.plan).version }}
+          PR_TITLE: ${{ fromJSON(needs.check_notes.outputs.plan).tag }}
           PR_BODY: ${{ fromJSON(needs.check_notes.outputs.plan).android }}
           CHECKED_ONLINE_RELEASE: ${{ needs.check_android_release_version.outputs.online_release }}
           CHECKED_RELEASE_METADATA: ${{ needs.check_android_release_version.outputs.release_metadata }}

@@ -101,7 +101,7 @@ function readCandidate(pr, plan, fix) {
 
 /** 用轻量标签固定 PR 已测源码，避免 Android 同步下一版本或 develop 新合入改变 Cloud 构建内容。 */
 async function pinRelease({ github, context }, pr, plan) {
-  const tag = `ios-release-pr-${pr.number}-${plan.tag.slice(1)}`;
+  const tag = `ios-release-pr-${pr.number}-${plan.tag.slice(1).replace(/-ios$/, '')}`;
   const ref = `tags/${tag}`;
   const sha = pr.head.sha;
   const { data } = await github.rest.git.listMatchingRefs({ ...context.repo, ref });
@@ -336,6 +336,9 @@ async function main() {
   const review = {
     versionId: version.id, buildId: candidate.buildId, appId: app.id,
     version: candidate.version, buildNumber: candidate.buildNumber, sourceSha: candidate.sourceSha,
+    // 复用外测包时符号保存在原日常运行中。拒审修复沿用首次发版的 Release，不能另发一份。
+    symbolsRunId: candidate.dailyRunId || required('GITHUB_RUN_ID'),
+    releaseTag: fix?.releaseTag || pr.title,
   };
   appendFileSync(required('GITHUB_OUTPUT'), `review=${JSON.stringify(review)}\n`);
 }

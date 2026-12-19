@@ -84,11 +84,13 @@ flowchart TD
 | --- | --- |
 | TestFlight 外测申请 | 检查测试资料、合规信息和上一包审核状态。只重跑 `iOS / Distribute via TestFlight`，已有更新提交时旧包跳过外测 |
 | Apple 未接受提审 | 按日志补齐资料、协议或[密钥配置](CI.md#ios-发布配置)，重跑失败任务。若 Apple 已完成审核并拒绝，按[拒审流程](#ios-拒审后补发)处理 |
-| 审核通知 | 启用失败时核对默认分支和 `actions: write` 权限，单独重跑 `iOS / Track App Store Review`。查询或评论失败会在下个小时重试 |
+| 审核通知 | 启用失败时核对默认分支和 `actions: write` 权限，单独重跑 `iOS / Track App Store Review`。每个 Build 最多查询 168 次。超限后在 App Store Connect 跟进，Apple 的审核继续进行 |
 | Android 候选产物缺失或不匹配 | 比对原 PR、合并提交、候选工作流与附件保留状态。禁止换用其他 APK |
-| 官网或 GitHub Release 发布失败 | 核对原提交、版本、文案、标签和文件校验值。修复后重跑原合并提交的 [Android Release Publish](workflows/android-publish.yml)。不要覆盖同名 Release 或用同一构建号另开 PR |
+| Android 官网更新失败 | GitHub Release 会继续发布，CI 最后标记失败并在原 PR 提醒作者和合并人。官网若仍返回旧清单，客户端就会采用旧版本。核对上传日志和更新清单，修复后在原工作流选择 `Re-run failed jobs`。原评论更新为「官网更新已恢复」后再发布下一版 Android |
+| GitHub Release 发布失败 | 核对原提交、版本、文案、标签和文件校验值。修复后重跑原合并提交的 [Android Release Publish](workflows/android-publish.yml)。不要覆盖同名 Release 或用同一构建号另开 PR |
 | Bugly mapping 补传失败 | 已发布的版本不受影响。核对密钥和日志，必要时从 GitHub Release 下载对应 mapping 手动补传 |
-| iOS Bugly 符号上传失败 | 外测和提审不受影响。核对 [GitHub 环境配置](CI.md#ios-发布配置)，单独重跑 `iOS / Upload dSYM to Bugly`。手动补传时取同一次 Xcode Cloud 归档的 `dSYMs/*.app.dSYM`，相同版本重新打包的符号不能混用 |
+| iOS 符号补传失败 | 先看原归档任务的 `ios-dsym-构建ID-版本-Apple构建号` 附件。双端若缺少目标 Release，先恢复 Android 发布任务。CI 在同一次任务内每隔 10 秒重试，最多重试 3 次。仍失败时按原 PR 链接下载对应 ZIP，按[附件示例](RELEASE.md#核对合入和发布)命名并上传。仅 iOS 若需手动建 Release，请使用原 `-ios` 标题和归档提交 |
+| iOS Bugly 符号上传失败 | 外测和提审不受影响。核对 [GitHub 环境配置](CI.md#ios-发布配置)，单独重跑 `iOS / Save dSYM and Upload to Bugly`。手动补传时取同一次 Xcode Cloud 归档的 `dSYMs/*.app.dSYM`，相同版本重新打包的符号不能混用 |
 
 ## 同步到 develop 失败
 
