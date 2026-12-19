@@ -76,7 +76,7 @@ flowchart TD
 | 补发 PR 未跟上 `release` | 完成修复后再执行 **Update branch**。最后一次提交只能合并最新 `release`，不能夹带修改 |
 | Android 版本检查 | 确认版本高于线上，构建号为线上加 1 |
 | 模拟器测试 | 查看失败步骤和测试附件，按 [CI 测试说明](CI.md#双端自动化测试)复现 |
-| iOS 日常包缺失或版本不符 | 对照同一提交的 [iOS Daily TestFlight](workflows/ios-daily.yml) 归档和 `gradle.properties` 中去掉后缀的 `cyxbs.versionName`。标题写错就修改 PR 标题，版本配置有误则先合入 `develop` 生成新包 |
+| iOS 正式归档 | 没勾选日常外测、归档不可用或版本不同，合入后会按标题重新归档，无需先发外测。若候选记录与提交不符，请检查 [日常归档](workflows/ios-daily.yml) 和发版 PR。归档失败重跑 `archive`，提审失败只重跑 `publish` |
 
 ## 发布任务失败
 

@@ -8,8 +8,8 @@
 flowchart LR
     PR["发起或更新 PR"] -->|目标为 develop 或 alpha/*| DAILY["生成下载包<br/>并行测试 Android 和 iOS"]
     PR -->|目标为 release| RC["按标题选择平台<br/>生成候选包并测试"]
-    DAILY -->|本仓库 PR 合入 develop 后| DT["Xcode Cloud 构建并上传外测包"]
-    RC -->|develop 含 iOS 且检查通过| TF["核对 develop 同一提交的 TestFlight 包"]
+    DAILY -->|PR 已勾选外测并合入 develop 后| DT["Xcode Cloud 构建并上传外测包"]
+    RC -->|develop 含 iOS 且检查通过| TF["确定复用日常包或合入后归档"]
     PUSH["推送到 develop"] --> WEB["部署 GitHub Pages"]
     MERGE["develop 合入 release"] -->|含 Android| APK["发布到官网和 GitHub Release"]
     MERGE -->|含 iOS| STORE["提交 App Store 审核"]
@@ -19,13 +19,13 @@ flowchart LR
 | 工作流 | 触发条件 | 用途 |
 | --- | --- | --- |
 | [main.yml](workflows/main.yml) | 向 `develop` 或 `alpha/*` 发起 PR、追加提交、重新打开 PR，或手动运行 | 生成下载包，汇总双端测试结果 |
-| [ios-daily.yml](workflows/ios-daily.yml) | 本仓库日常 PR 合入 `develop`（跳过 `sync/ios-fix/*` 同步） | 触发 Xcode Cloud 归档，申请 TestFlight 外部测试 |
-| [ios-symbols.yml](workflows/ios-symbols.yml) | 日常归档或拒审修复归档成功后 | 从同一次 Cloud 归档提取主应用 dSYM，核对 UUID 后上传到 Bugly |
+| [ios-daily.yml](workflows/ios-daily.yml) | 本仓库日常 PR 合入 `develop`（跳过 `sync/ios-fix/*` 同步） | 仅在合入前勾选外测时触发 Xcode Cloud 归档、上传并申请外测 |
+| [ios-symbols.yml](workflows/ios-symbols.yml) | 日常、正式或拒审修复归档成功后 | 从同一次 Cloud 归档提取主应用 dSYM，核对 UUID 后上传到 Bugly |
 | [android-test.yml](workflows/android-test.yml) | 由日常或发版工作流调用 | 在 Android 模拟器上检查线上更新和课表 |
 | [ios-test.yml](workflows/ios-test.yml) | 由日常或发版工作流调用 | 在 iPhone 模拟器上检查登录和课表 |
 | [release-candidate.yml](workflows/release-candidate.yml) | 向 `release` 发起 PR、追加提交、重新打开、编辑 PR 或将草稿标为就绪 | 校验文案，按需生成 Android 包、核对 iOS 日常包 |
 | [android-publish.yml](workflows/android-publish.yml) | 推送到 `release` | 核对合入的 PR，选中 Android 才发布 |
-| [ios-publish.yml](workflows/ios-publish.yml) | 关闭目标为 `release` 的 PR | 常规发版复用日常包。拒审修复合入后并行执行补发和同步到 `develop` |
+| [ios-publish.yml](workflows/ios-publish.yml) | 关闭目标为 `release` 的 PR | 复用匹配的日常包，或按标题重新归档并提审。拒审补发与同步到 `develop` 并行 |
 | [ios-fix-branch.yml](workflows/ios-fix-branch.yml) | 在原 PR 勾选创建修复分支 | 验证操作者写权限和拒审记录，从原归档 SHA 创建修复分支，如 `ios-fix/pr42_7.0.0_94` |
 | [ios-review.yml](workflows/ios-review.yml) | 提审成功后启用，每小时第 17 分钟运行 | 查询最新一次含 iOS 的正式发版审核结果，通知作者和合并人后停用 |
 | [deploy-compose-wasm.yml](workflows/deploy-compose-wasm.yml) | 推送到 `develop` 或手动运行 | 构建 Compose Wasm 并部署到 [GitHub Pages](https://redrockmobile.github.io/CyxbsMobile/) |
@@ -46,7 +46,9 @@ flowchart TD
     UPDATE --> AT["清空应用数据，测试登录和课表"]
     IOS --> IT["测试登录和课表"]
     UPLOAD --> RESULT["pr_checks 汇总下载包和双端测试"]
-    RESULT -->|通过且合入 develop| CLOUD["Xcode Cloud 真机归档、签名、上传"]
+    RESULT -->|通过且合入 develop| ASK{"合入前已勾选外测？"}
+    ASK -->|否| END["不启动 Cloud"]
+    ASK -->|是| CLOUD["Xcode Cloud 真机归档、签名、上传"]
     CLOUD --> BUILD["核对上传结果并保留 Build 记录"]
     BUILD --> SYMBOLS["GitHub 上传 dSYM 到 Bugly"]
     BUILD --> LATEST{"仍是 develop 最新提交？"}
@@ -57,9 +59,11 @@ flowchart TD
     RESULT --> LARK["飞书通知结果及可用的下载链接"]
 ```
 
-GitHub 并行生成 Android 下载包、运行 Android 和 iOS 模拟器测试。日常 PR 检查不需要 Apple 密钥。只有本仓库 PR 通过检查并合入 `develop` 后，GitHub 才触发 Xcode Cloud 为合入提交打包。直接推送、关闭未合入、`alpha/*`、fork 和手动运行都不触发日常上传。配置见 [iOS 发布配置](#ios-发布配置)。
+GitHub 并行生成 Android 下载包、运行 Android 和 iOS 模拟器测试。日常 PR 检查不需要 Apple 密钥。有写权限的成员可在合入 `develop` 前勾选机器人评论中的 **发起 TestFlight 外测**。合入后才会为通过检查的最新提交打包。直接推送、关闭未合入、`alpha/*`、fork 和手动运行都不触发日常上传。配置见 [iOS 发布配置](#ios-发布配置)。
 
-连续合入时，每次合入都立即检查最新提交。已开始的 Cloud 归档会继续执行。`archive` 保存上传记录后，`distribute` 只向外部测试员分发最新提交。外测申请失败可以单独重跑 `distribute`，不需要重新归档。
+**如果临近发版，必须等 `release` 发版 PR 合入并成功提交 App Store 审核后，才能勾选。**提前申请 TestFlight 外测可能导致正式版无法并行送审，延误发版。
+
+连续合入时，CI 会检查最新提交。已开始的 Cloud 归档会继续执行。`archive` 保存上传记录后，`distribute` 只向外部测试员分发最新提交。外测申请失败可以单独重跑 `distribute`，不需要重新归档。
 
 成员可以从 PR 评论、飞书消息或 Actions 运行页的 **Artifacts** 直接下载真机包。文件名末尾是打包完成时的北京时间，例如 `CyxbsMobile-test-20261219-1550.apk`。日常 CI 用同一份测试证书签名 `pro` ARM64 包和独立测试 APK。这两个包只在模拟器上运行，不会上传。
 
@@ -79,13 +83,13 @@ flowchart TD
     NOTES -->|含 iOS| IT["iOS 登录和课表测试"]
     FILES --> CHECK{"所选平台检查通过？"}
     AT --> CHECK
-    IT -->|develop| TF["等待并核对同一提交的日常 TestFlight 包"]
+    IT -->|develop| TF["核对版本和日常包，记录复用或重打计划"]
     IT -->|release-test 或 ios-fix| CHECK
     TF --> CHECK
     CHECK --> REPORT["更新 PR 评论，列出检查结果和测试方式"]
 ```
 
-双端发版时，GitHub 并行运行 Android 检查和 iOS 模拟器测试。发版 PR 全程不使用 Apple 密钥。iOS 模拟器测试通过后，正式发版会按提交号核对日常任务的 `archive`，成功后在评论里标出版本和构建号。外测申请失败或审核未完成时，测试员可能无法下载，但不影响正式提审。
+双端发版时，GitHub 并行运行 Android 检查和 iOS 模拟器测试。发版 PR 全程不使用 Apple 密钥。模拟器按发版标题测试。版本相同才等待当前提交的日常归档，无需等待外测审核。PR 评论会列出复用的 Build 或合入后重打的原因。归档记录与来源不符时，检查失败。
 
 `check_source` 会等正式发版的 iOS 构建核验通过才允许合入。`release-test` 只做联调，不匹配日常包，`check_source` 会阻止合入。版本号、文案、产物下载和必需检查见[移动端发版指南](RELEASE.md)。
 
@@ -100,10 +104,12 @@ flowchart TD
     SITE --> NEXT["写入下一开发版本并同步 develop"]
     NEXT --> BUGLY["补传 Bugly mapping"]
     NEXT -.->|推送到 develop| WEB["部署 GitHub Pages"]
-    I -->|含 iOS| BUILD["核对并复用 TestFlight 的 Build ID"]
+    I -->|含 iOS| MATCH{"同提交、同版本有可复用的日常包？"}
+    MATCH -->|是| BUILD["核对并复用 TestFlight 的 Build ID"]
+    MATCH -->|否| ARCHIVE["Cloud 按固定标签归档，不分发外测"]
     BUILD --> REVIEW["写入更新文案并提交 Apple 审核"]
-    FIX["ios-fix 合入 release"] --> ARCHIVE["Cloud 按修复标签归档"] --> REVIEW
-    ARCHIVE --> DSYM["GitHub 上传修复包 dSYM 到 Bugly"]
+    FIX["ios-fix 合入 release"] --> ARCHIVE --> REVIEW
+    ARCHIVE --> DSYM["GitHub 上传新包 dSYM 到 Bugly"]
     FIX --> SYNC["同步 release 合并提交到 develop"]
     I -->|仅 iOS| SYNC
     SYNC -->|冲突| MANUAL["从 release 合并提交创建独立同步分支，提醒作者和合并人处理冲突"]
@@ -115,7 +121,7 @@ flowchart TD
     POLL -->|新的双端或 iOS 发版 PR| STOP
 ```
 
-两条发布工作流独立运行，各自按 PR 标题判断是否发布。常规发版合入后复用候选产物。关闭未合入的 PR 不会发布。
+两条发布工作流独立运行，各自按 PR 标题判断是否发布。关闭未合入的 PR 不会发布。
 
 - **Apple 审核被拒**时，按[拒审处理流程图](RELEASE_TROUBLESHOOTING.md#ios-拒审后补发)判断是否需要换包。拒审期间暂停 `develop` 的 iOS 归档、外测和提审。
 - **补发后同步到 develop 冲突**时，按[同步冲突处理流程图](RELEASE_TROUBLESHOOTING.md#ios-修复同步冲突)解决冲突。Cloud 补发继续运行。

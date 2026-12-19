@@ -10,7 +10,7 @@
 flowchart TD
     PR["填写标题和发版文案"] --> SCOPE{"本次发哪些端？"}
     SCOPE -->|含 Android| A["构建正式 APK 并运行模拟器测试"]
-    SCOPE -->|含 iOS| I["运行模拟器测试并核对同一提交的 TestFlight 包"]
+    SCOPE -->|含 iOS| I["按目标版本运行模拟器测试并确认归档计划"]
     A --> PASS{"所选平台的检查都通过？"}
     I --> PASS
     PASS -->|否| CHECKS["请查看《发版排障》<br/>PR 检查失败"]
@@ -18,7 +18,9 @@ flowchart TD
     CONFIRM --> MERGE["至少 1 人审批后合入 release"]
     MERGE -->|含 Android| APK["发布到官网和 GitHub Release"]
     APK -->|成功| GROUP["将正式 APK 发到交流群"]
-    MERGE -->|含 iOS| STORE["复用已核对的构建提交 Apple 审核"]
+    MERGE -->|含 iOS| MATCH{"同一提交和版本有可复用包？"}
+    MATCH -->|是| STORE["提交 App Store 审核"]
+    MATCH -->|否| NEW["Cloud 按 PR 标题归档，不发外测"] --> STORE
     STORE -->|通过| LIVE["自动上架"]
     STORE -->|被拒| REJECT["请查看《发版排障》<br/>iOS 拒审后补发"]
     APK -->|发布失败| FAIL["请查看《发版排障》<br/>发布任务失败"]
@@ -44,7 +46,7 @@ flowchart TD
 | --- | --- |
 | 版本号 `X.Y.Z` | 大版本升 X，常规功能升 Y，修复或小改动升 Z |
 | Android | 版本号高于线上版本。标题中的构建号等于[线上 version_code](https://app.redrock.team/cyxbsAppUpdate.json) 加 1 |
-| iOS | App 和 Widget 从 [gradle.properties](../gradle.properties) 的 `cyxbs.versionName` 取版本号。例如 `7.0.1-alpha` 对应 `v7.0.1-95`。合入 `develop` 前确认版本号与计划一致，TestFlight 构建号由 Cloud 单独生成 |
+| iOS | 以标题中的 `X.Y.Z` 发版。日常包去掉开发后缀后版本相同且提交匹配，才可复用。否则合入后重打，Apple 构建号由 Cloud 分配 |
 
 ## 核对、合入和发布
 
@@ -52,7 +54,7 @@ flowchart TD
 | --- | --- |
 | 检查完成 | 查看 PR 的 **发版候选确认** 评论，核对标题、各端实际文案和检查结果。**构建产物** 表按所选平台列出大小和下载地址，iOS 模拟器应用只展示大小 |
 | Android 测试 | 从评论第一项直接下载 ARM64 正式 `.Apk` 安装包。APK 和 mapping 文件名末尾共用打包完成时的北京时间，例如 `CyxbsMobile-v7.0.1-95-20261219-1550.Apk` 和 `proguardMapping-v7.0.1-95-20261219-1550.txt`。发布时沿用这个时间。仅 UI 测试附件和 mapping 需要解压。表中列出原文件大小 |
-| iOS 测试 | 外测开放后，在 TestFlight 按评论中的构建号安装。需要时查看「之前的构建版本」。正式提审无需等待外测审核通过 |
+| iOS 测试 | 日常外测需在合入 `develop` 前勾选。临近发版时，请等 `release` PR 成功提审后再勾选，避免外测影响正式送审。正式发版无需提前外测 |
 | 合入 | 确认来源分支已跟上最新 `release`，审批通过后选择 **Create a merge commit** |
 | Android 发布后 | 从 GitHub Release 下载正式 `.Apk` 发到掌上重邮交流群，删除旧版群文件。CI 会同步下一版版本号 |
 | iOS 提审后 | 每小时查询审核状态，结果在原 PR @ 作者和合并人。审核通过后自动发布 |
