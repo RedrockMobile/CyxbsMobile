@@ -125,6 +125,8 @@ jobs:
           import json
           import os
           from pathlib import Path
+          from release.verify import candidate_names
+
           temp = Path(os.environ['RUNNER_TEMP'])
           run = json.loads((temp / 'candidate-run.json').read_text())
           workflow_paths = os.environ['CANDIDATE_WORKFLOW_PATHS'].split()
@@ -141,25 +143,21 @@ jobs:
                   json.loads((temp / 'candidate-jobs.json').read_text())['jobs']}
           if any(jobs.get(name) != 'success' for name in required):
               raise SystemExit('候选产物所在 CI 的必需检查未全部成功')
-          # 标题已包含构建号，只匹配这次发版所选的正式 APK。
-          apk_name = f"CyxbsMobile-{os.environ['RELEASE_TAG']}.Apk"
+          # 同一次运行可能重跑多次，先按时间确定最新批次，再检查 APK 和 mapping 各有一份且未过期。
           artifacts = json.loads((temp / 'artifacts.json').read_text())['artifacts']
-          matches = [artifact for artifact in artifacts if artifact['name'] == apk_name
-                     and not artifact['expired']]
-          if len(matches) != 1:
-              raise SystemExit('对应发版检查必须保存唯一且未过期的 ARM64 APK 产物')
-          mapping_name = apk_name.replace('CyxbsMobile-', 'proguardMapping-', 1).removesuffix('.Apk') + '.txt'
-          mappings = [artifact for artifact in artifacts if artifact['name'] == mapping_name
-                      and not artifact['expired']]
-          if len(mappings) != 1:
-              raise SystemExit('对应发版检查必须保存唯一、未过期且与 APK 同版本的 mapping 及发布元数据产物')
+          names = candidate_names([item['name'] for item in artifacts], os.environ['RELEASE_TAG'])
+          ids = []
+          for name in names:
+              matches = [item for item in artifacts if item['name'] == name and not item['expired']]
+              if len(matches) != 1:
+                  raise SystemExit(f'候选产物缺失、过期或不唯一：{name}')
+              ids.append(str(matches[0]['id']))
           # 按已核对的运行和产物 ID 下载，避免按名称重新选择时取到重跑后的其他包。
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               print(f"run_id={run['id']}", file=output)
-              print(f"artifact_ids={matches[0]['id']},{mappings[0]['id']}", file=output)
+              print(f"artifact_ids={','.join(ids)}", file=output)
           PY
-      # v8 原样保存 APK 并解压 mapping 附件，恢复候选目录后继续核对版本、来源和文件哈希。
-      - name: 下载已校验的候选 APK 与发布元数据
+      - name: 下载同一次构建的候选 APK、mapping 和发布元数据
         uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}

@@ -34,6 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       apk_url: ${{ steps.upload.outputs.artifact-url }}
+      apk_name: ${{ steps.package.outputs.apk_name }}
       app_size: ${{ steps.size.outputs.app_size }}
     steps:
       - uses: actions/checkout@v7
@@ -42,20 +43,23 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-android
       - name: 构建供成员下载的 test Release 真机包
+        id: package
         run: |
           ./gradlew :cyxbs-applications:test:channelRelease --no-configuration-cache
-          # 单文件上传沿用文件名，固定下载名称。匹配不到或匹配到多个官方渠道包时让构建失败。
-          cp cyxbs-applications/test/build/channel/*official*.apk "$RUNNER_TEMP/CyxbsMobile-test.apk"
+          # 按北京时间记录打包完成的分钟，上传和 PR 评论共用同一个文件名。
+          apk_name="CyxbsMobile-test-$(TZ=Asia/Shanghai date +%Y%m%d-%H%M).apk"
+          cp cyxbs-applications/test/build/channel/*official*.apk "$RUNNER_TEMP/$apk_name"
+          echo "apk_name=$apk_name" >> "$GITHUB_OUTPUT"
       - name: 统计 test 真机包大小
         id: size
         continue-on-error: true
-        run: python3 .github/scripts/notifications/artifact_size.py "$RUNNER_TEMP/CyxbsMobile-test.apk" >> "$GITHUB_OUTPUT"
+        run: python3 .github/scripts/notifications/artifact_size.py "$RUNNER_TEMP/${{ steps.package.outputs.apk_name }}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         id: upload
         with:
           # 覆盖旧产物时按 name 查找，必须与单文件上传采用的文件名一致。
-          name: CyxbsMobile-test.apk
-          path: ${{ runner.temp }}/CyxbsMobile-test.apk
+          name: ${{ steps.package.outputs.apk_name }}
+          path: ${{ runner.temp }}/${{ steps.package.outputs.apk_name }}
           archive: false
           if-no-files-found: error
           retention-days: 15

@@ -23,6 +23,28 @@ def sha256_file(path: Path) -> str:
     return hasher.hexdigest()
 
 
+def candidate_names(names: list[str], tag: str) -> tuple[str, str]:
+    """按版本选取最新一次构建应有的 APK 和 mapping 文件名，调用方核对两份产物是否齐全。"""
+    build = rf"({re.escape(tag)}-[0-9]{{8}}-[0-9]{{4}})"
+    builds = []
+    for name in names:
+        match = re.fullmatch(rf"CyxbsMobile-{build}\.Apk", name) or re.fullmatch(rf"proguardMapping-{build}\.txt", name)
+        if match:
+            builds.append(match.group(1))
+    if not builds:
+        raise ValueError(f"找不到 {tag} 的候选产物")
+    # 同版本的北京时间按 yyyyMMdd-HHmm 排序。最新批次缺文件时让校验失败，避免退回旧包。
+    latest = max(builds)
+    return f"CyxbsMobile-{latest}.Apk", f"proguardMapping-{latest}.txt"
+
+
+def candidate_files(checksums: Path, tag: str) -> tuple[Path, Path]:
+    """从校验清单推导同次构建的两个路径，UI 测试清单只需使用 APK 路径。"""
+    names = [line.partition("  ")[2] for line in checksums.read_text(encoding="utf-8").splitlines()]
+    apk, mapping = candidate_names(names, tag)
+    return checksums.parent / apk, checksums.parent / mapping
+
+
 def check_artifact(directory: Path, expected_head: str) -> dict:
     """核对候选包版本、来源提交、SHA256、ABI 与 mapping。"""
     metadata = json.loads((directory / "release-metadata.json").read_text(encoding="utf-8"))
@@ -35,8 +57,7 @@ def check_artifact(directory: Path, expected_head: str) -> dict:
     if (directory / "release-head.sha").read_text(encoding="utf-8").strip() != expected_head:
         raise ValueError("候选产物的 PR 提交不匹配")
 
-    apk = directory / f"CyxbsMobile-{metadata['tag']}.Apk"
-    mapping = directory / f"proguardMapping-{metadata['tag']}.txt"
+    apk, mapping = candidate_files(directory / "SHA256SUMS", metadata["tag"])
     expected = {apk.name, mapping.name}
     checksums = (directory / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
     actual = set()
@@ -170,11 +191,8 @@ def verify_github_release(release: dict, artifacts: Path, target: str) -> None:
             or release.get("name") != metadata["tag"]
             or (release.get("body") or "").strip() != notes):
         raise ValueError("已有 GitHub Release 的标题、版本、目标提交或更新内容不匹配")
-    expected = {
-        f"CyxbsMobile-{metadata['tag']}.Apk",
-        f"proguardMapping-{metadata['tag']}.txt",
-        "cyxbsAppUpdate.json",
-    }
+    apk, mapping = candidate_files(artifacts / "SHA256SUMS", metadata["tag"])
+    expected = {apk.name, mapping.name, "cyxbsAppUpdate.json"}
     assets = {asset["name"]: asset for asset in release.get("assets", [])}
     if set(assets) != expected:
         raise ValueError("已有 GitHub Release 的附件不匹配")

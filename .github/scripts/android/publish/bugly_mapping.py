@@ -13,7 +13,7 @@ from pathlib import Path
 
 import requests
 
-from release.verify import check_artifact, sha256_file
+from release.verify import candidate_files, check_artifact, sha256_file
 
 
 # 与官网和本地说明文档配套的 3.3.5 JAR 完全一致；升级时同步核对版本、哈希和成功日志。
@@ -65,7 +65,7 @@ def upload_mapping(artifacts: Path, expected_head: str, tool: Path | None = None
             raise ValueError(f"缺少 GitHub Actions Secret {name}，无法上传 Bugly mapping")
         credentials[name] = value
     metadata = check_artifact(artifacts, expected_head)
-    mapping = artifacts / f"proguardMapping-{metadata['tag']}.txt"
+    _, mapping = candidate_files(artifacts / "SHA256SUMS", metadata["tag"])
     with tempfile.TemporaryDirectory(prefix="cyxbs-bugly-") as temporary:
         directory = Path(temporary)
         if tool is None:
