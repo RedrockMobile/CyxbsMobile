@@ -19,8 +19,11 @@ class PlaceDetailViewModel : BaseViewModel() {
   val sheetVisible = mutableStateOf(true)
   val bottomSheetState = BottomSheetState(hideable = true, requestDismissOnDrag = false)
   val collectListState = mutableStateListOf<String>()
+  val pendingExpandToken = mutableStateOf<Long?>(null)
   private var detailsJob: Job? = null
   private var hasLoadedDetails = false
+  private var pendingExpandPlaceId: String? = null
+  private var nextExpandToken = 0L
 
   init {
     if (IAccountService::class.impl().isLogin()) getCollect()
@@ -50,14 +53,35 @@ class PlaceDetailViewModel : BaseViewModel() {
     }
   }
 
+  fun consumePendingExpand(token: Long) {
+    if (pendingExpandToken.value == token) {
+      pendingExpandToken.value = null
+    }
+  }
+
+  private fun requestExpandAfterLayout() {
+    pendingExpandToken.value = ++nextExpandToken
+  }
+
   fun showPlace(placeId: String, expanded: Boolean?) {
     val placeChanged = placeDetailsId.value != placeId
     if (placeChanged) {
       detailsJob?.cancel()
       hasLoadedDetails = false
+      pendingExpandPlaceId = null
+      pendingExpandToken.value = null
       placeDetailsId.value = placeId
       placeDetails.value = MapDataRepository.getPlaceDetails(placeId)
     }
+    val hasFullDetailsReady = hasLoadedDetails || MapDataRepository.getPlaceDetails(placeId) != null
+    val deferExpandUntilLoaded = expanded == true && !hasFullDetailsReady
+    if (deferExpandUntilLoaded) {
+      pendingExpandPlaceId = placeId
+    } else if (expanded == false) {
+      pendingExpandPlaceId = null
+      pendingExpandToken.value = null
+    }
+
     if (placeChanged || (!hasLoadedDetails && detailsJob?.isActive != true)) {
       detailsJob = launchByViewModelScope {
         if (placeDetails.value == null) {
@@ -72,14 +96,18 @@ class PlaceDetailViewModel : BaseViewModel() {
           if (placeDetailsId.value == placeId) {
             placeDetails.value = it
             hasLoadedDetails = true
+            if (pendingExpandPlaceId == placeId) {
+              pendingExpandPlaceId = null
+              requestExpandAfterLayout()
+            }
           }
           MapDataRepository.savePlaceDetails(placeId, it)
         }.onFailure { toast(MapComposeViewModel.NETWORK_ERROR_INFO) }
       }
     }
     when {
-      expanded == true -> bottomSheetState.expandAsync()
-      expanded == false || bottomSheetState.isSettledAt(BottomSheetAnchor.Hidden) ->
+      expanded == true && !deferExpandUntilLoaded -> requestExpandAfterLayout()
+      deferExpandUntilLoaded || expanded == false || bottomSheetState.isSettledAt(BottomSheetAnchor.Hidden) ->
         bottomSheetState.collapseAsync()
     }
   }
