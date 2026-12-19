@@ -23,7 +23,27 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.concurrent.Volatile
 
-/** 登录、业务和原生请求共用进程内的备用地址，只有 Ktor 负责查询和切换。 */
+/**
+ * # 🚨 正式服备用地址下发指南（Android / iOS）👇
+ *
+ * **配置接口**　`GET https://be-prod.redrock.team/cloud-manager/check`（无需登录）
+ * **后端响应**　HTTP 200，`Content-Type: application/json`
+ * ```json
+ * {"base_url":"https://backup.example.com"}
+ * ```
+ * 将示例地址换成实际地址，`base_url` 放在最外层，不套 `data`。
+ *
+ * **`base_url` 常见写法**
+ * - 纯域名或带协议  `backup.example.com`、`https://backup.example.com`
+ * - 域名加端口  `backup.example.com:8443`
+ * - 多级路径前缀  `https://backup.example.com:8443/api/v2`（客户端会在其后追加原接口路径）
+ * - IP 加端口，也可带路径  `192.0.2.10:8443/api`、`[2001:db8::10]:8443`
+ *
+ * 统一使用 HTTPS，默认端口 443，证书须匹配域名或 IP。更多格式见 [parseBackupAddress]。
+ * - **启用**　主站 DNS 解析或建连失败 1 次即查配置，连接超时默认 8 秒，HTTP 502 不触发。
+ *   Ktor 向备用站重试 1 次，返回 2xx 后，Ktor 和原生共用该地址直到进程退出。
+ * - **停用**　主站恢复后，同一接口返回 `{"base_url":null}` 停止新切换，已切换的进程重启后回主站。
+ */
 private val sharedBackupState = BackupState(appCoroutineScope) {
   HttpClientNoToken.get(BASE_NORMAL_BACKUP_GET).body<BackupUrlStatus>().baseUrl
 }
