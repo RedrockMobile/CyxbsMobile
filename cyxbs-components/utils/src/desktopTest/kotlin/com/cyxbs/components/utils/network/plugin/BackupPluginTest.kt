@@ -37,7 +37,8 @@ class BackupPluginTest {
   @Test
   fun retryPreservesFormAndSharesAddressAcrossClients() = runBlocking {
     var lookups = 0
-    val plugin = createBackupPlugin(this, { primary }) { lookups++; "192.0.2.10:8443/api/" }
+    val state = BackupState(this) { lookups++; "192.0.2.10:8443/api/" }
+    val plugin = createBackupPlugin(state) { primary }
     val sends = mutableListOf<String>()
     val tokenClient = HttpClient(RecordingHttpClientEngine { request ->
       sends += request.url.toString()
@@ -84,7 +85,7 @@ class BackupPluginTest {
       }
       jsonResponse("{}")
     }) {
-      install(createBackupPlugin(this@runBlocking, { primary }) { backup })
+      install(createBackupPlugin(BackupState(this@runBlocking) { backup }) { primary })
       install(HttpTimeout) {
         requestTimeoutMillis = 10_000
         // 故意与生产默认值不同，验证备用地址插件不会单独改写连接超时。
@@ -102,14 +103,17 @@ class BackupPluginTest {
   @Test
   fun cachedDnsFailureRestoresPrimaryOnce() = runBlocking {
     val sends = mutableListOf<String>()
+    val state = BackupState(this) { backup }
     val client = HttpClient(RecordingHttpClientEngine { request ->
       sends += request.url.toString()
       if (sends.size in listOf(1, 3, 4)) throw UnknownHostException()
       jsonResponse("{}")
-    }) { install(createBackupPlugin(this@runBlocking, { primary }) { backup }) }
+    }) { install(createBackupPlugin(state) { primary }) }
     try {
       client.get(primary + course)
+      assertEquals(backup + course, state.nativeBackupUrl(primary + course))
       assertFailsWith<UnknownHostException> { client.get(primary + course) }
+      assertNull(state.nativeBackupUrl(primary + course))
       client.get(primary + course)
       assertEquals(listOf(primary + course, backup + course, backup + course, primary + course, primary + course), sends)
     } finally { client.close() }
@@ -123,13 +127,14 @@ class BackupPluginTest {
       if (request.url.toString() == primary + course) throw UnknownHostException("primary")
       jsonResponse("{}", if (lookups == 3) HttpStatusCode.BadGateway else HttpStatusCode.OK)
     }) {
-      install(createBackupPlugin(this@runBlocking, { primary }) {
+      val state = BackupState(this@runBlocking) {
         when (++lookups) {
           1 -> null
           2 -> throw UnknownHostException("config")
           else -> backup
         }
-      })
+      }
+      install(createBackupPlugin(state) { primary })
     }
     try {
       repeat(2) {
@@ -150,7 +155,8 @@ class BackupPluginTest {
       if (request.url.toString().startsWith(primary)) throw UnknownHostException()
       jsonResponse("{}")
     }) {
-      install(createBackupPlugin(this@runBlocking, { primary }) { lookups++; address.await() })
+      val state = BackupState(this@runBlocking) { lookups++; address.await() }
+      install(createBackupPlugin(state) { primary })
     }
     try {
       val first = async { client.get(primary + course) }
@@ -174,7 +180,7 @@ class BackupPluginTest {
         "/502" -> jsonResponse("{}", HttpStatusCode.BadGateway)
         else -> throw UnknownHostException()
       }
-    }) { install(createBackupPlugin(this@runBlocking, { environment }) { lookups++; backup }) }
+    }) { install(createBackupPlugin(BackupState(this@runBlocking) { lookups++; backup }) { environment }) }
     try {
       assertFailsWith<SocketTimeoutException> { client.get("$primary/timeout") }
       assertEquals(HttpStatusCode.BadGateway, client.get("$primary/502").status)

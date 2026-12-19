@@ -1,6 +1,7 @@
 package com.cyxbs.components.utils.network
 
 import com.cyxbs.components.utils.network.plugin.RecordingHttpClientEngine
+import com.cyxbs.components.utils.network.plugin.BackupState
 import com.cyxbs.components.utils.network.plugin.createBackupPlugin
 import com.cyxbs.components.utils.network.plugin.jsonResponse
 import io.ktor.client.HttpClient
@@ -30,15 +31,17 @@ class BackupFailureIosTest {
     val primary = END_POINT_REDROCK_PROD
     val path = "/magipoke-jwzx/kebiao?week=3"
     val backup = "https://192.0.2.10:8443/api"
+    val state = BackupState(this) { backup }
     val client = HttpClient(RecordingHttpClientEngine { request ->
       sends += request.url.toString()
       if (sends.size == 1) {
         throw DarwinHttpRequestException(NSError(NSURLErrorDomain, NSURLErrorCannotFindHost, null))
       }
       jsonResponse("{}")
-    }) { install(createBackupPlugin(this@runBlocking, { primary }) { backup }) }
+    }) { install(createBackupPlugin(state) { primary }) }
     try {
       repeat(2) { client.get(primary + path) }
+      assertEquals(backup + path, state.nativeBackupUrl(primary + path))
       assertEquals(listOf(primary + path, backup + path, backup + path), sends)
     } finally { client.close() }
   }

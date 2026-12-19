@@ -23,26 +23,31 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.concurrent.Volatile
 
-/** 两个 Ktor 客户端共用进程内的备用地址，配置请求本身不带账户凭据。 */
-internal val BackupPlugin = createBackupPlugin(appCoroutineScope) {
+/** 登录、业务和原生请求共用进程内的备用地址，只有 Ktor 负责查询和切换。 */
+private val sharedBackupState = BackupState(appCoroutineScope) {
   HttpClientNoToken.get(BASE_NORMAL_BACKUP_GET).body<BackupUrlStatus>().baseUrl
 }
+
+internal val BackupPlugin = createBackupPlugin(sharedBackupState)
+
+/**
+ * 原生客户端发包时传入完整的 [originalUrl]。只有正式站已切换时才返回新地址，
+ * 其余情况返回 null，原生保留原请求。读取不发起网络请求，也不将备用地址写入本地配置。
+ */
+fun nativeBackupUrl(originalUrl: String): String? = sharedBackupState.nativeBackupUrl(originalUrl)
 
 /** 未启用应急服务时，后端可省略 base_url 或返回 null。 */
 @Serializable
 private data class BackupUrlStatus(@SerialName("base_url") val baseUrl: String? = null)
 
 /**
- * 只在正式服务解析域名或建立连接失败时切换一次。配置任务归 [scope] 所有，取消单个请求不影响其他等待者。
- * [baseUrl] 按请求读取以排除开发和模拟环境，[loadAddress] 在发生故障前不会执行。
+ * 只在正式服务解析域名或建立连接失败时切换一次。[state] 由登录和业务客户端共用，
+ * [baseUrl] 按请求读取以排除开发和模拟环境。
  */
 internal fun createBackupPlugin(
-  scope: CoroutineScope,
+  state: BackupState,
   baseUrl: () -> String = ::getBaseUrl,
-  loadAddress: suspend () -> String?,
 ): ClientPlugin<Unit> {
-  // 插件安装到多个客户端时也只创建一份状态，登录、刷新和业务接口共用。
-  val state = BackupState(scope, loadAddress)
   val production = Url(END_POINT_REDROCK_PROD)
   return createClientPlugin("BackupPlugin") {
     on(Send) { request ->
@@ -74,8 +79,8 @@ internal fun createBackupPlugin(
   }
 }
 
-/** 共享并发中的配置请求，只有业务请求成功后才保留地址，不持久化到磁盘。 */
-private class BackupState(
+/** [scope] 托管共享的 [loadAddress] 查询，只有业务请求成功后才保留地址，不持久化到磁盘。 */
+internal class BackupState(
   private val scope: CoroutineScope,
   private val loadAddress: suspend () -> String?,
 ) {
@@ -85,6 +90,13 @@ private class BackupState(
   @Volatile
   var current: Url? = null
     private set
+
+  /** 只替换正式站的完整前缀，保留原生已编码的路径和参数，避免误改相似域名和第三方接口。 */
+  fun nativeBackupUrl(originalUrl: String): String? {
+    val backup = current ?: return null
+    if (!originalUrl.startsWith("$END_POINT_REDROCK_PROD/")) return null
+    return backup.toString().trimEnd('/') + originalUrl.removePrefix(END_POINT_REDROCK_PROD)
+  }
 
   /** 锁只保护任务选择，网络等待在锁外完成；查询失败后下一次连接故障可重新查询。 */
   suspend fun lookup(): Url? {

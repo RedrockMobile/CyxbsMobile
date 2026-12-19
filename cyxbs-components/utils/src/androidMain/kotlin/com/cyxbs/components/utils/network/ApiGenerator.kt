@@ -1,32 +1,23 @@
 package com.cyxbs.components.utils.network
 
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
-import android.widget.Toast
 import com.cyxbs.components.account.api.IAccountService
 import com.cyxbs.components.account.api.AccountSession
 import com.cyxbs.components.config.isDebug
 import com.cyxbs.components.config.serializable.defaultJson
 import com.cyxbs.components.config.service.allImpl
 import com.cyxbs.components.config.service.impl
-import com.cyxbs.components.init.appContext
-import com.cyxbs.components.utils.extensions.defaultGson
 import com.cyxbs.components.utils.network.plugin.handleAuthenticatedTypedResponse
 import com.cyxbs.components.utils.network.plugin.AccountRequestAuthentication
+import com.cyxbs.components.utils.network.plugin.nativeBackupUrl
 import com.cyxbs.components.utils.utils.LogLocal
 import com.cyxbs.components.utils.utils.LogUtils
 import com.cyxbs.components.utils.utils.get.getAppVersionName
-import com.google.gson.annotations.SerializedName
-import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
-import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody
@@ -39,8 +30,6 @@ import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.lang.reflect.Type
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 import kotlin.reflect.KClass
 
 /**
@@ -169,7 +158,6 @@ object ApiGenerator {
             configRetrofitBuilder {
                 it.apply {
                     defaultConfig()
-                    configureCommonOkHttp()
                     networkConfigs.forEach { config -> config.onCreateOkHttp(this) }
                 }.build()
             }
@@ -241,9 +229,7 @@ object ApiGenerator {
                     if (okHttpClientConfig == null)
                         this.defaultConfig()
                     else
-                        okHttpClientConfig.invoke(
-                            it.addInterceptor(BackupInterceptor)
-                        )
+                        okHttpClientConfig.invoke(it)
                 }.build()
             }.build()
     }
@@ -260,8 +246,12 @@ object ApiGenerator {
             }
             logging.level = HttpLoggingInterceptor.Level.BODY
             addInterceptor(Interceptor {
+                // Retrofit 会缓存主站地址，每次发包时读取 Ktor 已验证的备用地址，不额外重试。
+                val request = it.request()
+                val backup = nativeBackupUrl(request.url.toString())
                 it.proceed(
-                    it.request().newBuilder()
+                    request.newBuilder()
+                        .apply { if (backup != null) url(backup) }
                         .addHeader("APPVersion", getAppVersionName())
                         .build()
                 )
@@ -388,22 +378,10 @@ object ApiGenerator {
     }
 
 
-    //不带token请求的OkHttp配置
-    private fun OkHttpClient.Builder.configureCommonOkHttp(): OkHttpClient {
-        return this.apply {
-            /**
-             * 连接失败时切换备用url的Interceptor
-             * 一旦切换，只有重启app才能切回来（因为如果请求得到的url不是原来的@{link getBaseUrl()}，则切换到新的url，而以后访问都用这个新的url了）
-             * 与 Ktor 共用超时、DNS 和连接建立失败的容灾名单。
-             */
-            interceptors().add(BackupInterceptor)
-        }.build()
-    }
-
-    //带token请求的OkHttp配置
+    /** 为旧版 Retrofit 绑定请求所属账户并附加版本号和登录凭据。 */
     private fun OkHttpClient.Builder.configureTokenOkHttp(): OkHttpClient {
         return this.apply {
-            // 容灾重试会重新进入认证拦截器；先绑定首次发送的账户，禁止重试改用另一账户。
+            // 先绑定请求所属账户，避免后续获取凭据时使用已切换的账户。
             interceptors().add(Interceptor {
                 val request = it.request()
                 it.proceed(if (request.header("Authorization") == null) {
@@ -423,18 +401,7 @@ object ApiGenerator {
                         .build()
                 )
             })
-            /**
-             * 连接失败时切换备用url的Interceptor
-             * 一旦切换，只有重启app才能切回来（因为如果请求得到的url不是原来的@{link getBaseUrl()}，则切换到新的url，而以后访问都用这个新的url了）
-             * 与 Ktor 共用容灾名单；认证获取和生命周期失败单独标记，不参与域名容灾。
-             */
-            interceptors().add(BackupInterceptor)
-
-
-            interceptors().add(Interceptor {
-
-                it.proceedWithToken()
-            })
+            interceptors().add(Interceptor { it.proceedWithToken() })
         }.build()
     }
 
@@ -455,7 +422,7 @@ object ApiGenerator {
                 it.token ?: runBlocking { it.getOrRefreshToken() }
             }
         } catch (exception: Exception) {
-            // 获取阶段的网络失败也不代表业务域名故障，交给刷新逻辑处理，不能重发原业务请求。
+            // 将获取凭据失败转为 OkHttp 能通过 onFailure 返回的网络异常。
             throw TokenAcquisitionException("获取账户 token 失败", exception)
         }
         if (mAccountService.session.value !== session) {
@@ -476,130 +443,9 @@ object ApiGenerator {
         }
     }
 
-    /** 标识发送前的认证失败；满足 OkHttp 的 IOException 约定，并阻止域名容灾。 */
+    /** 标识发送前的认证失败；满足 OkHttp 的 IOException 约定。 */
     private class TokenAcquisitionException(message: String, cause: Exception? = null) :
         java.io.IOException(message, cause)
-
-    object BackupInterceptor : Interceptor {
-
-        @Volatile
-        private var mBackupUrl: String? = null
-
-        private var mLastToastTime = 0L
-
-        override fun intercept(chain: Interceptor.Chain): Response {
-            // 仅为当前网校域名容灾，第三方接口不应被替换成网校备用域名。
-            if (chain.request().url.host != getBaseUrl().toHttpUrl().host) {
-                return chain.proceed(chain.request())
-            }
-
-            // 如果切换过url，则直接用这个url请求
-            val backupUrl = mBackupUrl
-            if (backupUrl != null) {
-                return useBackupUrl(backupUrl, chain)
-            }
-
-            // 正常请求，照理说应该进入tokenInterceptor
-            // 除了登录和部分接口使用的 CommonApiService 以外，他们不会跑进 tokenInterceptor
-            var response: Response? = null
-            val exception: Exception
-            val request = chain.request()
-            try {
-                response = chain.proceed(request)
-                return response // 这里不能检查 code，因为部分老接口会返回 http 状态码 500
-            } catch (e: TokenAcquisitionException) {
-                throw e // 本地账户失败不能通过切换服务器恢复。
-            } catch (e: java.io.IOException) {
-                exception = BackupException(request, e)
-                if (!e.shouldTryBackup()) throw exception
-            }
-
-            // 分不同的环境触发不同的容灾请求
-            when (getBaseUrl()) {
-                END_POINT_REDROCK_DEV -> {
-                    // dev 环境不触发容灾，不然会导致测试接口 404
-                    val nowTime = System.currentTimeMillis()
-                    if (nowTime - mLastToastTime > 10 * 1000) { // 保证不会一直疯狂 toast
-                        mLastToastTime = nowTime
-                        Handler(Looper.getMainLooper()).post {
-                            // 使用原生 toast 醒目一点
-                            Toast.makeText(
-                                appContext,
-                                "dev 请求异常, 请查看 Pandora",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                }
-
-                END_POINT_REDROCK_PROD -> {
-                    val url = getBackupUrl()
-                    response = useBackupUrl(url, chain)
-                    mBackupUrl = url // 备用请求成功后才进入容灾，与 Ktor 保持一致。
-                }
-
-                else -> throw IllegalStateException("未知请求头！")
-            }
-
-            if (response == null) {
-                // 这里抛出异常可以被 Pandora 捕获
-                // 只有在没有触发容灾时会跑到这一步
-                throw exception
-            }
-
-            return response
-        }
-
-
-        private val mLock = ReentrantLock()
-
-        private fun getBackupUrl(): String {
-            val backupUrl = mBackupUrl
-            if (backupUrl != null) {
-                return backupUrl
-            }
-            return mLock.withLock {
-                val url = mBackupUrl
-                if (url != null) url // 如果 mBackupUrl 不为 null 则说明前一个线程已经请求到了容灾地址
-                else {
-                    val okHttpClient = OkHttpClient()
-                    val request: Request = Request.Builder()
-                        .url(BASE_NORMAL_BACKUP_GET)
-                        .build()
-                    val call = okHttpClient.newCall(request)
-                    val json = call.execute().body.string()
-                    val backupUrlStatus = defaultGson.fromJson<ApiWrapper<BackupUrlStatus>>(
-                        json,
-                        object : TypeToken<ApiWrapper<BackupUrlStatus>>() {}.type
-                    )
-                    // 与 Ktor 一样兼容纯域名和完整 URL，替换时只使用 host。
-                    val address = backupUrlStatus.data.baseUrl
-                    (if ("://" in address) address else "https://$address").toHttpUrl().host
-                }
-            }
-        }
-
-        private fun useBackupUrl(backupUrl: String, chain: Interceptor.Chain): Response {
-            val newUrl: HttpUrl = chain.request().url
-                .newBuilder()
-                .scheme("https")
-                .host(backupUrl)
-                .build()
-            val builder: Request.Builder = chain.request().newBuilder()
-            return chain.proceed(builder.url(newUrl).build())
-        }
-
-        data class BackupUrlStatus(
-            @SerializedName("base_url")
-            val baseUrl: String
-        )
-
-        /** 保留请求上下文，同时保证异步 OkHttp 将容灾失败作为 onFailure 返回。 */
-        private class BackupException(
-            request: Request,
-            exception: Exception,
-        ) : java.io.IOException("BackupInterceptor: url = ${request.url}, method = ${request.method}", exception)
-    }
 
     //是否是游客模式
     private fun isTouristMode() = IAccountService::class.impl().isTouristMode()

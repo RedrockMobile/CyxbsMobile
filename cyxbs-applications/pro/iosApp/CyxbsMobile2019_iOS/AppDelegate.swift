@@ -122,9 +122,9 @@ enum IOSCrashMonitor {
 
 extension AppDelegate {
 
-    // 设置阿里云SDK
+    /// 初始化原生接口地址并预取当前域名的解析结果。
     func setupAlicloudSDK() {
-        APIConfig.current.apply(APIConfig.current.environment)
+        APIConfig.current.syncBaseURLToObjectiveC()
         AliyunConfig.ip(byHost: APIConfig.current.environment.host)
     }
 

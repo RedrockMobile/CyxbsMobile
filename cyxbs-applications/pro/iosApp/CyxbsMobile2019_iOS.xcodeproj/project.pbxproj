@@ -1056,7 +1056,6 @@
 		AA4496F7260625B5004B4E1A /* PrefixHeader.pch */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PrefixHeader.pch; sourceTree = "<group>"; };
 		AA4496F8260625B6004B4E1A /* CyxbsMobileLibraryHeader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobileLibraryHeader.h; sourceTree = "<group>"; };
 		AA4496F9260625B6004B4E1A /* CyxbsMobilePathAndKey.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobilePathAndKey.h; sourceTree = "<group>"; };
-		AA4496FA260625B7004B4E1A /* CyxbsMobileURL.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobileURL.h; sourceTree = "<group>"; };
 		AA4496FB260625B7004B4E1A /* CyxbsMobileEnum.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobileEnum.h; sourceTree = "<group>"; };
 		AA4496FC260625B8004B4E1A /* CyxbsMobileToolMacro.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobileToolMacro.h; sourceTree = "<group>"; };
 		AA49098424F3B6B4007CB3BC /* ClassSchedulInterController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ClassSchedulInterController.h; sourceTree = "<group>"; };
@@ -5202,7 +5201,6 @@
 				AA4496FB260625B7004B4E1A /* CyxbsMobileEnum.h */,
 				AA4496F9260625B6004B4E1A /* CyxbsMobilePathAndKey.h */,
 				AA4496FC260625B8004B4E1A /* CyxbsMobileToolMacro.h */,
-				AA4496FA260625B7004B4E1A /* CyxbsMobileURL.h */,
 			);
 			path = Marco;
 			sourceTree = "<group>";

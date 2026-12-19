@@ -20,6 +20,7 @@
     return self;
 }
 
+/// 按本次任务的域名验证证书，避免主站和备用站请求并发时读到其他请求的 Host。
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *_Nullable))completionHandler {
     if (!challenge) {
         return;
@@ -27,11 +28,8 @@
     NSURLSessionAuthChallengeDisposition disposition = NSURLSessionAuthChallengePerformDefaultHandling;
     NSURLCredential *credential = nil;
     
-    //获取原始域名host，用原始请求即可获取
-    NSString *host = [self.requestSerializer.HTTPRequestHeaders valueForKey:@"Host"];
-    if (!host) {
-        host = self.baseURL.host;
-    }
+    // HTTPDNS 把请求 URL 改为 IP，其余请求沿用 TLS 握手的目标主机。
+    NSString *host = [task.currentRequest valueForHTTPHeaderField:@"Host"] ?: challenge.protectionSpace.host;
     
     if ([challenge.protectionSpace.authenticationMethod isEqualToString:NSURLAuthenticationMethodServerTrust]) {
         if ([self.securityPolicy evaluateServerTrust:challenge.protectionSpace.serverTrust forDomain:host]) {

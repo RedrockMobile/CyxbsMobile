@@ -354,7 +354,8 @@ class TokenPluginTest {
     val backup = "https://backup.test:8443/api"
     val scope = CoroutineScope(Dispatchers.Unconfined)
     var lookups = 0
-    val plugin = createBackupPlugin(scope, { primary }) { lookups++; backup }
+    val state = BackupState(scope) { lookups++; backup }
+    val plugin = createBackupPlugin(state) { primary }
     val service = RecordingTokenService()
     val sends = mutableListOf<String>()
     val login = HttpClient(RecordingHttpClientEngine { request ->
@@ -372,7 +373,14 @@ class TokenPluginTest {
       install(plugin)
     }
     try {
+      // 原生只能在 Ktor 验证成功后使用备用地址，不能改写其他服务或重新编码请求参数。
+      val nativePath = "/magipoke/Person/Search?id=a%2Fb&name=foo+bar"
+      assertNull(state.nativeBackupUrl(primary + nativePath))
       login.post("$primary/magipoke/token")
+      assertEquals(backup + nativePath, state.nativeBackupUrl(primary + nativePath))
+      assertNull(state.nativeBackupUrl("$primary.other.test$nativePath"))
+      assertNull(state.nativeBackupUrl("$primary:8443$nativePath"))
+      assertNull(state.nativeBackupUrl(backup + nativePath))
       client.post("$primary/magipoke/token/record")
       client.post("$primary/magipoke-jwzx/kebiao")
       val schedule = "/magipoke-todo/schedule"

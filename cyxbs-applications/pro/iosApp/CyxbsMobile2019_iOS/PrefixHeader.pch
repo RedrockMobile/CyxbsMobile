@@ -12,7 +12,6 @@
 // You will also need to set the Prefix Header build setting of one or more of your targets to reference this file.
 
 #import "CyxbsMobileLibraryHeader.h"
-#import "CyxbsMobileURL.h"
 #import "CyxbsMobileEnum.h"
 #import "CyxbsMobilePathAndKey.h"
 #import "CyxbsMobileToolMacro.h"
