@@ -4,6 +4,8 @@ import com.cyxbs.components.config.serializable.defaultJson
 import com.cyxbs.functions.update.api.UpdateInfo
 import com.cyxbs.functions.update.bean.GithubUpdateInfo
 
+private val releaseTagPattern = Regex("""v(\d+\.\d+\.\d+)-([1-9]\d*)""")
+
 /** 静态附件不可用时，从 GitHub Release API 查询更新，兼容没有 JSON 的旧版。 */
 internal class GithubReleaseApiSource : UpdateSource {
   /** 从 v主版本.次版本.补丁-构建号 标签和 APK 附件还原更新信息，兼容发版使用的 .Apk 后缀。 */
@@ -19,6 +21,6 @@ internal class GithubReleaseApiSource : UpdateSource {
       updateContent = release.body,
       versionCode = versionCode.toLong(),
       versionName = versionName,
-    ).checkGithubApk()
+    )
   }
 }

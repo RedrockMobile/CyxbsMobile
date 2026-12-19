@@ -10,12 +10,14 @@ import kotlin.test.assertFailsWith
 /** 用预设响应验证 Android 更新源的顺序、失败边界和浏览器最终收到的下载地址。 */
 class AndroidUpdateChainTest {
   private val chain = AppUpdatePlatform.updateChain
-  private val proxy = "https://gh-proxy.com/"
+  private val proxies = listOf("https://gh-proxy.com/")
   private val releases = "https://github.com/RedrockMobile/CyxbsMobile/releases"
   private val json = "$releases/latest/download/cyxbsAppUpdate.json"
   private val api = "https://api.github.com/repos/RedrockMobile/CyxbsMobile/releases/latest"
   private val website = "https://app.redrock.team/cyxbsAppUpdate.json"
-  private val sources = listOf(website, proxy + json, proxy + api, json, api)
+  private val proxyJson = proxies.map { it + json }
+  private val proxyApi = proxies.map { it + api }
+  private val sources = listOf(website) + proxyJson + proxyApi + listOf(json, api)
   private val apk = "$releases/download/v7.0.1-95/CyxbsMobile-v7.0.1-95.Apk"
   private val cdn = "https://cdn.redrock.team/app/掌上重邮.apk"
   private val manifest = """{"version_name":"7.0.1","version_code":95,"apk_url":"$apk","update_content":"更新"}"""
@@ -36,12 +38,13 @@ class AndroidUpdateChainTest {
         if (url != success) throw IOException("线路不可用")
         when (url) {
           website -> manifest.replace(apk, cdn)
-          proxy + json, json -> manifest
+          in proxyJson, json -> manifest
           else -> release
         }
       }
       assertEquals(sources.take(index + 1), calls)
-      assertEquals(listOf(cdn, proxy + apk, proxy + apk, apk, apk)[index], info.apkUrl)
+      val prefix = proxies.firstOrNull { success.startsWith(it) }.orEmpty()
+      assertEquals(if (success == website) cdn else prefix + apk, info.apkUrl)
       assertEquals(95L, info.versionCode)
       assertEquals("7.0.1", info.versionName)
       assertEquals("更新", info.updateContent)
@@ -64,34 +67,80 @@ class AndroidUpdateChainTest {
     }
   }
 
-  /** ZIP 不能直接安装。遇到压缩包就换源，同一 Release 有多个附件时跳过 ZIP。 */
+  /** 只有 API 需要从多个附件里选 APK，跳过 ZIP 和 JSON。 */
   @Test
-  fun skipsZipArchives() = runTest {
-    val zip = "$apk.zip"
+  fun selectsApkFromReleaseAssets() = runTest {
     val info = chain.request { url ->
       when (url) {
-        website -> manifest.replace(apk, "$cdn.ZIP?download=1")
-        json, proxy + json -> manifest.replace(apk, zip)
-        proxy + api -> release.replace(apk, zip)
-        else -> release.replace("cyxbsAppUpdate.json", "app.Apk.zip")
+        in proxyApi -> release.replace(apk, "$apk.zip")
+        api -> release.replace("cyxbsAppUpdate.json", "app.Apk.zip")
+        else -> throw IOException("清单不可用")
       }
     }
     assertEquals(apk, info.apkUrl)
   }
 
-  /** 空响应、代理篡改的站外地址或错误版本、网关 HTML 都不能阻止后续查询。 */
+  /** 清单中的外部地址和已带代理前缀的链接原样返回，不因协议、后缀或签名参数换源。 */
+  @Test
+  fun preservesManifestDownloadUrls() = runTest {
+    val downloads = listOf(
+      cdn,
+      "http://cdn.example/app.apk",
+      "https://storage.example/download?key=a%2Fb&sig=ab%2Bcd%3D",
+      "https://cdn.example/app.zip",
+      "https://github.com.example/app.apk",
+    ) + proxies.map { it + apk }
+    for (source in listOf(website, json) + proxyJson) {
+      for (download in downloads) {
+        val calls = mutableListOf<String>()
+        val info = chain.request { url ->
+          calls += url
+          if (url != source) throw IOException("线路不可用")
+          manifest.replace(apk, download)
+        }
+        assertEquals(download, info.apkUrl)
+        assertEquals(sources.take(sources.indexOf(source) + 1), calls)
+      }
+    }
+  }
+
+  /** JSON 和 API 都可以指向其他 GitHub 仓库，下载沿用命中的代理，不限制仓库和路径。 */
+  @Test
+  fun onlyPrefixesGithubDownloads() = runTest {
+    val download = "https://github.com/other/repo/raw/main/app.Apk?download=1"
+    val asset = "https://github.com/other/repo/releases/download/stable/app.APK"
+    for (proxy in proxies) {
+      val fromJson = chain.request { url ->
+        if (url != proxy + json) throw IOException("线路不可用")
+        manifest.replace(apk, download)
+      }
+      assertEquals(proxy + download, fromJson.apkUrl)
+      for ((original, expected) in listOf(asset to proxy + asset, cdn to cdn)) {
+        val fromApi = chain.request { url ->
+          if (url != proxy + api) throw IOException("线路不可用")
+          release.replace(apk, original)
+        }
+        assertEquals(expected, fromApi.apkUrl)
+      }
+    }
+  }
+
+  /** 清单字段缺失、API 标签无法解析或网关返回 HTML 时继续查询。 */
   @Test
   fun skipsInvalidResponses() = runTest {
-    val replies = listOf(
-      "{}",
-      manifest.replace(apk, "https://other.example/file.apk"),
-      release.replace(apk, "$releases/download/v7.0.0-94/app.Apk"),
-      "<html>502</html>",
-      release,
-    ).iterator()
-    val info = chain.request { replies.next() }
+    val calls = mutableListOf<String>()
+    val info = chain.request { url ->
+      calls += url
+      when (url) {
+        website -> "{}"
+        in proxyJson -> manifest.replace(apk, "")
+        in proxyApi -> release.replace("v7.0.1-95", "v7.0.1")
+        json -> "<html>502</html>"
+        else -> release
+      }
+    }
     assertEquals(apk, info.apkUrl)
-    assertEquals(false, replies.hasNext())
+    assertEquals(sources, calls)
   }
 
   /** 全部失败时向共享检查器传递最后一次错误。 */
