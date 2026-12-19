@@ -19,6 +19,7 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
   const runUrl = `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${context.runId}`;
   const checks = [];
   const entries = [];
+  let hasApkDownload = false;
   if (plan?.android) {
     checks.push(
       ['Android 版本检查', process.env.VERSION_RESULT],
@@ -39,6 +40,8 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
     ]) {
       const matches = artifacts.filter(item => name && item.name === name && !item.expired);
       const url = matches.length === 1 ? `${runUrl}/artifacts/${matches[0].id}` : null;
+      // mapping 和 UI 测试附件可能单独存在，只有正式安装包的链接可用时才引导下载。
+      if (name === process.env.APK_ARTIFACT_NAME && url) hasApkDownload = true;
       entries.push([label, size, name, url]);
     }
   }
@@ -96,9 +99,12 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
       lines.push(`- ${label} ${statusLabels[result] || '状态未知'}`);
     }
     lines.push('', artifactTable(entries));
-    if (plan.android) {
-      lines.push('', '⚠️目前还未正式发版，合入后才正式上传新版本');
-      lines.push('内部群测试请直接下载第一项 .Apk 安装包，注意不应将该包分发到外部群以防止数据统计异常。UI 测试附件和 mapping 为 ZIP。')
+    if (plan.android && eventPr.head.ref === 'develop') {
+      lines.push('', 'Android 正式版将在此 PR 合入 release 后上传。');
+    }
+    if (hasApkDownload) {
+      lines.push('', '⚠️ **安装包仅供内部群测试，请勿外传，以免影响数据统计。**',
+        '请直接下载表中的 ARM64 正式 APK（`.Apk`）。UI 测试附件和 mapping 为 ZIP。');
     }
   } else {
     lines.push('**发版标题或文案检查未通过，请查看 CI 日志。**');
