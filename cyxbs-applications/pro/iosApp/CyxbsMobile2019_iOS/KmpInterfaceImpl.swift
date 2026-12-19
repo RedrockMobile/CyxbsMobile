@@ -208,6 +208,40 @@ class KmpInterfaceImpl: IOSKmpInterface {
         CacheManager.shared.cache(codable: model, in: .schedule(sno: stuNum))
     }
 
+    func supportsCourseLiveActivity() -> Bool {
+        if #available(iOS 16.2, *) { return true }
+        return false
+    }
+
+    func startCourseLiveActivity(
+        courseName: String,
+        classroom: String,
+        startsAtEpochMillis: Int64,
+        endsAtEpochMillis: Int64
+    ) {
+        guard #available(iOS 16.2, *) else { return }
+        Task { @MainActor in
+            if let message = await CourseLiveActivityController.shared.start(
+                courseName: courseName,
+                classroom: classroom,
+                startsAt: Date(timeIntervalSince1970: Double(startsAtEpochMillis) / 1000),
+                endsAt: Date(timeIntervalSince1970: Double(endsAtEpochMillis) / 1000)
+            ) {
+                toast(s: message, isLong: false)
+            }
+        }
+    }
+
+    func endCourseLiveActivities(showFeedback: Bool) {
+        guard #available(iOS 16.2, *) else { return }
+        Task { @MainActor in
+            let ended = await CourseLiveActivityController.shared.endAll()
+            if showFeedback {
+                toast(s: ended ? "课程实时活动已结束" : "当前没有课程实时活动", isLong: false)
+            }
+        }
+    }
+
     // 找最顶层可 push 的 UINavigationController：key window → rootVC → 解 presentedVC →
     // 解 NavigationController。CMP 主页 rootVC 被 CustomNavigationController 包了一层
     // （见 AppDelegate.setupWindow），所以根上就能拿到 nav。

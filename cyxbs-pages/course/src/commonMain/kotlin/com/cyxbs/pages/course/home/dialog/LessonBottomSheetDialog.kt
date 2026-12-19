@@ -41,7 +41,11 @@ import org.jetbrains.compose.resources.painterResource
  * @date 2025/3/29
  */
 @Composable
-fun LessonBottomSheetDialog(lesson: LessonByWeeks, enableShowLinkIcon: Boolean) {
+fun LessonBottomSheetDialog(
+  lesson: LessonByWeeks,
+  enableShowLinkIcon: Boolean,
+  liveActivityWeek: Int? = null,
+) {
   SelectionContainer {
     Column(
       modifier = Modifier.fillMaxSize().padding(top = 16.dp, start = 16.dp, end = 16.dp)
@@ -51,6 +55,9 @@ fun LessonBottomSheetDialog(lesson: LessonByWeeks, enableShowLinkIcon: Boolean) 
       TwoTextLine("周期", lesson.rawWeek)
       TwoTextLine("时间", "${lesson.dayOfWeek.toChinese()} ${lesson.beginTime}-${lesson.finalTime}")
       TwoTextLine("课程类型", lesson.type)
+      if (liveActivityWeek != null) {
+        CourseLiveActivityActions(lesson = lesson, week = liveActivityWeek)
+      }
     }
   }
 }

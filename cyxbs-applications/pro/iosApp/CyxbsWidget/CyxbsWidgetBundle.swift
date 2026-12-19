@@ -9,10 +9,29 @@
 import WidgetKit
 import SwiftUI
 
-/// 仅注册仍在使用的课表组件；沿用原 kind，让桌面已有组件继续由新布局更新。
+/// 按系统版本分派到两个固定的 WidgetBundle，旧系统维持原有 kind。
 @main
-struct CyxbsWidgetBundle: WidgetBundle {
+struct CyxbsWidgetBundle {
+    @MainActor
+    static func main() {
+        if #available(iOS 16.2, *) {
+            CourseActivityWidgetBundle.main()
+        } else {
+            ScheduleOnlyWidgetBundle.main()
+        }
+    }
+}
+
+@available(iOS 16.2, *)
+private struct CourseActivityWidgetBundle: WidgetBundle {
     @WidgetBundleBuilder
+    var body: some Widget {
+        ScheduleWidget()
+        CourseLiveActivityWidget()
+    }
+}
+
+private struct ScheduleOnlyWidgetBundle: WidgetBundle {
     var body: some Widget {
         ScheduleWidget()
     }

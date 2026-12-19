@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A92100000000000000000004 /* CourseLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92100000000000000000001 /* CourseLiveActivityAttributes.swift */; };
+		A92100000000000000000005 /* CourseLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92100000000000000000001 /* CourseLiveActivityAttributes.swift */; };
+		A92100000000000000000006 /* CourseLiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92100000000000000000002 /* CourseLiveActivityController.swift */; };
+		A92100000000000000000007 /* CourseLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92100000000000000000003 /* CourseLiveActivityWidget.swift */; };
 		1451EA53282A09B800A5BB55 /* UserPublishModel.m in Sources */ = {isa = PBXBuildFile; fileRef = 1451EA52282A09B800A5BB55 /* UserPublishModel.m */; };
 		1451EA58282BAF0C00A5BB55 /* MessageDetailTitleView.m in Sources */ = {isa = PBXBuildFile; fileRef = 1451EA57282BAF0C00A5BB55 /* MessageDetailTitleView.m */; };
 		145AF3E5281BDA0000AABC53 /* NSString+UILabel.m in Sources */ = {isa = PBXBuildFile; fileRef = 145AF3E3281BDA0000AABC53 /* NSString+UILabel.m */; };
@@ -549,6 +553,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A92100000000000000000001 /* CourseLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseLiveActivityAttributes.swift; sourceTree = "<group>"; };
+		A92100000000000000000002 /* CourseLiveActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseLiveActivityController.swift; sourceTree = "<group>"; };
+		A92100000000000000000003 /* CourseLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseLiveActivityWidget.swift; sourceTree = "<group>"; };
 		1451EA51282A09B800A5BB55 /* UserPublishModel.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = UserPublishModel.h; sourceTree = "<group>"; };
 		1451EA52282A09B800A5BB55 /* UserPublishModel.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = UserPublishModel.m; sourceTree = "<group>"; };
 		1451EA56282BAF0C00A5BB55 /* MessageDetailTitleView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MessageDetailTitleView.h; sourceTree = "<group>"; };
@@ -1510,6 +1517,7 @@
 				1476CA392AFCD21700635848 /* Assets.xcassets */,
 				1476CA3B2AFCD21700635848 /* CyxbsWidget.intentdefinition */,
 				1476CA332AFCD21600635848 /* CyxbsWidgetBundle.swift */,
+				A92100000000000000000003 /* CourseLiveActivityWidget.swift */,
 				1476CA342AFCD21600635848 /* CyxbsWidgetKind.swift */,
 				1476CA3A2AFCD21700635848 /* ScheduleProvider.swift */,
 				1476CA3F2AFCD21700635848 /* ScheduleSystemLarge */,
@@ -2364,6 +2372,7 @@
 				14FFFBDC2AF8C0F3005A7EBD /* MarkDownViewController.swift */,
 				B06965DC2AFE0A0A0096D1A8 /* WebAllowController.swift */,
 				B0275A022AFE4F9E007E3D02 /* SwiftToOC.swift */,
+				A92100000000000000000001 /* CourseLiveActivityAttributes.swift */,
 				14FFFBDD2AF8C0F3005A7EBD /* PlaceholderCollectionViewCell.swift */,
 				14FFFBDE2AF8C0F3005A7EBD /* UserModel.swift */,
 				1476CA6D2AFCD3FD00635848 /* UserModelEX.swift */,
@@ -2934,6 +2943,7 @@
 				14F6F4CE2AFB8171007C7CA6 /* AppDelegate.swift */,
 				E7A100000000000000000002 /* SceneDelegate.swift */,
 				E700D9635952CDA117A0EDEC /* KmpInterfaceImpl.swift */,
+				A92100000000000000000002 /* CourseLiveActivityController.swift */,
 				14F6F5002AFB8CDA007C7CA6 /* Curriculum */,
 				14F6F5352AFB8CDA007C7CA6 /* Login */,
 				18CDF4D4257F91BC006E8E5C /* Discover */,
@@ -5556,6 +5566,8 @@
 				1476CA4F2AFCD21700635848 /* ScheduleWidget.swift in Sources */,
 				1476CA4C2AFCD21700635848 /* CyxbsWidget.intentdefinition in Sources */,
 				1476CA442AFCD21700635848 /* CyxbsWidgetBundle.swift in Sources */,
+				A92100000000000000000005 /* CourseLiveActivityAttributes.swift in Sources */,
+				A92100000000000000000007 /* CourseLiveActivityWidget.swift in Sources */,
 				1476CA452AFCD21700635848 /* CyxbsWidgetKind.swift in Sources */,
 				1476CA522AFCD21700635848 /* ScheduleSystemLarge.swift in Sources */,
 				1476CA4E2AFCD21700635848 /* ScheduleWidgetEntryView.swift in Sources */,
@@ -6024,6 +6036,8 @@
 				B047BF8D2AB34EF700616A5B /* ReduceAFSecurityPolicy.m in Sources */,
 				738C15CA26E2176700E24F8C /* ImgViewCollectionViewCell.m in Sources */,
 				E700DA83D883A1453118CA83 /* KmpInterfaceImpl.swift in Sources */,
+				A92100000000000000000004 /* CourseLiveActivityAttributes.swift in Sources */,
+				A92100000000000000000006 /* CourseLiveActivityController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

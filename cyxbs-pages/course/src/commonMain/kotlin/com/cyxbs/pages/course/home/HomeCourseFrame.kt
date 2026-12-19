@@ -24,7 +24,7 @@ import com.cyxbs.pages.course.frame.header.MobileHomeCourseHeader
 import com.cyxbs.pages.course.frame.header.MobileHomeCourseOuterHeaderState
 import com.cyxbs.pages.course.home.bottomsheet.MobileHomeBottomSheet
 import com.cyxbs.pages.course.home.item.MobileCourseCreateItemFactory
-import com.cyxbs.pages.course.home.item.MobileCourseLessonItemFactory
+import com.cyxbs.pages.course.home.item.MobileOwnCourseLessonItemFactory
 import com.cyxbs.pages.course.home.item.MobileCourseLinkLessonItemFactory
 import com.cyxbs.pages.course.home.item.MobileScheduleItemFactory
 import com.cyxbs.pages.course.view.AbstractCourseFrame
@@ -103,7 +103,7 @@ class HomeCourseFrame private constructor() : AbstractCourseFrame(), IMobileHome
         platformItemFactory = MobileCourseCreateItemFactory
       ), // 长按创建事务
       SelfLessonPageDecoration(
-        platformItemFactory = MobileCourseLessonItemFactory,
+        platformItemFactory = MobileOwnCourseLessonItemFactory,
       ), // 自己的课程
       ScheduleTodoTimedPageDecoration(
         platformItemFactory = MobileScheduleItemFactory,

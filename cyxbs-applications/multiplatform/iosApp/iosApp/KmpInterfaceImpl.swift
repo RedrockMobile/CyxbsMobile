@@ -72,6 +72,13 @@ class KmpInterfaceImpl: IOSKmpInterface {
     func onLessonUpdated(stuNum: String, nowWeek: Int32, stuLessonBeanJson: String) {
     }
 
+    // 纯 CMP 测试壳未嵌入正式课表 Widget 扩展。
+    func supportsCourseLiveActivity() -> Bool { false }
+
+    func startCourseLiveActivity(courseName: String, classroom: String, startsAtEpochMillis: Int64, endsAtEpochMillis: Int64) {}
+
+    func endCourseLiveActivities(showFeedback: Bool) {}
+
     func onLoginSuccess(stuNum: String) {
     }
 

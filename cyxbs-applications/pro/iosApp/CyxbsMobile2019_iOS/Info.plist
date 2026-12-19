@@ -81,6 +81,8 @@
 		<string>Impact.ttf</string>
 		<string>Bahnschrift.ttf</string>
 	</array>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

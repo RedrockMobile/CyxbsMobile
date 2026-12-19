@@ -20,4 +20,18 @@ interface CourseIosPlatform {
    *  Swift 端可按需解析为旧 `ScheduleModel` / `CurriculumModel` 等用于 Widget 渲染
    */
   fun onLessonUpdated(stuNum: String, nowWeek: Int, stuLessonBeanJson: String)
+
+  /** 只有支持 ActivityKit 的正式 iOS 宿主才暴露入口。 */
+  fun supportsCourseLiveActivity(): Boolean
+
+  /** 用户在自己的课表详情中主动开始，只传递当前课程的显示字段与确切时间。 */
+  fun startCourseLiveActivity(
+    courseName: String,
+    classroom: String,
+    startsAtEpochMillis: Long,
+    endsAtEpochMillis: Long,
+  )
+
+  /** 手动停止会显示结果，账号切换的清理不打扰用户。 */
+  fun endCourseLiveActivities(showFeedback: Boolean)
 }

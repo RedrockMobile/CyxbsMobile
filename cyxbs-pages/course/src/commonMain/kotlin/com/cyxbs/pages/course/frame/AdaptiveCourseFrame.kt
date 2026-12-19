@@ -20,6 +20,7 @@ import com.cyxbs.components.config.compose.theme.LocalAppColors
 import com.cyxbs.components.config.service.impl
 import com.cyxbs.pages.course.home.item.MobileCourseCreateItemFactory
 import com.cyxbs.pages.course.home.item.MobileCourseLessonItemFactory
+import com.cyxbs.pages.course.home.item.MobileOwnCourseLessonItemFactory
 import com.cyxbs.pages.course.home.item.MobileCourseLinkLessonItemFactory
 import com.cyxbs.pages.course.home.item.MobileScheduleItemFactory
 import com.cyxbs.pages.course.view.AbstractCourseFrame
@@ -113,7 +114,7 @@ class AdaptiveCourseFrame private constructor(
           platformItemFactory = MobileCourseCreateItemFactory
         ), // 长按创建事务
         SelfLessonPageDecoration(
-          platformItemFactory = MobileCourseLessonItemFactory,
+          platformItemFactory = MobileOwnCourseLessonItemFactory,
         ), // 自己的课程
         ScheduleTodoTimedPageDecoration(
           platformItemFactory = MobileScheduleItemFactory,

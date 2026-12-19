@@ -36,6 +36,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         )
     }
 
+    /// 系统把过时的实时活动标记为 stale，但不会保证后台准时移除。
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        guard #available(iOS 16.2, *) else { return }
+        Task { @MainActor in
+            await CourseLiveActivityController.shared.removeExpired()
+        }
+    }
+
     /// UIKit 向已连接的 Scene 递送 URL 时调用，和冷启动共用同一条 CMP 导航入口。
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         composeScene.openExternalAppUrls(contexts: URLContexts)

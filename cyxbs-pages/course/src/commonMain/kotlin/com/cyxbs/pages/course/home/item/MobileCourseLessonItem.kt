@@ -2,6 +2,7 @@ package com.cyxbs.pages.course.home.item
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -10,6 +11,7 @@ import com.cyxbs.components.config.time.toMinuteTimeDate
 import com.cyxbs.pages.course.frame.header.CourseBottomSheetHeaderExtension
 import com.cyxbs.pages.course.frame.header.CourseItemBottomSheetHeader
 import com.cyxbs.pages.course.home.dialog.LessonBottomSheetDialog
+import com.cyxbs.pages.course.view.AbstractCourseFrame
 import com.cyxbs.pages.course.view.item.CourseItemState
 import com.cyxbs.pages.course.view.dialog.CourseBottomSheetScope
 import com.cyxbs.pages.course.view.item.extension.CourseItemBottomSheetDialogExtension
@@ -33,16 +35,24 @@ import kotlin.time.Duration.Companion.seconds
  */
 object MobileCourseLessonItemFactory : PlatformCourseLessonItemFactory {
   override fun create(item: CourseLessonItem): PlatformCourseLessonItem {
-    return MobileCourseLessonItem(item)
+    return MobileCourseLessonItem(item, isOwnCourse = false)
+  }
+}
+
+/** 仅在本人课表提供公开到灵动岛的入口，查课表与关联人课程保持原样。 */
+internal object MobileOwnCourseLessonItemFactory : PlatformCourseLessonItemFactory {
+  override fun create(item: CourseLessonItem): PlatformCourseLessonItem {
+    return MobileCourseLessonItem(item, isOwnCourse = true)
   }
 }
 
 private class MobileCourseLessonItem(
-  val item: CourseLessonItem
+  val item: CourseLessonItem,
+  isOwnCourse: Boolean,
 ) : PlatformCourseLessonItem {
 
   init {
-    item.extensions.add(MobileCourseBottomSheetExtension(item))
+    item.extensions.add(MobileCourseBottomSheetExtension(item, isOwnCourse))
   }
 
   @Composable
@@ -59,7 +69,8 @@ private class MobileCourseLessonItem(
 
 
 private class MobileCourseBottomSheetExtension(
-  val itemKeyImpl: CourseLessonItem
+  val itemKeyImpl: CourseLessonItem,
+  val isOwnCourse: Boolean,
 ) : CourseBottomSheetHeaderExtension, CourseItemBottomSheetDialogExtension {
 
   override val itemState: CourseItemState
@@ -67,7 +78,13 @@ private class MobileCourseBottomSheetExtension(
 
   @Composable
   override fun CourseBottomSheetDialogContent(scope: CourseBottomSheetScope) {
-    LessonBottomSheetDialog(itemKeyImpl.lesson, false)
+    val liveActivityWeek = if (isOwnCourse) {
+      val page = itemKeyImpl.whatTime.now.collectAsState().value.page
+      AbstractCourseFrame.current.getWeekNumByPage(page)
+    } else {
+      null
+    }
+    LessonBottomSheetDialog(itemKeyImpl.lesson, false, liveActivityWeek)
   }
 
   @Composable

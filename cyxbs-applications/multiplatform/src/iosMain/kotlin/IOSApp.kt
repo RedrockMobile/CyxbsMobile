@@ -74,7 +74,13 @@ fun doInitApp(impl: IOSKmpInterface) {
   // 账户切换后监听新 session；同一 session 内的 token 刷新也同步到 iOS 原生侧。
   val accountService = IAccountService::class.impl()
   appCoroutineScope.launch(Dispatchers.Main) {
+    var firstSession = true
     accountService.session.collectLatest { session ->
+      // 同一 session 内的 token 刷新不清理；登出或身份变化不保留上一位用户的课表卡片。
+      if (!firstSession || session.state !is AccountState.Login) {
+        impl.endCourseLiveActivities(showFeedback = false)
+      }
+      firstSession = false
       (session.tokenState?.tokenFlow ?: flowOf(null)).collect { token ->
         impl.setToken(token?.token ?: "")
       }
@@ -266,6 +272,17 @@ interface IOSKmpInterface {
    */
   fun onLessonUpdated(stuNum: String, nowWeek: Int, stuLessonBeanJson: String)
 
+  fun supportsCourseLiveActivity(): Boolean
+
+  fun startCourseLiveActivity(
+    courseName: String,
+    classroom: String,
+    startsAtEpochMillis: Long,
+    endsAtEpochMillis: Long,
+  )
+
+  fun endCourseLiveActivities(showFeedback: Boolean)
+
   /**
    * 登录成功后同步 iOS 原生数据。
    * Swift 端执行：获取用户信息、更新 Person 模型、检查邮箱绑定、记录登录时间。
@@ -374,6 +391,21 @@ internal object IOSKmpInterfaceLink :
 
   override fun onLessonUpdated(stuNum: String, nowWeek: Int, stuLessonBeanJson: String) {
     impl.onLessonUpdated(stuNum, nowWeek, stuLessonBeanJson)
+  }
+
+  override fun supportsCourseLiveActivity(): Boolean = impl.supportsCourseLiveActivity()
+
+  override fun startCourseLiveActivity(
+    courseName: String,
+    classroom: String,
+    startsAtEpochMillis: Long,
+    endsAtEpochMillis: Long,
+  ) {
+    impl.startCourseLiveActivity(courseName, classroom, startsAtEpochMillis, endsAtEpochMillis)
+  }
+
+  override fun endCourseLiveActivities(showFeedback: Boolean) {
+    impl.endCourseLiveActivities(showFeedback)
   }
 
   override fun jumpForgotPassword(stuNum: String) {

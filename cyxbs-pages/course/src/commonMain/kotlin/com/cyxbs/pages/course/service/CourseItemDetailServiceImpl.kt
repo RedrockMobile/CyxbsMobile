@@ -129,7 +129,7 @@ object CourseItemDetailServiceImpl : ICourseItemDetailService {
         .filter { request.week in it.week }
         .forEach { lesson ->
           val id = lesson.courseItemDetailId(isLinked = false)
-          put(id, LessonDetailContent(id, lesson, isLinked = false))
+          put(id, LessonDetailContent(id, lesson, isLinked = false, liveActivityWeek = request.week))
         }
       linkedLessons.asSequence()
         .filter { request.week in it.week }
@@ -161,11 +161,16 @@ object CourseItemDetailServiceImpl : ICourseItemDetailService {
     override val contentKey: String,
     val lesson: LessonByWeeks,
     val isLinked: Boolean,
+    val liveActivityWeek: Int? = null,
   ) : CourseBottomSheetContent {
 
     @Composable
     override fun CourseBottomSheetDialogContent(scope: CourseBottomSheetScope) {
-      LessonBottomSheetDialog(lesson = lesson, enableShowLinkIcon = isLinked)
+      LessonBottomSheetDialog(
+        lesson = lesson,
+        enableShowLinkIcon = isLinked,
+        liveActivityWeek = liveActivityWeek,
+      )
     }
   }
 
