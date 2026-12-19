@@ -1,11 +1,13 @@
 package com.cyxbs.components.utils.network.plugin
 
 import com.cyxbs.components.init.appCoroutineScope
+import com.cyxbs.components.utils.network.ApiWrapper
 import com.cyxbs.components.utils.network.BASE_NORMAL_BACKUP_GET
 import com.cyxbs.components.utils.network.END_POINT_REDROCK_PROD
 import com.cyxbs.components.utils.network.HttpClientNoToken
 import com.cyxbs.components.utils.network.getBaseUrl
 import com.cyxbs.components.utils.network.shouldTryBackup
+import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.api.ClientPlugin
 import io.ktor.client.plugins.api.Send
@@ -26,12 +28,13 @@ import kotlin.concurrent.Volatile
 /**
  * # 🚨 正式服备用地址下发指南（Android / iOS）👇
  *
- * **配置接口**　`GET https://be-prod.redrock.team/cloud-manager/check`（无需登录）
+ * **预留配置接口**　`GET https://be-prod.redrock.team/cloud-manager/check`（无需登录，外网部署待确认）
  * **后端响应**　HTTP 200，`Content-Type: application/json`
  * ```json
- * {"base_url":"https://backup.example.com"}
+ * {"status":200,"info":"success","data":{"base_url":"backup.example.com"}}
  * ```
- * 将示例地址换成实际地址，`base_url` 放在最外层，不套 `data`。
+ * 运维需将 `data.base_url` 指向可用的备用站。当前主站是 `be-prod.redrock.team`，
+ * 下发主站本身不会切换。要覆盖主站 DNS 故障，配置入口也要使用独立域名。
  *
  * **`base_url` 常见写法**
  * - 纯域名或带协议  `backup.example.com`、`https://backup.example.com`
@@ -43,10 +46,10 @@ import kotlin.concurrent.Volatile
  * - **启用**　主站 DNS 解析或建连失败 1 次即查配置，HTTP 502 不触发。
  *   Android 默认连接超时 5 秒，iOS 不支持单独设置连接超时。两端请求总超时默认 15 秒。
  *   Ktor 向备用站重试 1 次，返回 2xx 后，Ktor 和原生共用该地址直到进程退出。
- * - **停用**　主站恢复后，同一接口返回 `{"base_url":null}` 停止新切换，已切换的进程重启后回主站。
+ * - **停用**　下发主站地址即可停止新切换，已切换的进程重启后回主站。客户端只读配置，不调用 /switch。
  */
 private val sharedBackupState = BackupState(appCoroutineScope) {
-  HttpClientNoToken.get(BASE_NORMAL_BACKUP_GET).body<BackupUrlStatus>().baseUrl
+  HttpClientNoToken.loadBackupAddress()
 }
 
 internal val BackupPlugin = createBackupPlugin(sharedBackupState)
@@ -57,9 +60,15 @@ internal val BackupPlugin = createBackupPlugin(sharedBackupState)
  */
 fun nativeBackupUrl(originalUrl: String): String? = sharedBackupState.nativeBackupUrl(originalUrl)
 
-/** 未启用应急服务时，后端可省略 base_url 或返回 null。 */
+/** cloud-manager 的 data 内容，未配置地址时不重试。 */
 @Serializable
-private data class BackupUrlStatus(@SerialName("base_url") val baseUrl: String? = null)
+private data class BackupConfig(@SerialName("base_url") val baseUrl: String? = null)
+
+/** 用无登录态客户端读取 /check 的 data.base_url，仅接受业务状态 200，网络与解析错误由 [BackupState] 处理。 */
+internal suspend fun HttpClient.loadBackupAddress(): String? {
+  val response = get(BASE_NORMAL_BACKUP_GET).body<ApiWrapper<BackupConfig>>()
+  return response.takeIf { it.status == 200 }?.rawData?.baseUrl
+}
 
 /**
  * 只在正式服务解析域名或建立连接失败时尝试备用地址。登录和业务客户端共用 [state]，
@@ -163,7 +172,7 @@ private fun Url.withPath(original: Url): String =
  *
  * @param value 后端返回的地址字符串。解析前会去掉首尾空白，地址内部不能包含空白或反斜杠。
  * @return 解析成功时返回 [Url]。未下发、空白、缺少主机、主机为 `localhost` 或 `null`、
- * 包含用户凭据、查询参数或片段，以及 Ktor 解析失败时均返回 `null`，
+ * 包含用户凭据、查询参数或片段，指向当前主站本身或 Ktor 解析失败时均返回 `null`，
  * 调用方保留原请求的连接异常。本函数不检查服务能否访问。
  */
 internal fun parseBackupAddress(value: String?): Url? {
@@ -180,5 +189,11 @@ internal fun parseBackupAddress(value: String?): Url? {
   ) return null
   val url = runCatching { Url("https://$address") }.getOrNull() ?: return null
   if (url.host.equals("localhost", true) || url.host.equals("null", true)) return null
+  // 下发主站根地址表示无需切换，同域的其他端口或路径前缀仍可作为备用入口。
+  val host = url.host.trimEnd('.')
+  val production = Url(END_POINT_REDROCK_PROD)
+  if (host.equals(production.host, ignoreCase = true) && url.port == production.port &&
+    url.encodedPath.trimEnd('/').isEmpty()
+  ) return null
   return url
 }
