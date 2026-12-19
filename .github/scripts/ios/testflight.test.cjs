@@ -8,6 +8,7 @@ const { join } = require('node:path');
 const { main, uploadPlan } = require('./testflight.cjs');
 const { releaseCandidate, waitForDailyRun } = require('./release_candidate.cjs');
 const { archiveVersion } = require('./xcode_cloud_candidate.cjs');
+const { downloadArchive } = require('./download_archive.cjs');
 const { archiveFix } = require('./fix.cjs');
 const { resubmitFix } = require('./publish.cjs');
 
@@ -149,7 +150,7 @@ function fixture(t, pull, audience = 'APP_STORE_ELIGIBLE') {
           number: 77, sourceCommit: { commitSha: state.sha }, executionProgress: 'COMPLETE', completionStatus: 'SUCCEEDED',
         } } });
       case '/v1/ciBuildRuns/cloud/actions':
-        return Response.json({ data: [{ attributes: { actionType: 'ARCHIVE', completionStatus: 'SUCCEEDED' } }] });
+        return Response.json({ data: [{ id: 'archive-action', attributes: { actionType: 'ARCHIVE', completionStatus: 'SUCCEEDED' } }] });
       case '/v1/ciBuildRuns/cloud/builds':
         assert.equal(searchParams.get('filter[app]'), 'app');
         return Response.json({
@@ -195,12 +196,35 @@ function fixture(t, pull, audience = 'APP_STORE_ELIGIBLE') {
   return state;
 }
 
-// 模拟 GitHub 在两个独立任务间只传递已核对的 Build ID。
+test('只下载本次归档动作的原始归档，下载时不向存储服务转发 Apple 凭据', async t => {
+  fixture(t, pr('feature', 'develop', true));
+  const output = join(process.env.RUNNER_TEMP, 'ios.archive');
+  const archive = { attributes: { fileType: 'ARCHIVE', downloadUrl: 'https://storage.example/archive' } };
+  const data = [{ attributes: { fileType: 'ARCHIVE_EXPORT' } }];
+  // 用同一个动作模拟只有导出包、正常和结果不唯一三种情况。
+  t.mock.method(global, 'fetch', async (url, options) => {
+    if (String(url) === archive.attributes.downloadUrl) {
+      assert.equal(options.headers, undefined);
+      return new Response('xcarchive');
+    }
+    checkToken(options.headers.Authorization);
+    assert.equal(url.pathname, '/v1/ciBuildActions/archive-action/artifacts');
+    return Response.json({ data });
+  });
+  await assert.rejects(downloadArchive('archive-action', output), /唯一/);
+  data.push(archive);
+  await downloadArchive('archive-action', output);
+  assert.equal(readFileSync(output, 'utf8'), 'xcarchive');
+  data.push(archive);
+  await assert.rejects(downloadArchive('archive-action', output), /唯一/);
+});
+
+// 外测只接收 Build ID，符号上传只接收同一次归档动作的 ID。
 async function archiveForTesting() {
   await main('archive');
   const output = readFileSync(process.env.GITHUB_OUTPUT, 'utf8').trim();
-  assert.equal(output, 'build_id=build');
-  process.env.TESTFLIGHT_BUILD_ID = output.split('=')[1];
+  assert.equal(output, 'archive_action_id=archive-action\nbuild_id=build');
+  process.env.TESTFLIGHT_BUILD_ID = output.split('build_id=')[1];
 }
 
 // 只发起外测，不发送商店审核请求，也不创建新的邀请链接。
@@ -396,7 +420,8 @@ test('仅为原被拒版本从固定标签归档修复包，不写入 develop �
   await archiveFix(fix);
   assert.deepEqual(state.writes, ['/v1/ciBuildRuns']);
   const output = readFileSync(process.env.GITHUB_OUTPUT, 'utf8');
-  assert.equal(JSON.parse(output.slice('candidate='.length)).sourceSha, fix.sha);
+  assert.ok(output.startsWith('archive_action_id=archive-action\ncandidate='));
+  assert.equal(JSON.parse(output.split('candidate=')[1]).sourceSha, fix.sha);
   assert.equal(existsSync(state.daily), false);
 });
 

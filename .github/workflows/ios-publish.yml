@@ -93,6 +93,7 @@ jobs:
     environment: github-ios-distribution
     outputs:
       candidate: ${{ steps.archive.outputs.candidate }}
+      archive_action_id: ${{ steps.archive.outputs.archive_action_id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -106,6 +107,13 @@ jobs:
           XCODE_CLOUD_WORKFLOW_ID: ${{ vars.CYXBS_XCODE_CLOUD_WORKFLOW_ID }}
           IOS_FIX: ${{ needs.pin_fix.outputs.fix }}
         run: node .github/scripts/ios/fix.cjs
+
+  # 只有拒审修复会在合入 release 后重新归档，上传与重新提审互不等待。
+  bugly:
+    needs: archive_fix
+    uses: ./.github/workflows/ios-symbols.yml
+    with:
+      archive_action_id: ${{ needs.archive_fix.outputs.archive_action_id }}
 
   publish:
     needs: [pin_fix, archive_fix]

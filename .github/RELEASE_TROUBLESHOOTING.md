@@ -88,6 +88,7 @@ flowchart TD
 | Android 候选产物缺失或不匹配 | 比对原 PR、合并提交、候选工作流与附件保留状态。禁止换用其他 APK |
 | 官网或 GitHub Release 发布失败 | 核对原提交、版本、文案、标签和文件校验值。修复后重跑原合并提交的 [Android Release Publish](workflows/android-publish.yml)。不要覆盖同名 Release 或用同一构建号另开 PR |
 | Bugly mapping 补传失败 | 已发布的版本不受影响。核对密钥和日志，必要时从 GitHub Release 下载对应 mapping 手动补传 |
+| iOS Bugly 符号上传失败 | 外测和提审不受影响。核对 [GitHub 环境配置](CI.md#ios-发布配置)，单独重跑 `bugly`。手动补传时取同一次 Xcode Cloud 归档的 `dSYMs/*.app.dSYM`，相同版本重新打包的符号不能混用 |
 
 ## 同步到 develop 失败
 

@@ -47,6 +47,7 @@ Xcode Cloud 的工作流保存在 Apple 服务端；仓库里的 shell 脚本不
 - App 和 Widget 均启用自动签名，使用上面的 Team ID 和 App Group。将产品 Settings 的 **Next Build Number** 设置为高于已有构建号的值，后续由 Cloud 递增。
 - Xcode 构建时从当前提交的 [gradle.properties](../../../gradle.properties) 读取 `cyxbs.versionName`，将去掉后缀的版本号写入 App 和 Widget 的构建目录。只改版本时直接重新构建即可。拒审补发沿用修复标签里的版本。
 - 不要设置 `OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED=YES`，否则会跳过 Kotlin 编译。请保留发布归档及 dSYM，供崩溃符号化使用。
+- GitHub 在日常归档和拒审补发后按 Cloud 归档动作 ID 下载产物，向 Bugly 上传主应用 dSYM。常规提审复用日常包。App Key 只放在 [GitHub 发布环境](../../../.github/CI.md#ios-发布配置)，无需写入 Xcode Cloud 或客户端。
 
 ## 本地验证
 

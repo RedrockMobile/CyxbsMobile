@@ -20,6 +20,7 @@ flowchart LR
 | --- | --- | --- |
 | [main.yml](workflows/main.yml) | 向 `develop` 或 `alpha/*` 发起 PR、追加提交、重新打开 PR，或手动运行 | 生成下载包，汇总双端测试结果 |
 | [ios-daily.yml](workflows/ios-daily.yml) | 本仓库日常 PR 合入 `develop`（跳过 `sync/ios-fix/*` 同步） | 触发 Xcode Cloud 归档，申请 TestFlight 外部测试 |
+| [ios-symbols.yml](workflows/ios-symbols.yml) | 日常归档或拒审修复归档成功后 | 从同一次 Cloud 归档提取主应用 dSYM，核对 UUID 后上传到 Bugly |
 | [android-test.yml](workflows/android-test.yml) | 由日常或发版工作流调用 | 在 Android 模拟器上检查线上更新和课表 |
 | [ios-test.yml](workflows/ios-test.yml) | 由日常或发版工作流调用 | 在 iPhone 模拟器上检查登录和课表 |
 | [release-candidate.yml](workflows/release-candidate.yml) | 向 `release` 发起 PR、追加提交、重新打开、编辑 PR 或将草稿标为就绪 | 校验文案，按需生成 Android 包、核对 iOS 日常包 |
@@ -47,6 +48,7 @@ flowchart TD
     UPLOAD --> RESULT["pr_checks 汇总下载包和双端测试"]
     RESULT -->|通过且合入 develop| CLOUD["Xcode Cloud 真机归档、签名、上传"]
     CLOUD --> BUILD["核对上传结果并保留 Build 记录"]
+    BUILD --> SYMBOLS["GitHub 上传 dSYM 到 Bugly"]
     BUILD --> LATEST{"仍是 develop 最新提交？"}
     LATEST -->|否| STOP["跳过旧包外测"]
     LATEST -->|是| TF["分配给外测组，按 Apple 状态申请审核"]
@@ -101,6 +103,7 @@ flowchart TD
     I -->|含 iOS| BUILD["核对并复用 TestFlight 的 Build ID"]
     BUILD --> REVIEW["写入更新文案并提交 Apple 审核"]
     FIX["ios-fix 合入 release"] --> ARCHIVE["Cloud 按修复标签归档"] --> REVIEW
+    ARCHIVE --> DSYM["GitHub 上传修复包 dSYM 到 Bugly"]
     FIX --> SYNC["同步 release 合并提交到 develop"]
     I -->|仅 iOS| SYNC
     SYNC -->|冲突| MANUAL["从 release 合并提交创建独立同步分支，提醒作者和合并人处理冲突"]
@@ -246,6 +249,8 @@ python3 .github/mock-test/run.py ios --action test-without-building \
 | --- | --- | --- |
 | Secret | `ASC_KEY_ID` | 个人 API 密钥的 Key ID |
 | Secret | `ASC_PRIVATE_KEY` | 含首尾行的完整 `.p8` 内容，禁止提交或缓存 |
+| Secret | `BUGLY_IOS_APP_KEY` | Bugly 的 iOS 产品 App Key，仅上传 dSYM 时使用。轮换时更新此 Secret，无需重新打包 |
+| Variable | `BUGLY_IOS_APP_ID` | Bugly 的 iOS 产品 App ID，须与正式应用初始化时使用的 ID 一致 |
 | Variable | `CYXBS_XCODE_CLOUD_WORKFLOW_ID` | 手动归档工作流 ID |
 | Variable | `CYXBS_TESTFLIGHT_BETA_GROUP_ID` | TestFlight 外部测试组 ID |
 

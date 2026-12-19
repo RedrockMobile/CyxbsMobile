@@ -110,6 +110,8 @@ async function waitForBuild(runId, expectedSha) {
       }
       const message = `${label} 的 iOS 真机归档已通过。`;
       console.log(message);
+      // 日常外测和拒审补发都用这个动作的归档取符号，避免相同版本的其他构建混入。
+      appendFileSync(required('GITHUB_OUTPUT'), `archive_action_id=${actions[0].id}\n`);
       appendFileSync(required('GITHUB_STEP_SUMMARY'),
         `## iOS 真机归档通过\n\n${message}\n\n提交 \`${expectedSha}\` · [App Store Connect](https://appstoreconnect.apple.com/apps)\n`);
       return;

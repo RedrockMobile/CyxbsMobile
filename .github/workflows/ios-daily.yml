@@ -22,6 +22,7 @@ jobs:
     environment: github-ios-distribution
     outputs:
       build_id: ${{ steps.archive.outputs.build_id }}
+      archive_action_id: ${{ steps.archive.outputs.archive_action_id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,6 +60,14 @@ jobs:
           path: ${{ runner.temp }}/daily-build.json
           if-no-files-found: error
           overwrite: true
+
+  # 上传符号与外测并行，普通发版复用同一包，无需再次上传。
+  bugly:
+    needs: archive
+    if: needs.archive.outputs.build_id != ''
+    uses: ./.github/workflows/ios-symbols.yml
+    with:
+      archive_action_id: ${{ needs.archive.outputs.archive_action_id }}
 
   # 外测失败可单独重跑。正式发版只等 archive，不依赖测试组配置和外测审核。
   distribute:

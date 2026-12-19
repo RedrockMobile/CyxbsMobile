@@ -1,0 +1,56 @@
+name: iOS Bugly Symbols
+
+on:
+  workflow_call:
+    inputs:
+      archive_action_id:
+        description: 已通过核验的 Xcode Cloud Archive 动作 ID
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    # 只在受保护分支合入后取密钥。符号上传失败时保留警告，外测和提审独立运行。
+    if: github.event.pull_request.merged && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/release')
+    environment: github-ios-distribution
+    runs-on: macos-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - name: 检查 iOS Bugly 配置
+        id: config
+        env:
+          CONFIGURED: ${{ secrets.BUGLY_IOS_APP_KEY != '' && vars.BUGLY_IOS_APP_ID != '' }}
+        run: |
+          if [ "$CONFIGURED" != true ]; then
+            echo "::warning::缺少 BUGLY_IOS_APP_ID 或 BUGLY_IOS_APP_KEY，跳过 iOS 符号上传。"
+          fi
+          echo "ready=$CONFIGURED" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        if: steps.config.outputs.ready == 'true'
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/ios
+            .github/scripts/release
+      - name: 下载本次 Xcode Cloud 归档
+        if: steps.config.outputs.ready == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          ARCHIVE_ACTION_ID: ${{ inputs.archive_action_id }}
+        run: node .github/scripts/ios/download_archive.cjs
+      - name: 校验主应用 UUID 并上传 dSYM
+        if: steps.config.outputs.ready == 'true'
+        env:
+          PYTHONPATH: .github/scripts
+          BUGLY_IOS_APP_ID: ${{ vars.BUGLY_IOS_APP_ID }}
+          BUGLY_IOS_APP_KEY: ${{ secrets.BUGLY_IOS_APP_KEY }}
+        run: python3 .github/scripts/ios/bugly_dsym.py
+      - name: 提示手动补传
+        if: failure()
+        run: echo "::warning::iOS 符号上传失败，请从本次 Xcode Cloud 归档补传主应用 dSYM。"
