@@ -7,6 +7,9 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapConfig
+import androidx.compose.ui.graphics.colorspace.ColorSpace
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.CompletableDeferred
@@ -34,13 +37,13 @@ class SubsamplingStateAndCacheTest {
     val k2 = TileKey(1, 0, 1)
     val k3 = TileKey(1, 0, 2)
 
-    cache.put(k1, ImageBitmap(10, 10))
-    cache.put(k2, ImageBitmap(10, 10))
+    cache.put(k1, fakeImageBitmap(10, 10))
+    cache.put(k2, fakeImageBitmap(10, 10))
     // 访问 k1 使其晋升为最新使用
     assertNotNull(cache.get(k1))
 
     // 写入 k3，应淘汰最久未使用的 k2，保留 k1 与 k3
-    cache.put(k3, ImageBitmap(10, 10))
+    cache.put(k3, fakeImageBitmap(10, 10))
     assertNull(cache.get(k2))
     assertNotNull(cache.get(k1))
     assertNotNull(cache.get(k3))
@@ -61,7 +64,7 @@ class SubsamplingStateAndCacheTest {
         if (sampleSize == 1) {
           gateSample1.await()
         }
-        return ImageBitmap(16, 16)
+        return fakeImageBitmap(16, 16)
       }
 
       override fun close() {
@@ -163,7 +166,7 @@ class SubsamplingStateAndCacheTest {
         if (sampleSize < 4) {
           decodedKeys.add(TileKey(sampleSize, region.top / (512 * sampleSize), region.left / (512 * sampleSize)))
         }
-        return ImageBitmap(16, 16)
+        return fakeImageBitmap(16, 16)
       }
 
       override fun close() = Unit
@@ -244,7 +247,7 @@ class SubsamplingStateAndCacheTest {
         if (sampleSize == 1) {
           gateSample1.await()
         }
-        return ImageBitmap(16, 16)
+        return fakeImageBitmap(16, 16)
       }
 
       override fun close() = Unit
@@ -299,5 +302,28 @@ class SubsamplingStateAndCacheTest {
     gateTileCol1.complete(Unit)
     gateSample1.complete(Unit)
     job.cancelAndJoin()
+  }
+
+  private fun fakeImageBitmap(
+    width: Int,
+    height: Int,
+    config: ImageBitmapConfig = ImageBitmapConfig.Argb8888,
+  ): ImageBitmap = object : ImageBitmap {
+    override val width: Int = width
+    override val height: Int = height
+    override val config: ImageBitmapConfig = config
+    override val colorSpace: ColorSpace = ColorSpaces.Srgb
+    override val hasAlpha: Boolean = true
+    override fun readPixels(
+      buffer: IntArray,
+      startX: Int,
+      startY: Int,
+      width: Int,
+      height: Int,
+      bufferOffset: Int,
+      stride: Int,
+    ) = Unit
+
+    override fun prepareToDraw() = Unit
   }
 }
