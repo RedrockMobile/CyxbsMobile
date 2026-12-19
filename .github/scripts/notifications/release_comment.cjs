@@ -97,7 +97,8 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
     }
     lines.push('', artifactTable(entries));
     if (plan.android) {
-      lines.push('', '内部群测试请直接下载第一项 .Apk 安装包。UI 测试附件和 mapping 仍为 ZIP。');
+      lines.push('', '⚠️目前还未正式发版，合入后才正式上传新版本');
+      lines.push('内部群测试请直接下载第一项 .Apk 安装包，注意不应将该包分发到外部群以防止数据统计异常。UI 测试附件和 mapping 为 ZIP。')
     }
   } else {
     lines.push('**发版标题或文案检查未通过，请查看 CI 日志。**');
