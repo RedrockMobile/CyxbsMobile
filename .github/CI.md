@@ -168,6 +168,8 @@ flowchart LR
 | Android | Ubuntu，Medium Phone（1080×2400，420 dpi），Google APIs 16 KB x86_64 镜像 | 每组下载同一份 ARM64 包，[UI Automator](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/AppFlowTest.kt) 使用配套测试 APK |
 | iOS | GitHub macOS，正式工程的 `CyxbsMockTests` Scheme | [XCUITest](../cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOSUITests/) 通过 `ios-ui` 附件复用应用、测试程序和 `xctestrun`，保留 1 天。启动模拟器的同时下载并解包 |
 
+CI 将每组临时模拟器的系统语言设为简体中文，地区设为中国。Android 的 16 KB 兼容提示同时支持中英文。双端通过底栏标识判断课表是否收起，不依赖导航文案。
+
 仅 Android 更新组访问线上接口。其他组从首次登录开始，各自启动[临时 HTTP 后端](mock-test/run.py)，共用[课表数据](mock-test/fixtures/course.json)。关联操作在同一设备上按顺序执行。
 
 | 场景 | 检查内容 |

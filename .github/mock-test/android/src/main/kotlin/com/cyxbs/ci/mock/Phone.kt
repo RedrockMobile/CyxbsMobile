@@ -1,6 +1,8 @@
 package com.cyxbs.ci.mock
 
 import android.graphics.Rect
+import android.os.Bundle
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.uiautomator.*
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.regex.Pattern
@@ -52,11 +54,39 @@ internal class Phone(val device: UiDevice) {
     else device.click(device.displayWidth / 5, (device.displayWidth * heightInWidths).toInt())
   }
 
+  /** 从当前窗口读取 Compose 的 testTag，无需在正式包里映射 Android 资源 ID。 */
+  private fun AccessibilityNodeInfo.findTag(tag: String): Rect? {
+    // Compose 只提前声明可用的扩展字段，必须显式请求才会把 testTag 写入 extras。
+    val key = "androidx.compose.ui.semantics.testTag"
+    if (isVisibleToUser && key in availableExtraData && refreshWithExtraData(key, Bundle()) &&
+      extras.getCharSequence(key) == tag) {
+      return Rect().also { getBoundsInScreen(it) }.takeUnless { it.isEmpty }
+    }
+    // 底栏绘制在课表上方，从最后一个子节点开始找，避免每次都遍历课表网格。
+    for (i in childCount - 1 downTo 0) getChild(i)?.findTag(tag)?.let { return it }
+    return null
+  }
+
+  /** 每次轮询重读窗口，连续两次位置一致才使用坐标，避免在转场中点击。 */
+  fun waitForTag(tag: String): Rect {
+    val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    var previous: Rect? = null
+    return checkNotNull(device.wait(Condition<UiDevice, Rect?> {
+      val bounds = automation.rootInActiveWindow?.findTag(tag)
+      val settled = bounds != null && bounds == previous
+      previous = bounds
+      bounds.takeIf { settled }
+    }, 20_000L)) { "控件未停稳：$tag" }
+  }
+
+  /** 课表抽屉收起后，等整条底栏回到原位再操作首页。 */
+  fun waitForHomeNav(): Rect = waitForTag("home_bottom_nav")
+
   /** 上拉固定在底栏上方的摘要，兼容摘要被事务占用。 */
   fun openWeek() {
-    val tab = settledObject(By.text(Pattern.compile("我的|Profile"))).visibleCenter
+    val bar = waitForHomeNav()
     val x = device.displayWidth / 2
-    device.swipe(x, tab.y - device.displayWidth / 6, x, device.displayHeight / 3, 32)
+    device.swipe(x, bar.centerY() - device.displayWidth / 6, x, device.displayHeight / 3, 32)
     val title = find(By.text(Pattern.compile("整学期|第.+周")))
     if (title.text != "第六周") find(By.text("回到本周")).click()
     waitForWeek("第六周")

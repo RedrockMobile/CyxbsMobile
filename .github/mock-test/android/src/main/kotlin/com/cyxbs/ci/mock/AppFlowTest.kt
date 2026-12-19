@@ -78,11 +78,13 @@ class AppFlowTest {
 
   /** 课表组验证退出再登录，日程组独立登录。 */
   private fun relogin() = with(phone) {
-    find(By.text(Pattern.compile("我的|Profile"))).click()
+    val mine = waitForTag("home_nav_mine")
+    device.click(mine.centerX(), mine.centerY())
     // 当前首页课表浮层覆盖设置节点，等换页动画结束再点设置行。
-    settledObject(By.text(Pattern.compile("我的|Profile")))
+    waitForHomeNav()
     homeEntry("设置", 1.33)
-    if (!device.wait(Until.hasObject(By.text("退出登录")), 2000) && device.hasObject(By.text(Pattern.compile("我的|Profile")))) {
+    if (!device.wait(Until.hasObject(By.text("退出登录")), 2000)) {
+      waitForHomeNav()
       homeEntry("设置", 1.33)
     }
     find(By.text("退出登录")).click()
@@ -154,9 +156,12 @@ class AppFlowTest {
   /** 每组各自处理 16 KB 兼容提示。首次点击可能被启动动画吞掉，直到真正出现应用界面才继续。 */
   private fun awaitFirstLaunch() {
     var warned = false
-    val title = By.pkg("android").res("android:id/alertTitle").text("Android App Compatibility")
-    val message = By.pkg("android").res("android:id/message").textContains("16 KB compatible")
-    val dismiss = By.pkg("android").res("android:id/button1").text("Don't Show Again")
+    // CI 使用简体中文，本地模拟器也可能使用英文。核对系统标题和 16 KB 正文后才操作确认按钮。
+    val title = By.pkg("android").res("android:id/alertTitle")
+      .text(Pattern.compile("Android 应用兼容性|Android App Compatibility"))
+    val message = By.pkg("android").res("android:id/message").textContains("16 KB")
+    val dismiss = By.pkg("android").res("android:id/button1")
+      .text(Pattern.compile("不再显示|Don't Show Again"))
     check(device.wait(Condition<UiDevice, Boolean> {
       if (device.hasObject(title)) {
         val detail = device.findObject(message) ?: return@Condition false

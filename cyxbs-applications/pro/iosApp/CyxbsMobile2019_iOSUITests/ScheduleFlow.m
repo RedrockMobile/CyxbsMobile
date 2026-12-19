@@ -97,7 +97,7 @@
 /// 首页下层入口会被课表抽屉遮住无障碍节点，取有无临期条均落在清单卡片内的位置。
 - (void)openList {
     // 上一个场景可能刚刚从清单返回。等首页恢复后再发送坐标点击。
-    XCTAssertTrue([self.app.staticTexts[@"发现"] waitForExistenceWithTimeout:10]);
+    [self waitForHomeNav];
     [self tapX:0.2 y:self.app.frame.size.width * 1.35 / self.app.frame.size.height];
     // 页面转场时下层课表摘要也可能包含同名按钮。进入列表后只点卡片内的标题文字。
     XCTAssertTrue([self.app.buttons[@"新建事项"] waitForExistenceWithTimeout:10]);
@@ -114,6 +114,12 @@
     [self expectTitle:nil note:nil];
 }
 
+/// 清单退出动画中首页已可见，但上滑会落到清单上。先等旧页面退出再切换场景。
+- (void)closeList {
+    [[self button:@"返回"] tap];
+    [self gone:self.app.buttons[@"新建事项"]];
+}
+
 /// 验证关联后同时出现在课表和清单。
 - (void)verifyAffair {
     [self create:@"Meeting" slot:@"affair"];
@@ -126,7 +132,7 @@
     NSPredicate *linked = [NSPredicate predicateWithFormat:@"label CONTAINS %@", @"已关联清单"];
     XCTAssertTrue([[[self.app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:linked].firstMatch waitForExistenceWithTimeout:8]);
     [self deleteDetail];
-    [[self button:@"返回"] tap];
+    [self closeList];
 }
 
 /// 清单创建、改名、改备注、完成、恢复、删除必须连贯执行。
@@ -148,7 +154,7 @@
     XCTAssertTrue([self.app.buttons[@"标记完成"] waitForExistenceWithTimeout:8]);
     [[self text:@"Finished"] tap];
     [self deleteDetail];
-    [[self button:@"返回"] tap];
+    [self closeList];
 }
 
 /// 先检查失败请求已发生，再恢复服务并重启，避免旧进程补发掩盖本地持久化错误。

@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.times
@@ -230,6 +231,7 @@ private fun HomeCourseCompose(argument: HomeNavArgument, modifier: Modifier = Mo
   }
 }
 
+/** 底栏随课表移动，双端测试按固定标识定位，避免依赖本地化文案。 */
 @Composable
 private fun HomeNavCompose(modifier: Modifier = Modifier) {
   val bottomNavViewModel = viewModel(BottomNavViewModel::class)
@@ -243,6 +245,7 @@ private fun HomeNavCompose(modifier: Modifier = Modifier) {
         alpha = bottomNavViewModel.alpha.floatValue
         translationY = (bottomNavViewModel.offsetYRadio.floatValue * bottomNavViewModel.height).toPx()
       }
+      .testTag("home_bottom_nav")
       .shadow(shadowElevation)
       .background(LocalAppColors.current.topBg)
       .navigationBarsPadding()
@@ -266,6 +269,7 @@ private fun HomeNavItemCompose(item: BottomNavViewModel.BottomNavItem, modifier:
   val scale = remember { Animatable(initialValue = 1F) }
   Column(
     modifier = modifier
+      .testTag(item.testTag)
       .pointerInput(Unit) {
         detectTapGestures(
           onPress = {

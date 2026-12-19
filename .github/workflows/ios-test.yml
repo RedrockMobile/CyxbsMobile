@@ -159,12 +159,19 @@ jobs:
         with:
           name: ios-ui
           path: ${{ runner.temp }}
-      - name: 解包并等待模拟器就绪
+      - name: 解包并将模拟器系统切换为简体中文（中国）
         run: |
           products="$RUNNER_TEMP/DerivedData/Build/Products"
           mkdir -p "$products"
           tar -xf "$RUNNER_TEMP/ios-ui.tar" -C "$products"
           xcrun simctl bootstatus "$DEVICE_ID" -b
+          # 写入本组临时设备的全局偏好并重启，确保系统进程和被测应用使用相同语言。
+          xcrun simctl spawn "$DEVICE_ID" defaults write NSGlobalDomain AppleLanguages -array zh-Hans-CN
+          xcrun simctl spawn "$DEVICE_ID" defaults write NSGlobalDomain AppleLocale -string zh_CN
+          xcrun simctl shutdown "$DEVICE_ID"
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          xcrun simctl spawn "$DEVICE_ID" defaults read NSGlobalDomain AppleLanguages | grep -F 'zh-Hans-CN'
+          xcrun simctl spawn "$DEVICE_ID" defaults read NSGlobalDomain AppleLocale | grep -Fx 'zh_CN'
       - name: 运行本组 UI 测试
         shell: bash
         run: |

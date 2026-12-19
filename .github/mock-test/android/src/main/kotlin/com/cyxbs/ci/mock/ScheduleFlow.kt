@@ -94,7 +94,7 @@ internal class ScheduleFlow(private val phone: Phone) {
     awaitServer("Linked", "Updated")
     find(By.desc("Linked，Updated"))
     device.pressBack()
-    gone(By.text("周三"))
+    // openList 等底栏归位后再点击，收起的课表仍可能保留星期文字。
     openList()
     find(By.text("Linked")).click()
     find(By.textContains("已关联清单"))
@@ -104,7 +104,7 @@ internal class ScheduleFlow(private val phone: Phone) {
 
   /** 首页有临期横幅时，清单卡片会向下偏移，点击两种布局都属于卡片的区域。 */
   private fun openList() = with(phone) {
-    settledObject(By.text(Pattern.compile("我的|Profile")))
+    waitForHomeNav()
     homeEntry("邮子清单", 1.14)
     find(add)
     Unit

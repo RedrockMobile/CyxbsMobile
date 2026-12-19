@@ -110,7 +110,7 @@ module.exports = async function postReleaseSummary({ github, context, core }) {
     }
     if (hasApkDownload) {
       lines.push('', '⚠️ **安装包仅供内部群测试，请勿外传，以免影响数据统计。**',
-        '请直接下载表中的 ARM64 正式 APK（`.Apk`）。仅 UI 测试附件需要解压。');
+        '请直接下载表中的 ARM64 正式 APK（`.Apk`）。');
     }
   } else {
     lines.push('**发版标题或文案检查未通过，请查看 CI 日志。**');

@@ -36,7 +36,8 @@ internal class CourseFlow(private val phone: Phone) {
     find(By.text("回到本周")).click()
     waitForWeek(titles[current])
     device.pressBack()
-    gone(By.text("周三"))
+    waitForHomeNav()
+    Unit
   }
 
   /** Compose 切周后会回收旧节点，立即复制文字和位置，不跨多次查询持有控件。 */

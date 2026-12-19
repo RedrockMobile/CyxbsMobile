@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from emulator import PACKAGE, verify_16kb_emulator
+from emulator import PACKAGE, adb, verify_16kb_emulator
 
 
 def capture(*args: str) -> bytes:
@@ -73,6 +73,12 @@ def main() -> int:
             # 分组不再共用更新检查的设备，每台 CI 模拟器都要满足同一环境要求。
             if os.environ.get("GITHUB_ACTIONS") == "true":
                 verify_16kb_emulator()
+                # 系统只接受镜像支持的完整语言标签，设置失败时 shell 也可能正常退出。
+                adb("shell", "cmd", "locale", "set-device-locale", "zh-Hans-CN")
+                locale = adb("shell", "cmd", "locale", "get-device-locale").strip()
+                if locale != "zh-Hans-CN":
+                    raise RuntimeError(f"模拟器未切换为简体中文（中国），当前为 {locale}")
+                print(f"Android 系统语言：{locale}", flush=True)
             result = subprocess.run([sys.executable, "-u", *command])
             if result.returncode:
                 save_failure(directory, suite)

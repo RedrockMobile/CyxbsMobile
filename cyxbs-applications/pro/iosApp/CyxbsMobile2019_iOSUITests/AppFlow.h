@@ -11,6 +11,7 @@
 - (void)tapX:(CGFloat)x y:(CGFloat)y;
 - (NSDictionary *)request:(NSString *)action;
 - (void)expectTitle:(NSString *)title note:(NSString *)note;
+- (void)waitForHomeNav;
 - (void)openWeek;
 - (void)closeWeek;
 @end

@@ -31,7 +31,7 @@
 /// 账号组验证退出重登，日程组使用自己的全新模拟器登录一次即可。
 - (void)relogin {
     // 课表抽屉在首页上层，部分系统无法直接读取下层的「设置」行。
-    [[[self.app.staticTexts matchingPredicate:[NSPredicate predicateWithFormat:@"label IN %@", @[@"我的", @"Profile"]]] firstMatch] tap];
+    [[self element:@"home_nav_mine" type:XCUIElementTypeAny] tap];
     [self tapX:0.2 y:self.app.frame.size.width * 1.33 / self.app.frame.size.height];
     [[self element:@"退出登录" type:XCUIElementTypeAny] tap];
     [self element:@"是否退出登录？" type:XCUIElementTypeAny];
@@ -63,7 +63,8 @@
     NSString *base = self.app.launchEnvironment[@"CYXBS_MOCK_TEST_BASE_URL"];
     NSURL *url = [NSURL URLWithString:[base stringByAppendingFormat:@"/__test/%@", action]];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
-    request.HTTPMethod = [action isEqualToString:@"plan"] ? @"GET" : @"POST";
+    BOOL isPlan = [action isEqualToString:@"plan"];
+    request.HTTPMethod = isPlan ? @"GET" : @"POST";
     XCTestExpectation *done = [[XCTestExpectation alloc] initWithDescription:action];
     __block NSDictionary *result;
     [[[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
@@ -72,7 +73,9 @@
         }
         [done fulfill];
     }] resume];
-    XCTAssertEqual([XCTWaiter waitForExpectations:@[done] timeout:5], XCTWaiterResultCompleted);
+    // 仅首次获取测试计划时为模拟器冷启动预留时间，后续控制请求仍需快速反馈。
+    NSTimeInterval timeout = isPlan ? 30 : 5;
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[done] timeout:timeout], XCTWaiterResultCompleted);
     XCTAssertNotNil(result, @"后端请求失败 %@", action);
     return result;
 }
@@ -116,10 +119,17 @@
     [[self.app coordinateWithNormalizedOffset:CGVectorMake(x, y)] tap];
 }
 
+/// 转场时首页可能已出现在无障碍树里，等到底栏可以响应触摸再继续。
+- (void)waitForHomeNav {
+    XCUIElement *bar = [self.app descendantsMatchingType:XCUIElementTypeAny][@"home_bottom_nav"];
+    NSPredicate *ready = [NSPredicate predicateWithFormat:@"exists == YES AND hittable == YES"];
+    XCTestExpectation *visible = [self expectationForPredicate:ready evaluatedWithObject:bar handler:nil];
+    [self waitForExpectations:@[visible] timeout:20];
+}
+
 /// 从底部课表摘要向上拖动，兼容事务占用摘要的情况。
 - (void)openWeek {
-    XCUIElement *tab = [self.app.staticTexts matchingPredicate:[NSPredicate predicateWithFormat:@"label IN %@", @[@"我的", @"Profile"]]].firstMatch;
-    XCTAssertTrue([tab waitForExistenceWithTimeout:20]);
+    [self waitForHomeNav];
     XCUICoordinate *header = [self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.87)];
     [header pressForDuration:0.05 thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.25)]];
     if (![self.app.staticTexts[@"第六周"] waitForExistenceWithTimeout:3]) [[self button:@"回到本周"] tap];
@@ -131,6 +141,6 @@
     XCUICoordinate *header = [self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.12)];
     [header pressForDuration:0.05 thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.85)]];
     // 抽屉收起后仍有少量课表节点留在屏幕底部，底栏重新出现才表示已回到首页。
-    [self text:@"发现"];
+    [self waitForHomeNav];
 }
 @end
