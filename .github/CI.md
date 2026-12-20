@@ -204,6 +204,10 @@ Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → andr
 | `ios-build.log` | 查看 Xcode 耗时和 Gradle 详细日志。搜索任务名，对比两次构建的 `Build cache key`，或查看 `Caching disabled for task` 后的原因。 |
 | `ios-test.log` | 查看 XCUITest 执行结果。 |
 | `ios-failure/` | 查看失败时的模拟器截图和应用 UI 层级。应用已退出时可能只有截图，测试进程未能写入结果时只保留日志。 |
+| `ios-hang/<时间戳>-<进程号>/threads.txt` | 测试日志连续 30 秒没有新增内容时，对当前模拟器的掌上重邮进程采样 2 秒。搜索 `com.apple.main-thread` 查看主线程调用栈。 |
+| `ios-hang/<时间戳>-<进程号>/system.log` | 查看采样时近两分钟的应用和系统启动、退出日志，以及采集命令报错。 |
+
+每段停顿只采一次，只有本组测试失败才上传。日志停顿也可能由模拟器负载引起，不能单凭采样判断应用死锁。应用进程尚未启动或已经退出时无法采样。
 
 同一 PR 后续提交或重跑时可以复用 GitHub Actions 缓存。其他 PR 无法读取该 PR 写入的缓存。
 

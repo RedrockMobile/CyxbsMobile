@@ -113,7 +113,7 @@ jobs:
         run: |
           tar -cf "$RUNNER_TEMP/ios-ui.tar" CyxbsMockTests_*.xctestrun Release-iphonesimulator/*.app \
             -C "$GITHUB_WORKSPACE/.github" mock-test/run.py mock-test/scenarios.py \
-            mock-test/schedules.py mock-test/fixtures/course.json
+            mock-test/schedules.py mock-test/ios_diagnostics.py mock-test/fixtures/course.json
       - uses: actions/upload-artifact@v7
         with:
           name: ios-ui
@@ -173,6 +173,9 @@ jobs:
       - name: 运行本组 UI 测试
         id: ui_test
         shell: bash
+        # 让测试进度及时到达 tee，避免输出缓冲造成误判。
+        env:
+          NSUnbufferedIO: "YES"
         working-directory: ${{ runner.temp }}/DerivedData/Build/Products
         run: |
           set -o pipefail
@@ -194,6 +197,7 @@ jobs:
           path: |
             ${{ runner.temp }}/ios-test.log
             ${{ runner.temp }}/ios-failure/
+            ${{ steps.ui_test.outcome == 'failure' && format('{0}/ios-hang/', runner.temp) || '' }}
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true

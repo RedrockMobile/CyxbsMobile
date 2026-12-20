@@ -2,6 +2,7 @@
 """构建和运行模拟器测试。仅 Android 更新组访问官网，其余分组使用临时 HTTP 后端。"""
 
 import argparse
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -150,6 +151,7 @@ def run_android(args, base_url=None, port=None, student=None, cases=()):
 def run_ios(args, derived_data, base_url=None, student=None):
     """构建 Release 测试包，或在独立模拟器上按随包的 xctestrun 运行，无需重新安装 Pods。"""
     env = os.environ.copy()
+    diagnostics = nullcontext()
     # 日志会作为 CI 附件保存，隐藏脚本环境变量。构建时保留各项耗时供排查。
     build_options = ["-hideShellScriptEnvironment"]
     if args.action != "test-without-building":
@@ -176,17 +178,21 @@ def run_ios(args, derived_data, base_url=None, student=None):
         # 每组 CI 使用独立的临时目录，固定结果路径便于失败后导出附件，不影响本地重复执行。
         if env.get("GITHUB_ACTIONS") == "true":
             build_options.extend(["-resultBundlePath", str(Path(derived_data).resolve() / "ios-test.xcresult")])
+            # 只有 GitHub 模拟器任务使用 tee 保存原始日志，不能等 xcbeautify 汇总后再判断卡顿。
+            from ios_diagnostics import watch_stalls
+            diagnostics = watch_stalls(env["DEVICE_ID"], env["RUNNER_TEMP"])
     else:
         workdir = IOS_WORKSPACE.parent
         target = ["-workspace", str(IOS_WORKSPACE), "-scheme", "CyxbsMockTests",
                   "-configuration", "Release", "-derivedDataPath", str(Path(derived_data).resolve())]
-    subprocess.run(
-        ["xcodebuild", *target, "-destination", args.destination,
-         "-parallel-testing-enabled", "NO", *build_options, args.action],
-        cwd=workdir,
-        env=env,
-        check=True,
-    )
+    with diagnostics:
+        subprocess.run(
+            ["xcodebuild", *target, "-destination", args.destination,
+             "-parallel-testing-enabled", "NO", *build_options, args.action],
+            cwd=workdir,
+            env=env,
+            check=True,
+        )
 
 
 def main():
