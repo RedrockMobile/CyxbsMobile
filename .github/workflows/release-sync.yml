@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   sync:
-    name: Sync Release to Develop
+    name: Sync to Develop
     if: >-
       ${{ github.event_name == 'push' && github.ref == 'refs/heads/release' &&
           fromJSON(inputs.pr).merge_commit_sha == github.sha &&

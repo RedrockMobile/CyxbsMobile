@@ -1,4 +1,4 @@
-name: CI
+name: Development PR CI
 # PR 合入后 GitHub 可能清空运行记录的 pull_requests，保留分支和编号供日常分发准确查找。
 run-name: >-
   ${{ github.event.pull_request && format('{0} #{1} · {2}', github.base_ref, github.event.pull_request.number, github.event.pull_request.title) || github.ref_name }}
@@ -131,8 +131,8 @@ jobs:
 
   pr_checks:
     name: Check PR Results
-    # 只汇总构建与测试。失败时仍发送具体结果和已生成的下载链接。
-    if: ${{ !cancelled() }}
+    # GitHub 会接受被跳过的必需检查。即使上游失败或取消，也要给合入检查一个明确结果。
+    if: ${{ always() }}
     needs: [build_android_download, build_android_pro, android_test, ios_test]
     runs-on: ubuntu-latest
     permissions:
@@ -140,10 +140,12 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@v7
+        if: ${{ !cancelled() }}
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts/notifications
       - name: 汇总构建产物并更新 develop PR 评论
+        if: ${{ !cancelled() }}
         continue-on-error: true
         uses: actions/github-script@v9
         env:
@@ -153,6 +155,7 @@ jobs:
             const { reportDailyArtifacts } = require('./.github/scripts/notifications/pr_comment.cjs');
             await reportDailyArtifacts({ github, context, core }, JSON.parse(process.env.RESULTS));
       - name: 检查下载包和双端自动化结果
+        if: ${{ always() }}
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"

@@ -10,7 +10,7 @@ const { releaseCandidate, selectCandidate, waitForDailyRun } = require('./releas
 const { archiveRelease, archiveVersion } = require('./xcode_cloud_candidate.cjs');
 const { downloadArchive } = require('./download_archive.cjs');
 const { postRequest, approved } = require('./testflight_request.cjs');
-const { resubmitFix, pinRelease, resolveBuild } = require('./publish.cjs');
+const { resubmitFix, pinRelease, planReleaseArchive, resolveBuild } = require('./publish.cjs');
 
 const repo = 'RedrockMobile/CyxbsMobile';
 const version = archiveVersion();
@@ -548,6 +548,31 @@ test('正式重打固定已测提交，重跑不移动标签，只上传可提�
   assert.equal(resolveBuild(candidate).buildId, 'build');
   assert.throws(() => resolveBuild({ ...candidate, version: '0.0.0' }), /不符/);
   assert.throws(() => resolveBuild({ ...candidate, sourceSha: pull.merge_commit_sha }), /不符/);
+});
+
+test('合入时日常包已过期，用原已测提交重打并将新 Build 交给提审', async t => {
+  const pull = pr('develop', 'release', true);
+  fixture(t, pull);
+  const plan = { tag: pull.title, version, ios: '正式说明' };
+  const candidate = { sourceSha: pull.head.sha, version, buildId: 'daily', expirationDate: '2099-01-01T00:00:00Z' };
+  const refs = [];
+  const client = { context: { repo: {} }, github: { rest: { git: {
+    listMatchingRefs: async () => ({ data: refs }),
+    createRef: async ({ ref, sha }) => refs.push({ ref, object: { sha } }),
+  } } } };
+  assert.equal(await planReleaseArchive(client, pull, plan, candidate), undefined);
+  assert.equal(refs.length, 0);
+
+  // 模拟在 PR 检查完成后才到期，候选清单仍记录为复用日常包。
+  candidate.expirationDate = '2000-01-01T00:00:00Z';
+  const archive = await planReleaseArchive(client, pull, plan, candidate);
+  assert.equal(archive.sha, pull.head.sha);
+  assert.equal(refs.length, 1);
+  const rebuilt = { sourceSha: archive.sha, version: archive.version, cloudRunId: 'rebuild', buildId: 'fresh', buildNumber: '5' };
+  process.env.IOS_ARCHIVE_CANDIDATE = JSON.stringify(rebuilt);
+  assert.deepEqual(resolveBuild(candidate), rebuilt);
+  process.env.IOS_ARCHIVE_CANDIDATE = JSON.stringify({ ...rebuilt, sourceSha: pull.merge_commit_sha });
+  assert.throws(() => resolveBuild(candidate), /不符/);
 });
 
 test('发版模拟器、Cloud 正式重打和补发标签都只修改临时检出中的项目版本', t => {

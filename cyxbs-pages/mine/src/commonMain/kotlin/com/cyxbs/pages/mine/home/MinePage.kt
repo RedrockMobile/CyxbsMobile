@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -110,7 +111,10 @@ fun MinePage() {
       )
 
       SettingItem(text = "关于我们", topPadding = 32.dp) { AboutNavArgument.navigate() }
-      SettingItem(text = "设置", topPadding = 32.dp) { SettingNavArgument.navigate() }
+      // 双端测试按行标识定位，避免切页后点到其他页面中的同名入口。
+      SettingItem(text = "设置", topPadding = 32.dp, modifier = Modifier.testTag("mine_settings")) {
+        SettingNavArgument.navigate()
+      }
 
       // 空出课表头的 70dp 以便能完全展示页面
     }
@@ -367,12 +371,13 @@ private fun SignButton(
 }
 
 /**
- * 「关于我们」「设置」行：文字 + 右箭头
+ * 「关于我们」「设置」入口，modifier 作用于行的可点区域，不包含上方留白。
  */
 @Composable
 private fun SettingItem(
   text: String,
   topPadding: Dp,
+  modifier: Modifier = Modifier,
   onClick: () -> Unit,
 ) {
   val loginDialogState = rememberLoginDialogState()
@@ -380,6 +385,7 @@ private fun SettingItem(
     modifier = Modifier
       .fillMaxWidth()
       .padding(top = topPadding)
+      .then(modifier)
       .clickableNoIndicator {
         loginDialogState.doIfLogin(function = text) {
           onClick.invoke()

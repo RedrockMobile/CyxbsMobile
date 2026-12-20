@@ -62,6 +62,11 @@ function releaseCandidate(daily, dailyRunId, pr, plan, workflowRunId) {
   return { ...daily, ...releasePlan(pr, plan, workflowRunId) };
 }
 
+/** 旧记录没有到期时间时由 Apple 复核。已知过期或到期时间无效时不再复用。 */
+function isDailyBuildExpired(candidate) {
+  return Boolean(candidate.expirationDate && !(Date.parse(candidate.expirationDate) > Date.now()));
+}
+
 /** 只从对应日常运行下载未过期的记录，GitHub 查询异常仍需报错。 */
 async function readDaily(sha) {
   const repo = required('GITHUB_REPOSITORY');
@@ -83,7 +88,7 @@ async function selectCandidate(pr, plan, sourceVersion, workflowRunId, load = re
   if (match) {
     // 先验证提交和版本，不能因为记录过期就忽略来源错误。旧记录没有到期时间，提审前仍由 Apple 复核。
     const candidate = releaseCandidate(match.daily, match.dailyRunId, pr, plan, workflowRunId);
-    if (!candidate.expirationDate || Date.parse(candidate.expirationDate) > Date.now()) return candidate;
+    if (!isDailyBuildExpired(candidate)) return candidate;
     console.log('日常 Build 已过期，合入后由 release 重新归档。');
   }
   return { ...releasePlan(pr, plan, workflowRunId), rebuild: true, sourceVersion };
@@ -112,4 +117,4 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { releaseCandidate, selectCandidate, waitForDailyRun };
+module.exports = { isDailyBuildExpired, releaseCandidate, selectCandidate, waitForDailyRun };

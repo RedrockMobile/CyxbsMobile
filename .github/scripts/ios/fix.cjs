@@ -176,7 +176,7 @@ async function notifySyncConflict({ github, context }) {
       `git merge-base --is-ancestor ${merge} HEAD &&`, 'git merge origin/develop', '```',
       '', `若 CI 未能创建远端同步分支，拉取后执行 \`git switch -c ${branch} ${merge}\`，再执行 \`git merge origin/develop\`。`,
       '', `解决冲突并提交后，执行 \`git push -u origin ${branch}\`，再[向 develop 发起同步 PR](${url})。`,
-      '用 **Create a merge commit** 合入后，只重跑 `iOS / Sync Release to Develop`。',
+      '用 **Create a merge commit** 合入后，只重跑 `iOS / Release History / Sync to Develop`。',
     ].join('\n'),
   });
 }
