@@ -1,9 +1,12 @@
 name: iOS App Store Publish
 
 on:
-  pull_request:
-    branches: [release]
-    types: [closed]
+  workflow_call:
+    inputs:
+      pr:
+        description: 由发布入口按本次 release 合入 SHA 核验的 PR
+        type: string
+        required: true
 
 permissions:
   actions: read
@@ -16,12 +19,8 @@ concurrency:
 jobs:
   # 复用日常包时不创建标签。重新归档和拒审修复都固定通过测试的源提交。
   pin_source:
-    name: iOS / Pin Release Source
-    if: >-
-      ${{ github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository &&
-          github.event.pull_request.title != 'sync-release' &&
-          ((github.event.pull_request.head.ref == 'develop' && !endsWith(github.event.pull_request.title, '-android')) ||
-           (startsWith(github.event.pull_request.head.ref, 'ios-fix/') && endsWith(github.event.pull_request.title, '-ios'))) }}
+    name: Pin Release Source
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release' && fromJSON(inputs.pr).merge_commit_sha == github.sha
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -34,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
           sparse-checkout: |
@@ -44,8 +43,10 @@ jobs:
         uses: actions/github-script@v9
         env:
           GH_TOKEN: ${{ github.token }}
+          MERGED_PR: ${{ inputs.pr }}
         with:
           script: |
+            context.payload.pull_request = JSON.parse(process.env.MERGED_PR);
             if (context.payload.pull_request.head.ref === 'develop') {
               const { prepareRelease } = require('./.github/scripts/ios/publish.cjs');
               const archive = await prepareRelease({ github, context });
@@ -59,22 +60,19 @@ jobs:
 
   # iOS 单端发版同步合并记录。双端发版由 Android 版本回写任务统一处理。
   sync_release:
-    name: iOS
     needs: pin_source
     if: >-
-      ${{ !cancelled() && github.event.pull_request.merged &&
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          endsWith(github.event.pull_request.title, '-ios') &&
-          (github.event.pull_request.head.ref == 'develop' || needs.pin_source.result == 'success') }}
+      ${{ !cancelled() && endsWith(fromJSON(inputs.pr).title, '-ios') &&
+          (fromJSON(inputs.pr).head.ref == 'develop' || needs.pin_source.result == 'success') }}
     permissions:
       contents: read
       pull-requests: write
     uses: ./.github/workflows/release-sync.yml
     with:
-      ios: true
+      pr: ${{ inputs.pr }}
 
   archive:
-    name: iOS / Archive for App Store
+    name: Archive for App Store
     needs: pin_source
     if: needs.pin_source.outputs.archive != ''
     runs-on: ubuntu-latest
@@ -86,7 +84,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: 核对 Apple 审核状态并从已验证的标签归档
         id: archive
@@ -99,7 +97,6 @@ jobs:
 
   # 新归档的符号上传与提审并行，复用的日常包已经上传过符号。
   bugly:
-    name: iOS
     needs: archive
     uses: ./.github/workflows/ios-symbols.yml
     with:
@@ -107,7 +104,7 @@ jobs:
       build_id: ${{ fromJSON(needs.archive.outputs.candidate).buildId }}
 
   publish:
-    name: iOS / Submit for App Review
+    name: Submit for App Review
     needs: [pin_source, archive]
     # 只有已核验的日常包允许跳过归档，重打任务失败时禁止回退到旧包。
     if: >-
@@ -122,13 +119,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: 核对归档并提交 App Store 审核
         id: submit
         env:
           GH_TOKEN: ${{ github.token }}
+          MERGED_PR: ${{ inputs.pr }}
           IOS_FIX: ${{ needs.pin_source.outputs.fix }}
           IOS_ARCHIVE_CANDIDATE: ${{ needs.archive.outputs.candidate }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -137,7 +135,7 @@ jobs:
 
   # 登记评论或启用失败时可单独重跑，不会再次提审，也不需要 Apple 密钥。
   track:
-    name: iOS / Track App Store Review
+    name: Track App Store Review
     needs: publish
     if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.review != '' }}
     runs-on: ubuntu-latest
@@ -153,7 +151,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: .github/scripts/ios
       - name: 在发版 PR 记录已提审的版本和构建
@@ -161,8 +159,10 @@ jobs:
         uses: actions/github-script@v9
         env:
           REVIEW: ${{ needs.publish.outputs.review }}
+          MERGED_PR: ${{ inputs.pr }}
         with:
           script: |
+            context.payload.pull_request = JSON.parse(process.env.MERGED_PR);
             const { recordReview } = require('./.github/scripts/ios/review.cjs');
             return await recordReview({ github, context }, JSON.parse(process.env.REVIEW));
       - name: 启用 App Store 审核查询

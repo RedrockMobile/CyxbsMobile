@@ -20,15 +20,16 @@ flowchart LR
 | 工作流 | 触发条件 | 用途 |
 | --- | --- | --- |
 | [main.yml](workflows/main.yml) | 向 `develop` 或 `alpha/*` 发起 PR、追加提交、重新打开 PR，或手动运行 | 生成下载包，汇总双端测试结果 |
-| [ios-daily.yml](workflows/ios-daily.yml) | 本仓库日常 PR 合入 `develop`（跳过 `sync/ios-fix/*` 同步） | 仅在合入前勾选外测时触发 Xcode Cloud 归档、上传并申请外测 |
+| [ios-daily.yml](workflows/ios-daily.yml) | 推送到 `develop`，按合入提交查找本仓库日常 PR（跳过直接推送和 `sync/ios-fix/*` 同步） | 仅在合入前勾选外测时触发 Xcode Cloud 归档、上传并申请外测 |
 | [ios-symbols.yml](workflows/ios-symbols.yml) | 日常、正式或拒审修复归档成功后 | 核对主应用 UUID，暂存 dSYM 并独立上传到 Bugly |
 | [android-test.yml](workflows/android-test.yml) | 由日常或发版工作流调用 | 在 Android 模拟器上检查线上更新并执行 UI 测试 |
 | [ios-test.yml](workflows/ios-test.yml) | 由日常或发版工作流调用 | 在 iPhone 模拟器上执行 UI 测试 |
 | [release-candidate.yml](workflows/release-candidate.yml) | 向 `release` 发起 PR、追加提交、重新打开、编辑 PR 或将草稿标为就绪 | 校验文案，按需生成 Android 包、核对 iOS 日常包 |
 | [android-sign.yml](workflows/android-sign.yml) | 候选工作流请求 `release` 分支签名 | 校验成员、提交和附件，在独立机器为双包签名 |
+| [release-publish.yml](workflows/release-publish.yml) | 推送到 `release` | 按合入提交核对 PR，选择同步或发布平台 |
 | [release-sync.yml](workflows/release-sync.yml) | `sync-release` 合入，或 iOS 单端发布工作流调用 | 将合并提交同步回 `develop`，不改版本 |
-| [android-publish.yml](workflows/android-publish.yml) | 推送到 `release` | 核对合入的 PR，选中 Android 才发布 |
-| [ios-publish.yml](workflows/ios-publish.yml) | 关闭目标为 `release` 的 PR | 复用匹配的日常包，或按标题重新归档并提审。拒审补发与同步到 `develop` 并行 |
+| [android-publish.yml](workflows/android-publish.yml) | 发布入口选中 Android | 复用正式 APK，发布并回写版本 |
+| [ios-publish.yml](workflows/ios-publish.yml) | 发布入口选中 iOS | 复用匹配的日常包，或按标题重新归档并提审。拒审补发与同步到 `develop` 并行 |
 | [ios-fix-branch.yml](workflows/ios-fix-branch.yml) | 在原 PR 勾选创建修复分支 | 验证操作者写权限和拒审记录，从原归档 SHA 创建修复分支，如 `ios-fix/pr42_7.0.0_94` |
 | [ios-review.yml](workflows/ios-review.yml) | 提审成功后启用，每小时第 17 分钟运行 | 逐个跟踪已提审的 Build，通过后补传 dSYM。无待办时停用 |
 | [deploy-compose-wasm.yml](workflows/deploy-compose-wasm.yml) | 推送到 `develop` 或手动运行 | 构建 Compose Wasm 并部署到 [GitHub Pages](https://redrockmobile.github.io/CyxbsMobile/) |
@@ -112,8 +113,8 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    MERGE["develop 合入 release"] -->|推送到 release| A["检查合入的 PR"]
-    MERGE -->|PR 已合入| I["检查 PR 来源和合入状态"]
+    MERGE["推送到 release"] --> A["按合入 SHA 核对 PR 来源和标题"]
+    A -->|sync-release| SYNC["同步 release 合并提交到 develop"]
     A -->|含 Android| APK["核对并复用 ARM64 正式包"]
     APK --> SITE["生成 GitHub 更新清单，再上传官网"]
     SITE -->|不论官网结果| GH["发布 GitHub Release"]
@@ -121,14 +122,14 @@ flowchart TD
     GH --> NEXT["写入下一开发版本并同步 develop"]
     NEXT --> BUGLY["补传 Bugly mapping"]
     NEXT -.->|推送到 develop| WEB["部署 GitHub Pages"]
-    I -->|含 iOS| MATCH{"同提交、同版本有可复用的日常包？"}
+    A -->|常规发版含 iOS| MATCH{"同提交、同版本有可复用的日常包？"}
     MATCH -->|是| BUILD["核对并复用 TestFlight 的 Build ID"]
     MATCH -->|否| ARCHIVE["Cloud 按固定标签归档，不分发外测"]
     BUILD --> REVIEW["写入更新文案并提交 Apple 审核"]
-    FIX["ios-fix 合入 release"] --> ARCHIVE --> REVIEW
+    A -->|ios-fix| FIX["核对拒审记录和修复提交"] --> ARCHIVE --> REVIEW
     ARCHIVE --> DSYM["暂存新包 dSYM 并上传到 Bugly"]
-    FIX --> SYNC["同步 release 合并提交到 develop"]
-    I -->|仅 iOS| SYNC
+    FIX --> SYNC
+    A -->|常规发版仅 iOS| SYNC
     SYNC -->|冲突| MANUAL["从 release 合并提交创建独立同步分支，提醒作者和合并人处理冲突"]
     SYNC -.->|推送到 develop| WEB
     REVIEW --> STORE["审核通过后自动上架"]
@@ -139,7 +140,9 @@ flowchart TD
     COMMENT -->|所有构建均已结束| STOP["停用审核查询"]
 ```
 
-两条发布工作流独立运行，各自按 PR 标题判断是否发布。关闭未合入的 PR 不会发布。
+合入后由目标分支的 `push` 触发。CI 按本次提交查找同仓库已合入的 PR，双端发版时并行执行。`sync-release` 只同步合并记录。关闭未合入的 PR 不触发发布。
+
+发布环境只允许指定的受保护分支。不要给 `refs/pull/*/merge` 开放密钥。
 
 - **Apple 审核被拒**时，按[拒审处理流程图](RELEASE_TROUBLESHOOTING.md#ios-拒审后补发)判断是否需要换包。拒审期间暂停 `develop` 的 iOS 归档、外测和提审。
 - **补发后同步到 develop 冲突**时，按[同步冲突处理流程图](RELEASE_TROUBLESHOOTING.md#ios-修复同步冲突)解决冲突。Cloud 补发继续运行。

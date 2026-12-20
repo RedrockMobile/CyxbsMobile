@@ -19,7 +19,7 @@ jobs:
   upload:
     name: Save dSYM and Upload to Bugly
     # 只在受保护分支合入后取密钥。符号上传失败时保留警告，外测和提审独立运行。
-    if: github.event.pull_request.merged && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/release')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/release')
     environment: github-ios-distribution
     runs-on: macos-latest
     timeout-minutes: 30
@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/ios

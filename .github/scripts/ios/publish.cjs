@@ -13,12 +13,12 @@ const candidateArtifact = 'ios-release-candidate';
 
 /** 读取合入 PR 的发版范围；选中 iOS 时核对源码树与 Cloud 归档提交一致。 */
 function readMergedRelease() {
-  const event = JSON.parse(readFileSync(required('GITHUB_EVENT_PATH'), 'utf8'));
-  const pr = event.pull_request;
+  // 发布入口按受保护分支的 push SHA 找回了原始 PR，不能从 push 事件读取 pull_request。
+  const pr = JSON.parse(required('MERGED_PR'));
   const source = pr?.head?.sha;
   const merge = pr?.merge_commit_sha;
   const fix = process.env.IOS_FIX ? JSON.parse(process.env.IOS_FIX) : null;
-  if (!pr?.merged || pr.base.ref !== 'release'
+  if (!pr?.merged || merge !== required('GITHUB_SHA') || pr.base.ref !== 'release'
       || (fix ? !fixSourceNumber(pr) : pr.head.ref !== 'develop')
       || pr.head.repo?.full_name !== required('GITHUB_REPOSITORY')
       || !/^[0-9a-f]{40}$/.test(source) || !/^[0-9a-f]{40}$/.test(merge)) {
