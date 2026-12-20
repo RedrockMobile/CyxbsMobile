@@ -219,6 +219,7 @@ jobs:
     if: needs.check_notes.outputs.android == 'true'
     runs-on: ubuntu-latest
     outputs:
+      version_conflict: ${{ steps.published.outputs.conflict }}
       online_release: ${{ steps.candidate.outputs.online_release }}
       release_metadata: ${{ steps.candidate.outputs.release_metadata }}
       release_base: ${{ steps.candidate.outputs.release_base }}
@@ -233,6 +234,37 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install requests
+      - name: Compare Android builds on the website and GitHub
+        id: published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m release.version online --output "$RUNNER_TEMP/online-release.json"
+          # 旧版没有更新清单附件，按已上传的 APK 识别 Android Release，跳过草稿和预发布。
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false and
+              any(.assets[]; .state == "uploaded" and (.name | ascii_downcase | endswith(".apk")))) | .tag_name' \
+            > "$RUNNER_TEMP/android-tags.txt"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from release.version import latest_android_release, read_online_version
+
+          temp = Path(os.environ['RUNNER_TEMP'])
+          website, _ = read_online_version(temp / 'online-release.json')
+          tag, github = latest_android_release((temp / 'android-tags.txt').read_text().splitlines())
+          print(f'官网构建号 {website}，GitHub Release {tag}')
+          # 在成功步骤中保存差异，下一步阻止打包，PR 汇总仍能拿到两个构建号。
+          if website != github:
+              conflict = dict(website=website, github=github, tag=tag)
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+                  print('conflict=' + json.dumps(conflict), file=output)
+          PY
+      - name: Block conflicting Android builds
+        if: steps.published.outputs.conflict != ''
+        run: |
+          echo '::error::官网和 GitHub 的 Android 构建号不一致。请先恢复上一次发布，再重跑本次版本检查。'
+          exit 1
       - name: Check online version and derive candidate version
         id: candidate
         env:
@@ -258,7 +290,7 @@ jobs:
               output.write(f"ui_test_artifact_name=android-ui-test-{metadata['tag']}\n")
           PY
       - name: 提示版本检查失败原因
-        if: failure()
+        if: failure() && steps.candidate.outcome == 'failure'
         run: echo '::error::版本检查失败：请核对线上 versionName、versionCode、PR 标题及 Gradle 版本属性；具体原因见上方日志。'
 
   compile_android_release:
@@ -606,6 +638,7 @@ jobs:
           APP_NAV_ARTIFACT_NAME: ${{ needs.build_android_release.outputs.app_nav_artifact_name }}
           UI_TEST_ARTIFACT_NAME: ${{ needs.check_android_release_version.outputs.ui_test_artifact_name }}
           ANDROID_VERSION_RESULT: ${{ needs.check_android_release_version.result }}
+          ANDROID_VERSION_CONFLICT: ${{ needs.check_android_release_version.outputs.version_conflict }}
           ANDROID_BUILD_RESULT: ${{ needs.build_android_release.result }}
           ANDROID_ARTIFACT_RESULT: ${{ needs.check_android_release_artifacts.result }}
           ANDROID_TEST_RESULT: ${{ needs.check_android_test.result }}

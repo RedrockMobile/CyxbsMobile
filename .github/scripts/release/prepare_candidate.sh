@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 默认读取线上版本；--reuse-checked 复用版本检查输出，供 ARM64 候选包构建使用。
+# 使用刚核对的官网快照；--reuse-checked 在编译机上恢复同一份检查结果。
 set -euo pipefail
 
 # 版本脚本与当前脚本同目录，Gradle 配置和文案仍相对调用方的仓库根目录读写。
@@ -9,7 +9,6 @@ printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.txt"
 case "${1:-}" in
   '')
     git fetch --no-tags origin release
-    python3 "$version_script" online --output "$RUNNER_TEMP/online-release.json"
     git rev-parse origin/release > "$RUNNER_TEMP/release-base.sha"
     ;;
   --reuse-checked)

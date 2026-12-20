@@ -89,6 +89,18 @@ def fetch_online_version(output: Path) -> None:
     output.write_text(json.dumps({"versionCode": code, "versionName": name}) + "\n", encoding="utf-8")
 
 
+def latest_android_release(tags: list[str]) -> tuple[str, int]:
+    """从含 APK 的正式 Release 标签中取最大构建号，避免 iOS 发布或旧版本补传改变排序。"""
+    releases = []
+    for tag in tags:
+        match = RELEASE_TITLE.fullmatch(tag)
+        if match and match[3] != "ios":
+            releases.append((tag, int(match[2])))
+    if not releases:
+        raise ValueError("未找到带 APK 的正式 Android Release，无法核对构建号")
+    return max(releases, key=lambda item: item[1])
+
+
 def validate_release_notes(body: str) -> str:
     """校验单个平台最终使用的文案，去掉首尾空白后计数并返回。"""
     notes = body.strip()
