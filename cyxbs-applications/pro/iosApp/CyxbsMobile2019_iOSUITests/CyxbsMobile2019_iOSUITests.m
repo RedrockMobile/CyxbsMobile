@@ -72,12 +72,13 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
 
 /// 账号组验证退出重登，日程组使用自己的全新模拟器登录一次即可。
 - (void)relogin {
-    [[self element:@"home_nav_mine" type:XCUIElementTypeAny] tap];
+    [self tapWhenReady:[self element:@"home_nav_mine" type:XCUIElementTypeAny]];
     // 共用「我的」页标识，避免用固定坐标点到转场前的页面。
-    [[self element:@"mine_settings" type:XCUIElementTypeAny] tap];
-    [[self element:@"退出登录" type:XCUIElementTypeAny] tap];
-    [self element:@"是否退出登录？" type:XCUIElementTypeAny];
-    [[self element:@"确定" type:XCUIElementTypeAny] tap];
+    [self tapWhenReady:[self element:@"mine_settings" type:XCUIElementTypeAny]];
+    [self tapWhenReady:[self element:@"退出登录" type:XCUIElementTypeAny]];
+    XCUIElement *dialog = [self element:@"是否退出登录？" type:XCUIElementTypeAny];
+    [self tapWhenReady:[self element:@"确定" type:XCUIElementTypeAny]];
+    [self gone:dialog];
     [self login];
 }
 
@@ -94,16 +95,17 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
     XCTAssertTrue([agreement waitForExistenceWithTimeout:45], @"%@", LoginAgreementTimeout);
     self.waitingForFirstLaunch = NO;
     BOOL showsDialog = [agreement.label isEqualToString:consentTitle];
-    [agreement tap];
+    [self tapWhenReady:agreement];
     if (showsDialog) [self gone:self.app.buttons[consentTitle]];
     XCUIElement *number = [self element:@"请输入学号" type:XCUIElementTypeTextView];
-    [number tap];
+    [self tapWhenReady:number];
     [number typeText:student];
     XCUIElement *password = [self element:@"默认统一认证码后六位" type:XCUIElementTypeTextView];
-    [password tap];
+    [self tapWhenReady:password];
     [password typeText:@"000000"];
-    [[self text:@"登录"] tap];
-    [[self button:@"登 录"] tap];
+    [self tapWhenReady:[self text:@"登录"]];
+    [self tapWhenReady:[self button:@"登 录"]];
+    [self gone:self.app.buttons[@"登 录"]];
     NSPredicate *loaded = [NSPredicate predicateWithFormat:@"label MATCHES %@ OR label == %@", @"样例课程 [0-9]{2}", @"今天和明天都没课咯～"];
     XCTAssertTrue([[[self.app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:loaded].firstMatch waitForExistenceWithTimeout:20]);
 }
@@ -158,12 +160,42 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
 /// 定位 Compose 静态文字节点。
 - (XCUIElement *)text:(NSString *)name { return [self element:name type:XCUIElementTypeStaticText]; }
 
+/// 连续两次读到相同的非空区域才算停稳。只在准备点击时要求控件可接收触摸。
+- (BOOL)waitForStableElement:(XCUIElement *)element requireHittable:(BOOL)requireHittable timeout:(NSTimeInterval)timeout {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
+    CGRect previous = CGRectNull;
+    do {
+        BOOL ready = element.exists && (!requireHittable || (element.enabled && element.hittable));
+        CGRect frame = ready ? element.frame : CGRectNull;
+        if (!CGRectIsEmpty(frame) && CGRectEqualToRect(frame, previous)) return YES;
+        previous = frame;
+        [NSThread sleepForTimeInterval:0.2];
+    } while (deadline.timeIntervalSinceNow > 0);
+    return NO;
+}
+
+/// 位置参照只需要可见且稳定，不能用其他按钮的点击状态推断它的位置。
+- (void)waitForLayout:(XCUIElement *)element {
+    XCTAssertTrue([self waitForStableElement:element requireHittable:NO timeout:10], @"布局未停稳：%@", element);
+}
+
+/// 对将要接收手势的控件等待布局稳定，保留原来的点击区域和手势类型。
+- (XCUIElement *)readyToTap:(XCUIElement *)element {
+    XCTAssertTrue([self waitForStableElement:element requireHittable:YES timeout:10], @"控件未停稳或不可点击：%@", element);
+    return element;
+}
+
+/// 等触摸目标就绪后只点击一次，业务结果由调用方检查。
+- (void)tapWhenReady:(XCUIElement *)element {
+    [[self readyToTap:element] tap];
+}
+
 /// 等待旧弹层退出，避免事件落在动画中的控件上。
 - (void)gone:(XCUIElement *)element {
     XCTAssertTrue([element waitForNonExistenceWithTimeout:10], @"控件未消失 %@", element);
 }
 
-/// 仅用于没有独立无障碍节点的首页入口，按窗口比例定位。
+/// 首页入口或弹层外空白没有独立节点，调用方需先等待所在页面停稳。
 - (void)tapX:(CGFloat)x y:(CGFloat)y {
     [[self.app coordinateWithNormalizedOffset:CGVectorMake(x, y)] tap];
 }
@@ -181,8 +213,9 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
     [self waitForHomeNav];
     XCUICoordinate *header = [self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.87)];
     [header pressForDuration:0.05 thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.25)]];
-    if (![self.app.staticTexts[@"第六周"] waitForExistenceWithTimeout:3]) [[self button:@"回到本周"] tap];
+    if (![self.app.staticTexts[@"第六周"] waitForExistenceWithTimeout:3]) [self tapWhenReady:[self button:@"回到本周"]];
     [self text:@"第六周"];
+    [self waitForLayout:[self text:@"周三"]];
 }
 
 /// 从抽屉标题栏下拉，避开课表网格的长按手势。

@@ -33,7 +33,7 @@ internal class CourseFlow(private val phone: Phone) {
         closeDetail()
       }
     }
-    find(By.text("回到本周")).click()
+    tap(By.text("回到本周"))
     waitForWeek(titles[current])
     device.pressBack()
     waitForHomeNav()
@@ -86,10 +86,10 @@ internal class CourseFlow(private val phone: Phone) {
     val choices = listOf("样例课程 10，教学楼 110", "样例课程 11，教学楼 111")
     openDetail(choices.first { device.hasObject(By.desc(it)) })
     val teachers = By.text(Pattern.compile("测试教师 3[01]"))
-    val first = find(teachers).text
-    val y = find(By.text("课程类型")).visibleCenter.y
+    val first = settledObject(teachers).text
+    val y = settledObject(By.text("课程类型")).visibleCenter.y
     device.swipe(device.displayWidth * 4 / 5, y, device.displayWidth / 5, y, 36)
-    find(By.text(if (first == "测试教师 30") "测试教师 31" else "测试教师 30"))
+    settledObject(By.text(if (first == "测试教师 30") "测试教师 31" else "测试教师 30"))
     closeDetail()
   }
 

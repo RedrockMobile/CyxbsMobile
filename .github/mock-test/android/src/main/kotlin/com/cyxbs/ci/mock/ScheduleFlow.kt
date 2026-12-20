@@ -18,7 +18,7 @@ internal class ScheduleFlow(private val phone: Phone) {
     val start = find(By.text(slot.getInt("first").toString())).visibleCenter.y
     val end = find(By.text(slot.getInt("last").toString())).visibleCenter.y
     check(device.drag(x, start, x, end, 70))
-    settledObject(By.desc("点击添加事务")).click()
+    tap(By.desc("点击添加事务"))
     fill(title, "Original")
     dismiss()
     find(By.desc("$title，Original"))
@@ -29,19 +29,22 @@ internal class ScheduleFlow(private val phone: Phone) {
   private fun fill(title: String, note: String? = null, link: Boolean = false, newTodo: Boolean = false) = with(phone) {
     // 只读详情也会暴露两个输入框，必须等编辑页出现才允许写入。
     find(By.desc("保存"))
-    find(fields)
+    settledObject(fields)
     val inputs = device.findObjects(fields).sortedBy { it.visibleBounds.top }
     check(inputs.size == 2) { "预期标题和备注两个输入框" }
     inputs.first().setText(title)
     if (note != null) inputs.last().setText(note)
+    // 保存会收起编辑层，先确认输入已反映到两个字段，不能只依赖输入动作已发送。
+    find(By.clazz("android.widget.EditText").text(title))
+    if (note != null) find(By.clazz("android.widget.EditText").text(note))
     if (link) {
-      find(By.textContains("关联清单")).click()
+      tap(By.textContains("关联清单"))
       find(By.textContains("已关联清单"))
       editTimeAndRepeat()
     }
     val time = find(timeRange).text
     android.util.Log.i("MockFlow", "日程 $title 时间 $time")
-    settledObject(By.desc("保存")).click()
+    tap(By.desc("保存"))
     // 新建清单后直接回到列表，只有事务和编辑已有清单会停留在只读详情。
     if (newTodo) gone(fields) else find(edit)
     find(By.text(title))
@@ -52,11 +55,11 @@ internal class ScheduleFlow(private val phone: Phone) {
 
   /** 验证每周重复切换后恢复单次，拖动结束小时滚轮，保存时核对时间确实发生变化。 */
   private fun editTimeAndRepeat() = with(phone) {
-    find(By.textContains("仅一次")).click()
-    find(By.text("周")).click()
+    tap(By.textContains("仅一次"))
+    tap(By.text("周"))
     find(By.text("按次数"))
     find(By.textContains("每周"))
-    find(By.text("仅一次")).click()
+    tap(By.text("仅一次"))
     // 停止重复后弹窗会缩短，等结束条件消失且时间入口停稳，再用同一控件点击。
     gone(By.text("按次数"))
     val time = settledObject(timeRange)
@@ -67,7 +70,7 @@ internal class ScheduleFlow(private val phone: Phone) {
     device.swipe(x, center.y, x, center.y - device.displayWidth / 11, 75)
     gone(By.text(before))
     settledObject(timeRange)
-    find(By.desc("返回")).click()
+    tap(By.desc("返回"))
     gone(By.text("—"))
   }
 
@@ -80,8 +83,8 @@ internal class ScheduleFlow(private val phone: Phone) {
 
   /** 调整已有事务。同步冲突测试不能改备注，否则会覆盖模拟远端写入。 */
   fun edit(old: String, title: String, link: Boolean = false) = with(phone) {
-    settledObject(By.descStartsWith("$old，")).click()
-    settledObject(edit).click()
+    tap(By.descStartsWith("$old，"))
+    tap(edit)
     fill(title, if (link) "Updated" else null, link)
     dismiss()
     find(By.descStartsWith("$title，"))
@@ -98,7 +101,7 @@ internal class ScheduleFlow(private val phone: Phone) {
     device.pressBack()
     // openList 等底栏归位后再点击，收起的课表仍可能保留星期文字。
     openList()
-    find(By.text("Linked")).click()
+    openCard("Linked")
     find(By.textContains("已关联清单"))
     delete()
     closeList()
@@ -108,40 +111,47 @@ internal class ScheduleFlow(private val phone: Phone) {
   private fun openList() = with(phone) {
     waitForHomeNav()
     homeEntry("邮子清单", 1.14)
-    find(add)
+    settledObject(add)
+    Unit
+  }
+
+  /** 首页摘要也有同名标题，等带备注的清单卡片完成布局后再点卡片中心，避开左侧勾选框。 */
+  private fun openCard(title: String) = with(phone) {
+    tap(By.clickable(true).hasDescendant(By.text(title)).hasDescendant(By.textStartsWith("备注：")))
+    find(edit)
     Unit
   }
 
   /** 点击返回图标返回首页，避免退出应用。 */
   private fun closeList() = with(phone) {
-    find(By.desc("返回")).click()
+    tap(By.desc("返回"))
     gone(add)
   }
 
   /** 清单独立创建、重新打开后编辑，完成和恢复后再删除。 */
   fun todo() = with(phone) {
     openList()
-    find(add).click()
+    tap(add)
     fill("Task", "Before", newTodo = true)
     awaitServer("Task", "Before")
-    settledObject(By.text("Task")).click()
-    settledObject(edit).click()
+    openCard("Task")
+    tap(edit)
     fill("Finished", "After")
     awaitServer("Finished", "After")
     dismiss()
-    settledObject(By.desc("标记完成")).click()
-    settledObject(By.desc("恢复未完成")).click()
+    tap(By.desc("标记完成"))
+    tap(By.desc("恢复未完成"))
     find(By.desc("标记完成"))
-    settledObject(By.text("Finished")).click()
+    openCard("Finished")
     delete()
     closeList()
   }
 
   /** 确认删除后等待服务端和页面共同收敛。 */
   fun delete() = with(phone) {
-    find(By.desc("删除")).click()
+    tap(By.desc("删除"))
     find(By.text("删除日程"))
-    find(By.text("删除")).click()
+    tap(By.text("删除"))
     gone(By.text("删除日程"))
     gone(edit)
     awaitServer()

@@ -17,14 +17,15 @@
         [self checkRows:weeks[@(i).stringValue] week:i];
         if (i == current) [self checkOverlap];
         if (i == 7) {
-            [[self button:@"样例课程 01，教学楼 101"] tap];
+            [self tapWhenReady:[self button:@"样例课程 01，教学楼 101"]];
             [self element:@"教学楼 101" type:XCUIElementTypeAny];
             [self text:@"测试教师 03"];
             [self closeCourse];
         }
     }
-    [[self button:@"回到本周"] tap];
+    [self tapWhenReady:[self button:@"回到本周"]];
     [self text:titles[current]];
+    [self waitForLayout:[self text:@"周三"]];
     [self closeWeek];
 }
 
@@ -87,12 +88,12 @@
 /// 完全重叠卡片只能看到上层，滑动底部详情检查另一堂课。
 - (void)checkOverlap {
     XCUIElement *upper = self.app.buttons[@"样例课程 10，教学楼 110"];
-    [(upper.exists ? upper : [self button:@"样例课程 11，教学楼 111"]) tap];
+    [self tapWhenReady:(upper.exists ? upper : [self button:@"样例课程 11，教学楼 111"])];
     [self text:@"课程类型"];
     NSString *first = self.app.staticTexts[@"测试教师 30"].exists ? @"测试教师 30" : @"测试教师 31";
-    [self text:first];
+    [self waitForLayout:[self text:first]];
     [self swipeLeftAt:0.86];
-    [self text:[first isEqual:@"测试教师 30"] ? @"测试教师 31" : @"测试教师 30"];
+    [self waitForLayout:[self text:[first isEqual:@"测试教师 30"] ? @"测试教师 31" : @"测试教师 30"]];
     [self closeCourse];
 }
 
@@ -116,5 +117,6 @@
     } else [self swipeLeftAt:0.5];
     // 翻页动画时相邻两周会同时在无障碍树中，等目标周落位后再取快照。
     XCTAssertTrue([self.app.staticTexts[title] waitForExistenceWithTimeout:8], @"未到达 %@", title);
+    [self waitForLayout:[self text:@"周三"]];
 }
 @end

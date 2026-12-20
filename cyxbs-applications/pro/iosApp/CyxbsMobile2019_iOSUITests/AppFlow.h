@@ -7,6 +7,14 @@
 - (XCUIElement *)element:(NSString *)name type:(XCUIElementType)type;
 - (XCUIElement *)button:(NSString *)name;
 - (XCUIElement *)text:(NSString *)name;
+/// 在指定时间内等待布局稳定，触摸目标额外检查可用性和命中区域。
+- (BOOL)waitForStableElement:(XCUIElement *)element requireHittable:(BOOL)requireHittable timeout:(NSTimeInterval)timeout;
+/// 读取位置或取快照前只等待布局稳定，静态文本不必接收触摸。
+- (void)waitForLayout:(XCUIElement *)element;
+/// 等点击目标停稳，超时直接报告测试失败。
+- (XCUIElement *)readyToTap:(XCUIElement *)element;
+/// 只在目标停稳后点击一次。
+- (void)tapWhenReady:(XCUIElement *)element;
 - (void)gone:(XCUIElement *)element;
 - (void)tapX:(CGFloat)x y:(CGFloat)y;
 - (NSDictionary *)request:(NSString *)action;

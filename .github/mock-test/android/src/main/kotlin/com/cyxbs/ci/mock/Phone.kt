@@ -49,8 +49,8 @@ internal class Phone(val device: UiDevice) {
 
   /** 课表浮层会遮挡其下方的无障碍树，优先按文字定位，仅首页入口使用相对坐标。 */
   fun homeEntry(label: String, heightInWidths: Double) {
-    val target = device.findObject(By.text(label))
-    if (target != null) target.click()
+    val target = By.text(label)
+    if (device.hasObject(target)) tap(target)
     else device.click(device.displayWidth / 5, (device.displayWidth * heightInWidths).toInt())
   }
 
@@ -88,7 +88,7 @@ internal class Phone(val device: UiDevice) {
     val x = device.displayWidth / 2
     device.swipe(x, bar.centerY() - device.displayWidth / 6, x, device.displayHeight / 3, 32)
     val title = find(By.text(Pattern.compile("整学期|第.+周")))
-    if (title.text != "第六周") find(By.text("回到本周")).click()
+    if (title.text != "第六周") tap(By.text("回到本周"))
     waitForWeek("第六周")
   }
 
@@ -112,15 +112,29 @@ internal class Phone(val device: UiDevice) {
     settledObject(By.text("周三"))
   }
 
-  /** 连续两次看到同一位置的控件后返回，避免使用滑动途中的旧坐标。 */
-  fun settledObject(selector: BySelector): UiObject2 {
+  /** 直接点击最后一次采样的中心，避免 Compose 重组后再次访问已失效的节点。 */
+  fun tap(selector: BySelector) {
+    val bounds = stableTarget(selector).second
+    check(device.click(bounds.centerX(), bounds.centerY())) { "未能发送点击：$selector" }
+  }
+
+  /** 需要读取文字或计算手势起点时，使用最后一次采样的控件。 */
+  fun settledObject(selector: BySelector): UiObject2 = stableTarget(selector).first
+
+  /** 连续两次看到控件可用且可见区域不变后返回，重组时丢弃已失效的采样。 */
+  private fun stableTarget(selector: BySelector): Pair<UiObject2, Rect> {
     var previous: Rect? = null
-    return checkNotNull(device.wait(Condition<UiDevice, UiObject2?> {
-      val target = it.findObject(selector)
-      val bounds = target?.visibleBounds
-      val settled = bounds != null && bounds == previous
-      previous = bounds
-      target.takeIf { settled }
+    return checkNotNull(device.wait(Condition<UiDevice, Pair<UiObject2, Rect>?> {
+      try {
+        val target = it.findObject(selector)
+        val bounds = target?.takeIf { it.isEnabled }?.visibleBounds?.takeUnless { it.isEmpty }
+        val result = if (target != null && bounds != null && bounds == previous) target to bounds else null
+        previous = bounds
+        result
+      } catch (_: StaleObjectException) {
+        previous = null
+        null
+      }
     }, 20_000L)) { "控件未停稳：$selector" }
   }
 

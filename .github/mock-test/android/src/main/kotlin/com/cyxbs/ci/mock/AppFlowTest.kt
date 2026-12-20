@@ -84,9 +84,9 @@ class AppFlowTest {
     val settings = waitForTag("mine_settings")
     device.click(settings.centerX(), settings.centerY())
     // 设置页转场期间文字可能已经出现，等实际可点的按钮位置停稳再触发网络检查。
-    settledObject(By.clickable(true).hasDescendant(By.text("退出登录"))).click()
+    tap(By.clickable(true).hasDescendant(By.text("退出登录")))
     find(By.text("是否退出登录？"))
-    settledObject(By.text("确定")).click()
+    tap(By.text("确定"))
     login()
   }
 
@@ -128,23 +128,32 @@ class AppFlowTest {
   fun merge() = with(phone) {
     openWeek()
     awaitServer("Revised", "RemoteNote")
-    find(By.desc("Revised，RemoteNote")).click()
+    tap(By.desc("Revised，RemoteNote"))
     find(By.text("RemoteNote"))
     schedules.delete()
   }
 
-  /** 复用同一份测试账号，首次登录和退出重登都处理协议提示。 */
+  /** 首次登录和退出重登都等待表单就绪，只提交一次，再分别检查登录响应和首页数据。 */
   private fun login() = with(phone) {
     val consent = By.text("同意并继续")
     val button = device.wait(Until.findObject(consent), 5_000L)
-    (button ?: find(By.desc("同意用户协议和隐私政策"))).click()
+    tap(if (button != null) consent else By.desc("同意用户协议和隐私政策"))
+    if (button != null) gone(consent)
     val input = By.clazz("android.widget.EditText")
     find(input)
     val fields = device.findObjects(input).sortedBy { it.visibleBounds.top }
     check(fields.size == 2) { "登录页预期有学号和密码两个输入框" }
-    fields.first().setText(requireNotNull(InstrumentationRegistry.getArguments().getString("mockTestStudent")))
-    fields.last().setText("000000")
-    find(By.text("登 录")).click()
+    val student = requireNotNull(InstrumentationRegistry.getArguments().getString("mockTestStudent"))
+    val password = "000000"
+    fields.first().setText(student)
+    fields.last().setText(password)
+    // Compose 异步更新输入状态，密码末位会从明文变为圆点，只核对输入长度。
+    find(By.clazz("android.widget.EditText").text(student))
+    find(By.clazz("android.widget.EditText").text(Pattern.compile(".{${password.length}}")))
+    val login = By.text("登 录")
+    tap(By.clickable(true).hasDescendant(login))
+    // 提交后登录动画会隐藏按钮。单独检查这一步，避免点击未生效时报成首页课表超时。
+    gone(login)
 
     find(By.text(Pattern.compile("今天和明天都没课咯～|样例课程 [0-9]{2}")))
     Unit
