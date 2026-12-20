@@ -19,7 +19,7 @@ flowchart LR
 
 | 工作流 | 触发条件 | 用途 |
 | --- | --- | --- |
-| [main.yml](workflows/main.yml) | 向 `develop` 或 `alpha/*` 发起 PR、追加提交、重新打开 PR，或手动运行 | 生成下载包，汇总双端测试结果 |
+| [Development PR CI](workflows/main.yml) | 向 `develop` 或 `alpha/*` 发起 PR、追加提交、重新打开 PR，或手动运行 | 生成下载包，汇总双端测试结果 |
 | [ios-daily.yml](workflows/ios-daily.yml) | 推送到 `develop`，按合入提交查找本仓库日常 PR（跳过直接推送和 `sync/ios-fix/*` 同步） | 仅在合入前勾选外测时触发 Xcode Cloud 归档、上传并申请外测 |
 | [ios-symbols.yml](workflows/ios-symbols.yml) | 日常、正式或拒审修复归档成功后 | 核对主应用 UUID，暂存 dSYM 并独立上传到 Bugly |
 | [android-test.yml](workflows/android-test.yml) | 由日常或发版工作流调用 | 在 Android 模拟器上检查线上更新并执行 UI 测试 |
@@ -72,7 +72,7 @@ GitHub 并行生成 Android 下载包、运行 Android 和 iOS 模拟器测试�
 
 成员可以从 PR 评论、飞书消息或 Actions 运行页的 **Artifacts** 直接下载真机包。文件名末尾是打包完成时的北京时间，例如 `CyxbsMobile-test-20261219-1550.apk`。日常 CI 用同一份测试证书签名 `pro` ARM64 包和独立测试 APK。这两个包通过临时附件 `android-ui` 传给模拟器，保留 1 天。
 
-下载包构建或双端自动化测试失败、意外跳过时，`Check PR Results` 会失败。飞书通知和 TestFlight 勾选评论不计入汇总。要阻止检查失败的 PR 合入，请在目标分支的保护规则中将 `Check PR Results` 设为必需检查。
+下载包构建或双端自动化测试失败、跳过或取消时，`Check PR Results` 会失败。飞书通知和 TestFlight 勾选评论不计入汇总。`develop` 要求该检查通过后才能合入，仓库管理员可绕过。发布 App 也保留绕过权限，用于自动回写。
 
 ## 发版 PR
 
@@ -122,7 +122,7 @@ flowchart TD
     GH --> NEXT["写入下一开发版本并同步 develop"]
     NEXT --> BUGLY["补传 Bugly mapping"]
     NEXT -.->|推送到 develop| WEB["部署 GitHub Pages"]
-    A -->|常规发版含 iOS| MATCH{"同提交、同版本有可复用的日常包？"}
+    A -->|常规发版含 iOS| MATCH{"同提交、同版本的日常包仍有效？"}
     MATCH -->|是| BUILD["核对并复用 TestFlight 的 Build ID"]
     MATCH -->|否| ARCHIVE["Cloud 按固定标签归档，不分发外测"]
     BUILD --> REVIEW["写入更新文案并提交 Apple 审核"]
@@ -290,13 +290,15 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 | --- | --- |
 | `release` 分支规则 | 要求来源分支跟上最新 `release`，至少 1 人审批，仅允许 **Create a merge commit** |
 | 新工作流的必需检查 | `Check Merge Eligibility`、`Check Release Title`、`Check Release Notes`、`Android / Check Release Version`、`Android / Build Release APK`、`Android / Check Release Artifacts`、`Android / Check Test Results`。iOS 检查汇总到 `Check Merge Eligibility` |
-| GitHub App | 用于 Android 版本回写和双端同步。仅给专用 App 配置所需的 `release` 和 `develop` 写入权限 |
+| GitHub App | 用于 Android 发布、版本回写和 iOS 单端回写。发布入口按机器人账号 ID 过滤版本回写提交，App 改名无需修改该判断 |
 | 发布 App 凭据 | 仓库变量 `RELEASE_APP_CLIENT_ID` 和 [github-release-app 环境](https://github.com/RedrockMobile/CyxbsMobile/settings/environments)的 Secret `RELEASE_APP_ENV_PRIVATE_KEY` 用于签发短期令牌。环境只放行 `release` 分支，用于核验签名请求、发布和同步。请勿将同名私钥存到仓库级 Secrets |
 | 仓库 Secrets | 发版编译只注入客户端使用的 `BUGLY_APP_ID`、`UM_APP_KEY`、`UM_PUSH_SECRET`、`AMAP_APIKEY`。日常编译留空。保留的 Sophix、友盟分享配置暂不注入 |
 | `github-android-signing` 环境 | 只放行 `release` 分支。Secrets 为签名文件的单行 Base64 `ANDROID_KEYSTORE_BASE64`、`ANDROID_RELEASE_KEY_ALIAS`、`ANDROID_RELEASE_KEY_PASSWORD`、`ANDROID_RELEASE_STORE_PASSWORD` |
 | `github-release-app` 环境 | 官网写入使用 `ANDROID_RELEASE_TOKEN`，可选的 Bugly mapping 上传使用 `ANDROID_BUGLY_APP_KEY` 和仓库的 `BUGLY_APP_ID` |
 
-**切换发布 App 私钥时**，先把新工作流合入 `develop`，再用 `sync-release` 部署并确认自动回写成功。随后到 [GitHub App 设置](https://github.com/organizations/RedrockMobile/settings/apps/redrockmobile-android-release/key_pairs)撤销旧私钥，再删除仓库 Secret `RELEASE_APP_PRIVATE_KEY`。最后开启 App 的组织成员 **Members / Read-only** 权限，请组织管理员批准安装权限变更。
+**切换发布 App 私钥时**，先把新工作流合入 `develop`，再用 `sync-release` 部署并确认自动回写成功。随后在[组织的 Registered GitHub Apps](https://github.com/organizations/RedrockMobile/settings/apps)选择发布 App，在 **Credentials → Key pairs** 撤销旧私钥，再删除仓库 Secret `RELEASE_APP_PRIVATE_KEY`。最后开启 App 的组织成员 **Members / Read-only** 权限，请组织管理员批准安装权限变更。
+
+`develop` 的[必需状态检查规则](https://github.com/RedrockMobile/CyxbsMobile/settings/rules/30027933)只要求 GitHub Actions 的 **Check PR Results**，仓库管理员和发布 App 可绕过。原有 PR 审批数量保持不变。
 
 等新工作流合入 `develop` 后，再到 [release 规则集](https://github.com/RedrockMobile/CyxbsMobile/settings/rules/23976526) 替换以下必需检查，来源均选 GitHub Actions。提前切换会让旧工作流一直等待新检查。
 

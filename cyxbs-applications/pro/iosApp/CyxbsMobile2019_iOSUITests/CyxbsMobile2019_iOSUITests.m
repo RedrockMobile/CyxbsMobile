@@ -50,9 +50,9 @@
 
 /// 账号组验证退出重登，日程组使用自己的全新模拟器登录一次即可。
 - (void)relogin {
-    // 课表抽屉在首页上层，部分系统无法直接读取下层的「设置」行。
     [[self element:@"home_nav_mine" type:XCUIElementTypeAny] tap];
-    [self tapX:0.2 y:self.app.frame.size.width * 1.33 / self.app.frame.size.height];
+    // 共用「我的」页标识，避免用固定坐标点到转场前的页面。
+    [[self element:@"mine_settings" type:XCUIElementTypeAny] tap];
     [[self element:@"退出登录" type:XCUIElementTypeAny] tap];
     [self element:@"是否退出登录？" type:XCUIElementTypeAny];
     [[self element:@"确定" type:XCUIElementTypeAny] tap];
@@ -63,9 +63,21 @@
 - (void)login {
     NSString *student = NSProcessInfo.processInfo.environment[@"CYXBS_MOCK_TEST_STUDENT"];
     XCTAssertTrue(student.length > 0);
-    XCUIElement *consent = self.app.staticTexts[@"同意并继续"];
-    if ([consent waitForExistenceWithTimeout:5]) [consent tap];
-    else [[self button:@"同意用户协议和隐私政策"] tap];
+    // 点弹窗按钮本身并等待关闭。按钮里的同名文字存在时，弹窗可能仍处于转场。
+    XCUIElement *consent = self.app.buttons[@"同意并继续"];
+    XCUIElement *checkbox = self.app.buttons[@"同意用户协议和隐私政策"];
+    NSPredicate *ready = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        if (consent.exists) return consent.hittable;
+        return checkbox.exists && checkbox.hittable;
+    }];
+    XCTestExpectation *agreement = [self expectationForPredicate:ready evaluatedWithObject:self.app handler:nil];
+    [self waitForExpectations:@[agreement] timeout:20];
+    if (consent.exists) {
+        [consent tap];
+        [self gone:consent];
+    } else {
+        [checkbox tap];
+    }
     XCUIElement *number = [self element:@"请输入学号" type:XCUIElementTypeTextView];
     [number tap];
     [number typeText:student];

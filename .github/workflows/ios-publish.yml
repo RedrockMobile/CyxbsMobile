@@ -70,6 +70,7 @@ jobs:
 
   # iOS 单端发版同步合并记录。双端发版由 Android 版本回写任务统一处理。
   sync_release:
+    name: Release History
     needs: pin_source
     if: >-
       ${{ !cancelled() && endsWith(fromJSON(inputs.pr).title, '-ios') &&
@@ -109,6 +110,7 @@ jobs:
 
   # 新归档的符号上传与提审并行，复用的日常包已经上传过符号。
   bugly:
+    name: Symbols
     needs: archive
     uses: ./.github/workflows/ios-symbols.yml
     with:

@@ -5,6 +5,7 @@ const { join } = require('node:path');
 const { bundleId, request, required } = require('./app_store_connect.cjs');
 const { checkDistribution, rejectionReasons } = require('./rejection.cjs');
 const { fixSourceNumber } = require('./review.cjs');
+const { isDailyBuildExpired } = require('./release_candidate.cjs');
 const { archiveVersion } = require('./xcode_cloud_candidate.cjs');
 
 const automaticRelease = 'AFTER_APPROVAL';
@@ -111,16 +112,25 @@ async function pinRelease({ github, context }, pr, plan) {
   return { tag, sha, version: plan.version };
 }
 
-/** 合入后先核对 PR 与候选清单，仅需重打时创建 Cloud 构建标签。 */
+/** 审批期间原 Build 可能过期。正式归档始终固定通过候选检查的提交和目标版本。 */
+async function planReleaseArchive(client, pr, plan, candidate) {
+  if (candidate.rebuild) return pinRelease(client, pr, plan);
+  if (isDailyBuildExpired(candidate)) {
+    console.log(`日常 Build ${candidate.buildId} 在候选检查后过期，按已测试提交重新归档。`);
+    return pinRelease(client, pr, plan);
+  }
+}
+
+/** 合入后先核对 PR 与候选清单，再决定是否提交独立归档。 */
 async function prepareRelease(client) {
   const { pr, plan } = readMergedRelease();
-  const candidate = readCandidate(pr, plan);
-  if (candidate.rebuild) return pinRelease(client, pr, plan);
+  return planReleaseArchive(client, pr, plan, readCandidate(pr, plan));
 }
 
 /** 重打时只允许使用本次独立归档的同提交、同版本 Build，重跑提审不再触发 Cloud。 */
 function resolveBuild(candidate) {
-  if (!candidate.rebuild) return candidate;
+  // PR 计划可能标记为复用，仍以合入后独立归档输出的 Build 为准。
+  if (!candidate.rebuild && !process.env.IOS_ARCHIVE_CANDIDATE) return candidate;
   const build = JSON.parse(required('IOS_ARCHIVE_CANDIDATE'));
   if (build.sourceSha !== candidate.sourceSha || build.version !== candidate.version
       || !build.cloudRunId || !build.buildId || !build.buildNumber) {
@@ -348,4 +358,4 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { resubmitFix, prepareRelease, pinRelease, resolveBuild };
+module.exports = { resubmitFix, prepareRelease, pinRelease, planReleaseArchive, resolveBuild };
