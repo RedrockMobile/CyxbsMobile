@@ -78,15 +78,11 @@ class AppFlowTest {
 
   /** 课表组验证退出再登录，日程组独立登录。 */
   private fun relogin() = with(phone) {
-    val mine = waitForTag("home_nav_mine")
-    device.click(mine.centerX(), mine.centerY())
-    // 等「我的」页的设置行实际进入窗口，避免在转场中误点发现页的邮子清单。
-    val settings = waitForTag("mine_settings")
-    device.click(settings.centerX(), settings.centerY())
-    // 设置页转场期间文字可能已经出现，等实际可点的按钮位置停稳再触发网络检查。
-    tap(By.clickable(true).hasDescendant(By.text("退出登录")))
+    tapTag("home_nav_mine")
+    tapTag("mine_settings")
+    tapText("退出登录")
     find(By.text("是否退出登录？"))
-    tap(By.text("确定"))
+    tapText("确定")
     login()
   }
 
@@ -128,7 +124,7 @@ class AppFlowTest {
   fun merge() = with(phone) {
     openWeek()
     awaitServer("Revised", "RemoteNote")
-    tap(By.desc("Revised，RemoteNote"))
+    tapDesc("Revised，RemoteNote")
     find(By.text("RemoteNote"))
     schedules.delete()
   }
@@ -145,23 +141,21 @@ class AppFlowTest {
         else -> null
       }
     }, UI_TIMEOUT_MS)) { "未显示登录协议入口" }
-    tap(entry)
-    if (entry === consent) gone(consent)
-    val input = By.clazz("android.widget.EditText")
-    find(input)
-    val fields = device.findObjects(input).sortedBy { it.visibleBounds.top }
-    check(fields.size == 2) { "登录页预期有学号和密码两个输入框" }
+    if (entry === consent) {
+      tapText("同意并继续")
+      gone(consent)
+    } else tapDesc("同意用户协议和隐私政策")
     val student = requireNotNull(InstrumentationRegistry.getArguments().getString("mockTestStudent"))
     val password = "000000"
-    fields.first().setText(student)
-    fields.last().setText(password)
+    fillField("login_student", student)
+    fillField("login_password", password)
     // Compose 异步更新输入状态，密码末位会从明文变为圆点，只核对输入长度。
     find(By.clazz("android.widget.EditText").text(student))
     find(By.clazz("android.widget.EditText").text(Pattern.compile(".{${password.length}}")))
-    val login = By.text("登 录")
-    tap(By.clickable(true).hasDescendant(login))
+    val login = "登 录"
+    tapText(login)
     // 提交后登录动画会隐藏按钮。单独检查这一步，避免点击未生效时报成首页课表超时。
-    gone(login)
+    gone(By.text(login))
 
     find(By.text(Pattern.compile("今天和明天都没课咯～|样例课程 [0-9]{2}")))
     Unit

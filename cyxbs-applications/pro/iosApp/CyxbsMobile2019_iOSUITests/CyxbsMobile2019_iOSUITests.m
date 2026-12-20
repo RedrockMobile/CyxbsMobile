@@ -97,11 +97,9 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
     BOOL showsDialog = [agreement.label isEqualToString:consentTitle];
     [self tapWhenReady:agreement];
     if (showsDialog) [self gone:self.app.buttons[consentTitle]];
-    XCUIElement *number = [self element:@"请输入学号" type:XCUIElementTypeTextView];
-    [self tapWhenReady:number];
+    XCUIElement *number = [self focusField:@"login_student"];
     [number typeText:student];
-    XCUIElement *password = [self element:@"默认统一认证码后六位" type:XCUIElementTypeTextView];
-    [self tapWhenReady:password];
+    XCUIElement *password = [self focusField:@"login_password"];
     [password typeText:@"000000"];
     [self tapWhenReady:[self text:@"登录"]];
     [self tapWhenReady:[self button:@"登 录"]];
@@ -195,14 +193,37 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
     [[self readyToTap:element] tap];
 }
 
+/// 转场可能吞掉首次聚焦，只在输入前允许重新点同一输入框，不重复输入或提交。
+- (XCUIElement *)focusField:(NSString *)tag {
+    XCUIElement *field = self.app.textViews[tag];
+    NSPredicate *focused = [NSPredicate predicateWithFormat:@"identifier == %@ AND hasKeyboardFocus == YES", tag];
+    XCUIElement *target = [self.app.textViews matchingPredicate:focused].firstMatch;
+    [self tapWhenReady:field];
+    if (![target waitForExistenceWithTimeout:5]) {
+        [self tapWhenReady:field];
+        XCTAssertTrue([target waitForExistenceWithTimeout:AppFlowTimeout], @"输入框未获得键盘焦点：%@", tag);
+    }
+    return field;
+}
+
+/// Compose 将拦截穿透的底部面板暴露为按钮。按内部控件找面板，不能把内部控件自身当作弹窗边界。
+- (void)dismissSheetContaining:(NSString *)identifier type:(XCUIElementType)type {
+    XCUIElement *sheet = [self.app.buttons containingType:type identifier:identifier].firstMatch;
+    [self waitForLayout:sheet];
+    CGRect screen = self.app.frame;
+    CGRect panel = CGRectIntersection(screen, sheet.frame);
+    XCTAssertFalse(CGRectIsEmpty(panel), @"未找到弹窗可见区域：%@", identifier);
+    CGPoint point = CGPointMake(CGRectGetMidX(screen), (CGRectGetMinY(screen) + CGRectGetMinY(panel)) / 2);
+    XCTAssertTrue(CGRectContainsPoint(screen, point) && !CGRectContainsPoint(panel, point),
+                  @"弹窗外没有可点击区域：%@", identifier);
+    XCUICoordinate *origin = [self.app coordinateWithNormalizedOffset:CGVectorMake(0, 0)];
+    [[origin coordinateWithOffset:CGVectorMake(point.x - screen.origin.x, point.y - screen.origin.y)] tap];
+    [self gone:sheet];
+}
+
 /// 等待旧弹层退出，避免事件落在动画中的控件上。
 - (void)gone:(XCUIElement *)element {
     XCTAssertTrue([element waitForNonExistenceWithTimeout:AppFlowTimeout], @"控件未消失 %@", element);
-}
-
-/// 首页入口或弹层外空白没有独立节点，调用方需先等待所在页面停稳。
-- (void)tapX:(CGFloat)x y:(CGFloat)y {
-    [[self.app coordinateWithNormalizedOffset:CGVectorMake(x, y)] tap];
 }
 
 /// 转场时首页可能已出现在无障碍树里，等到底栏可以响应触摸再继续。
@@ -213,21 +234,24 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
     [self waitForExpectations:@[visible] timeout:AppFlowTimeout];
 }
 
-/// 从底部课表摘要向上拖动，兼容事务占用摘要的情况。
+/// 抽屉标题栏自带展开动作，摘要内容随日程变化时仍能准确定位。
 - (void)openWeek {
     [self waitForHomeNav];
-    XCUICoordinate *header = [self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.87)];
-    [header pressForDuration:0.05 thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.25)]];
+    [self tapWhenReady:[self element:@"home_course_header" type:XCUIElementTypeAny]];
     if (![self.app.staticTexts[@"第六周"] waitForExistenceWithTimeout:8]) [self tapWhenReady:[self button:@"回到本周"]];
     [self text:@"第六周"];
     [self waitForLayout:[self text:@"周三"]];
 }
 
-/// 从抽屉标题栏下拉，避开课表网格的长按手势。
+/// 从标题栏拖到课表下半部，使拖动距离跟随实际课表高度，避免短滑动后抽屉回弹。
 - (void)closeWeek {
-    XCUICoordinate *header = [self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.12)];
-    [header pressForDuration:0.05 thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.85)]];
-    // 抽屉收起后仍有少量课表节点留在屏幕底部，底栏重新出现才表示已回到首页。
+    XCUIElement *header = [self readyToTap:[self element:@"home_course_header" type:XCUIElementTypeAny]];
+    XCUIElement *pager = [self element:@"course_week_pager" type:XCUIElementTypeAny];
+    XCUICoordinate *start = [header coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.5)];
+    XCUICoordinate *end = [pager coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.8)];
+    [start pressForDuration:0.05 thenDragToCoordinate:end];
+    // 抽屉展开时底栏仍有一小部分可触摸，要确认被遮挡的首页内容已经恢复。
+    [self waitForLayout:[self element:@"schedule_feed_title" type:XCUIElementTypeAny]];
     [self waitForHomeNav];
 }
 @end

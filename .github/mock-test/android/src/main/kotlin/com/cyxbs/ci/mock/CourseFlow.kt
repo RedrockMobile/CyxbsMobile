@@ -5,7 +5,6 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Condition
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
 import java.util.regex.Pattern
 import kotlin.math.abs
 
@@ -33,7 +32,7 @@ internal class CourseFlow(private val phone: Phone) {
         closeDetail()
       }
     }
-    tap(By.text("回到本周"))
+    tapText("回到本周")
     waitForWeek(titles[current])
     device.pressBack()
     waitForHomeNav()
@@ -87,17 +86,17 @@ internal class CourseFlow(private val phone: Phone) {
     openDetail(choices.first { device.hasObject(By.desc(it)) })
     val teachers = By.text(Pattern.compile("测试教师 3[01]"))
     val first = settledObject(teachers).text
-    val y = settledObject(By.text("课程类型")).visibleCenter.y
-    device.swipe(device.displayWidth * 4 / 5, y, device.displayWidth / 5, y, 36)
+    // 两门重叠样例都是必修课，沿同一行从课程类型值滑向标签。
+    val start = settledObject(By.text("必修")).visibleCenter
+    val end = settledObject(By.text("课程类型")).visibleCenter
+    check(device.swipe(start.x, start.y, end.x, end.y, 36))
     settledObject(By.text(if (first == "测试教师 30") "测试教师 31" else "测试教师 30"))
     closeDetail()
   }
 
-  /** 翻页收尾可能消耗第一次点击，仅在详情未打开时重试。 */
+  /** 等课程卡片停稳后只触发一次，须实际打开详情才继续。 */
   private fun openDetail(label: String) = with(phone) {
-    val card = By.desc(label).clickable(true)
-    settledObject(card).click(100)
-    if (!device.wait(Until.hasObject(By.text("课程类型")), 8_000L)) settledObject(card).click(100)
+    tapDesc(label)
     find(By.text("课程类型"))
     Unit
   }

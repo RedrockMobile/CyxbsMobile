@@ -6,44 +6,42 @@
 - (void)create:(NSString *)title slot:(NSString *)name {
     [self openWeek];
     NSDictionary *slot = self.plan[@"slots"][name];
-    CGFloat x = CGRectGetMidX([self text:slot[@"day"]].frame) / self.app.frame.size.width;
-    CGFloat y = CGRectGetMidY([self text:[slot[@"first"] stringValue]].frame) / self.app.frame.size.height;
-    CGFloat end = CGRectGetMidY([self text:[slot[@"last"] stringValue]].frame) / self.app.frame.size.height;
-    [[self.app coordinateWithNormalizedOffset:CGVectorMake(x, y)] pressForDuration:0.85
-        thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(x, end)]];
+    XCUIElement *day = [self text:slot[@"day"]];
+    XCUIElement *first = [self text:[slot[@"first"] stringValue]];
+    XCUIElement *last = [self text:[slot[@"last"] stringValue]];
+    // 课表空白格没有独立节点，从星期列平移到实际起止节次的交点。
+    XCUICoordinate *column = [day coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.5)];
+    CGFloat headerY = CGRectGetMidY(day.frame);
+    XCUICoordinate *start = [column coordinateWithOffset:CGVectorMake(0, CGRectGetMidY(first.frame) - headerY)];
+    XCUICoordinate *end = [column coordinateWithOffset:CGVectorMake(0, CGRectGetMidY(last.frame) - headerY)];
+    [start pressForDuration:0.85 thenDragToCoordinate:end];
     [self tapWhenReady:[self button:@"点击添加事务"]];
     [self fillTitle:title note:@"Original" link:NO];
     [self dismissDetail];
     [self button:[title stringByAppendingString:@"，Original"]];
 }
 
-/// 点击标题或备注输入框，替换整段内容，并在保存前确认界面接收了输入。
-- (void)replaceField:(NSUInteger)index value:(NSString *)value {
-    XCUIElement *field = [self.app.textViews elementBoundByIndex:index];
-    if (![self waitForStableElement:field requireHittable:YES timeout:6]) {
-        // 标题的输入法动作是“下一项”。让面板先把备注移到键盘上方，避免误滑下层课表。
-        if (index == 1 && self.app.keyboards.firstMatch.exists) {
-            [[self.app.textViews elementBoundByIndex:0] typeText:@"\n"];
-        }
-        XCTAssertTrue([self waitForStableElement:field requireHittable:YES timeout:AppFlowTimeout], @"%@输入框未停稳或不可点击：%@",
-                      index == 0 ? @"标题" : @"备注", field);
+/// 按稳定标识替换标题或备注，不依赖输入框在页面中的顺序。
+- (void)replaceField:(NSString *)tag value:(NSString *)value {
+    // 键盘挡住备注时，先用标题的“下一项”将备注移入可见范围。
+    if ([tag isEqualToString:@"schedule_note"] && self.app.keyboards.firstMatch.exists &&
+        ![self waitForStableElement:self.app.textViews[tag] requireHittable:YES timeout:6]) {
+        [self.app.textViews[@"schedule_title"] typeText:@"\n"];
     }
+    XCUIElement *field = [self focusField:tag];
     NSString *old = field.value;
-    // 测试文本都在一行内，点输入框右侧把光标放到末尾，再逐字删除，避免依赖选词手势。
-    [[field coordinateWithNormalizedOffset:CGVectorMake(0.95, 0.5)] tap];
     NSString *deletes = [@"" stringByPaddingToLength:old.length withString:XCUIKeyboardKeyDelete startingAtIndex:0];
     [field typeText:[deletes stringByAppendingString:value]];
-    XCTAssertEqualObjects(field.value, value, @"%@未完整替换", index == 0 ? @"标题" : @"备注");
+    XCTAssertEqualObjects(field.value, value, @"%@未完整替换", tag);
 }
 
 /// 保存前核对关联状态；新建清单直接回列表，其余路径保留详情。
 - (void)fillTitle:(NSString *)title note:(NSString *)note link:(BOOL)link {
     [self button:@"保存"];
-    [self replaceField:0 value:title];
-    if (note) [self replaceField:1 value:note];
+    [self replaceField:@"schedule_title" value:title];
+    if (note) [self replaceField:@"schedule_note" value:note];
     if (link) {
-        // 信息栏两行的辅助触摸区域会相交，点下沿，避免系统将点击交给上一行的日期。
-        [[[self readyToTap:[self button:@"relation"]] coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.87)] tap];
+        [self tapWhenReady:[self button:@"relation"]];
         XCTAssertTrue([[self button:@"relation"].label containsString:@"已关联清单"]);
         [self editTimeAndRepeat];
     }
@@ -61,7 +59,7 @@
 
 /// 切换每周后还原为单次。慢速拖动结束小时，避免惯性滚动跨天。
 - (void)editTimeAndRepeat {
-    [[[self readyToTap:[self button:@"repeat"]] coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.87)] tap];
+    [self tapWhenReady:[self button:@"repeat"]];
     [self tapWhenReady:[self button:@"周"]];
     [self element:@"按次数" type:XCUIElementTypeAny];
     XCTAssertTrue([[self button:@"repeat"].label containsString:@"每周"]);
@@ -73,22 +71,20 @@
     XCTAssertTrue([[self button:@"repeat"].label containsString:@"仅一次"]);
     NSString *before = [self button:@"time"].label;
     [self tapWhenReady:[self button:@"time"]];
-    XCUIElement *separator = self.app.staticTexts[@"—"];
-    // 分隔线与两侧滚轮在同一行，只读取其稳定后的纵坐标，手势落在右侧的结束小时列。
-    [self waitForLayout:separator];
-    XCUICoordinate *center = [separator coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.5)];
-    XCUICoordinate *hour = [center coordinateWithOffset:CGVectorMake(self.app.frame.size.width * 0.14, 0)];
-    [hour pressForDuration:0.15 thenDragToCoordinate:[hour coordinateWithOffset:CGVectorMake(0, -36)]
-              withVelocity:100 thenHoldForDuration:0.3];
+    // 只在结束小时列内拖动一格，不借助分隔线或屏幕宽度推算位置。
+    XCUIElement *wheel = [self element:@"schedule_end_hour" type:XCUIElementTypeAny];
+    [self waitForLayout:wheel];
+    XCUICoordinate *start = [wheel coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.7)];
+    XCUICoordinate *end = [wheel coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.35)];
+    [start pressForDuration:0.15 thenDragToCoordinate:end withVelocity:100 thenHoldForDuration:0.3];
     [self tapWhenReady:[self button:@"返回"]];
-    [self gone:self.app.staticTexts[@"—"]];
+    [self gone:wheel];
     XCTAssertNotEqualObjects(before, [self button:@"time"].label);
 }
 
-/// 点击弹层以外收起，避免将触摸交给尚未退出的键盘。
+/// 保存后回到只读详情，此时才有编辑按钮。
 - (void)dismissDetail {
-    [self waitForLayout:[self button:@"编辑"]];
-    [self tapX:0.5 y:0.28];
+    [self dismissSheetContaining:@"编辑" type:XCUIElementTypeButton];
     [self gone:self.app.buttons[@"编辑"]];
 }
 
@@ -101,11 +97,10 @@
     [self button:link ? @"Linked，Updated" : @"Revised，Original"];
 }
 
-/// 首页下层入口会被课表抽屉遮住无障碍节点，取有无临期条均落在清单卡片内的位置。
+/// 直接点首页清单标题，避免误开卡片里的具体事项。
 - (void)openList {
-    // 上一个场景可能刚刚从清单返回。等首页恢复后再发送坐标点击。
     [self waitForHomeNav];
-    [self tapX:0.2 y:self.app.frame.size.width * 1.35 / self.app.frame.size.height];
+    [self tapWhenReady:[self element:@"schedule_feed_title" type:XCUIElementTypeAny]];
     // 页面转场时下层课表摘要也可能包含同名按钮。进入列表后只点卡片内的标题文字。
     XCTAssertTrue([self.app.buttons[@"新建事项"] waitForExistenceWithTimeout:AppFlowTimeout]);
 }
@@ -125,8 +120,7 @@
 /// 清单退出动画中首页已可见，但上滑会落到清单上。先等旧页面退出再切换场景。
 - (void)closeList {
     // 后端已收到删除请求时，详情层可能仍在退出。等清单返回键可点击后只点一次。
-    XCUIElement *back = [self readyToTap:[self button:@"返回"]];
-    [[back coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.5)] tap];
+    [self tapWhenReady:[self button:@"返回"]];
     [self gone:self.app.buttons[@"新建事项"]];
 }
 
@@ -195,7 +189,7 @@
     [self openWeek];
     [self tapWhenReady:[self button:@"Revised，RemoteNote"]];
     [self button:@"编辑"];
-    XCTAssertEqualObjects([self.app.textViews elementBoundByIndex:1].value, @"RemoteNote");
+    XCTAssertEqualObjects(self.app.textViews[@"schedule_note"].value, @"RemoteNote");
     [self deleteDetail];
 }
 @end

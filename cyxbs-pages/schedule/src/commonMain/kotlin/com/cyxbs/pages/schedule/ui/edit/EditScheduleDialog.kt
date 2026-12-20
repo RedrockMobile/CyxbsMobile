@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -59,6 +60,10 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.ParentDataModifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -71,6 +76,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -513,6 +519,7 @@ private fun ScheduleContent(
             showKeyboardOnFocus = false,
           ),
           modifier = Modifier.fillMaxWidth()
+            .testTag("schedule_title")
             .focusRequester(focusRequester)
             .plusDsl {
               if (uiState is ScheduleUi.Show) {
@@ -591,7 +598,7 @@ private fun ScheduleContent(
           enabled = uiState is ScheduleUi.Edit,
           cursorBrush = SolidColor(colors.positive),
           textStyle = TextStyle(fontSize = 15.sp, color = colors.tvLv2),
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().testTag("schedule_note"),
         )
         val isShowHint by rememberDerivedStateOfStructure {
           uiState is ScheduleUi.Edit && modelState.detail.text.isEmpty()
@@ -922,12 +929,26 @@ private fun InfoRow(
       onClick = if (editable && categories.isNotEmpty()) onClickCategory else null,
     )
   }
+  val lineHeight = 13.sp
+  val rowGap = 5.dp
+  val configuration = LocalViewConfiguration.current
+  // 默认 48dp 的纵向触摸范围会覆盖相邻两行，iOS 还会裁掉下半行被备注框遮住的部分。
+  // 只让信息项向上下各扩展半个行间距，保留平台的横向触摸范围和其他手势配置。
+  val rowHeight = with(LocalDensity.current) { lineHeight.toDp() } + rowGap
+  val linkConfiguration = remember(configuration, rowHeight) {
+    object : ViewConfiguration by configuration {
+      override val minimumTouchTargetSize = DpSize(
+        configuration.minimumTouchTargetSize.width,
+        minOf(configuration.minimumTouchTargetSize.height, rowHeight),
+      )
+    }
+  }
   StableInfoFlowRow(
     modifier = Modifier.fillMaxWidth().clipToBounds(),
     horizontalSpacing = 10.dp,
-    verticalSpacing = 5.dp,
+    verticalSpacing = rowGap,
   ) {
-    buildList {
+    val items = buildList {
       // 日期、时间、提醒固定排在最前，只有实际宽度不足时才由 FlowRow 顺序换行。
       add(dateSegment)
       add(timeSegment)
@@ -936,14 +957,17 @@ private fun InfoRow(
       if (showCourseRelation) add(relationSegment)
       // 原生事务没有清单分组；关联清单后才开放分组选择，并以默认灰色进入清单体系。
       if (modelState.kind == ScheduleKind.TODO || modelState.isInTodoList) add(categorySegment)
-    }.forEach {
-      BasicText(
-        text = it.annotatedText,
-        style = TextStyle(fontSize = 13.sp, lineHeight = 13.sp, color = colors.tvLv2),
-        inlineContent = it.inlineContent,
-        maxLines = 1,
-        modifier = Modifier.infoRowSuggestedRow(it.suggestedRow),
-      )
+    }
+    CompositionLocalProvider(LocalViewConfiguration provides linkConfiguration) {
+      items.forEach { item ->
+        BasicText(
+          text = item.annotatedText,
+          style = TextStyle(fontSize = 13.sp, lineHeight = lineHeight, color = colors.tvLv2),
+          inlineContent = item.inlineContent,
+          maxLines = 1,
+          modifier = Modifier.infoRowSuggestedRow(item.suggestedRow),
+        )
+      }
     }
   }
 }

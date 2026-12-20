@@ -180,9 +180,9 @@ flowchart LR
 | Android | Ubuntu，Medium Phone（1080×2400，420 dpi），Google APIs 16 KB x86_64 镜像 | 每组下载同一份 ARM64 包，[UI Automator](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/AppFlowTest.kt) 使用配套测试 APK |
 | iOS | GitHub macOS，正式工程的 `CyxbsMockTests` Scheme | [XCUITest](../cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOSUITests/) 通过 `ios-ui` 附件复用应用、测试程序和 `xctestrun`，保留 1 天。启动模拟器的同时下载并解包 |
 
-CI 将每组临时模拟器的系统语言设为简体中文，地区设为中国。Android 的 16 KB 兼容提示同时支持中英文。双端通过底栏标识判断课表是否收起，不依赖导航文案。
+CI 将每组临时模拟器的系统语言设为简体中文，地区设为中国。Android 的 16 KB 兼容提示同时支持中英文。收起课表时，Android 使用系统返回并等待底栏停稳，iOS 从标题栏下拉并确认首页清单标题重新出现。
 
-仅 Android 更新组访问线上接口。其他组从首次登录开始，各自启动[临时 HTTP 后端](mock-test/run.py)，共用[课表数据](mock-test/fixtures/course.json)。关联操作在同一设备上按顺序执行。
+仅 Android 更新组访问线上更新接口。其他组从首次登录开始，各自启动[临时 HTTP 后端](mock-test/run.py)，共用[课表数据](mock-test/fixtures/course.json)。iOS 模拟器注入本地后端地址时跳过阿里云 HTTPDNS，真机和普通模拟器构建保留线上解析。关联操作在同一设备上按顺序执行。
 
 | 场景 | 检查内容 |
 | --- | --- |
@@ -190,6 +190,8 @@ CI 将每组临时模拟器的系统语言设为简体中文，地区设为中�
 | 事务 | 在空闲日随机选取同一半天的起止节次，长按拖动、新建、编辑、关联清单，核对两处显示并删除 |
 | 清单 | 新增、编辑标题与备注、完成、恢复、删除 |
 | 离线与合并 | 最后单独运行。日程接口不可用时新增，恢复后检查补传。模拟远端改备注和本地改标题，重启后核对后端和页面是否同时保留两次修改 |
+
+新增用例时，按文字、无障碍描述或 Compose `testTag` 定位控件，找不到就让测试失败。滑动和长按以实际控件或课表的星期、节次为参照。只有点弹窗外部关闭时可以用坐标，点击前须确认落点在屏幕内、弹窗实际边界外。
 
 Android 首次离线新增会切换模拟器飞行模式，恢复网络后在原进程检查补传。iOS 通过临时后端返回 503 模拟服务中断，恢复后重启应用检查补传。
 

@@ -18,8 +18,11 @@ static const NSTimeInterval AppFlowTimeout = 30;
 - (XCUIElement *)readyToTap:(XCUIElement *)element;
 /// 只在目标停稳后点击一次。
 - (void)tapWhenReady:(XCUIElement *)element;
+/// 按输入框标识获取键盘焦点，返回后才允许调用 typeText。
+- (XCUIElement *)focusField:(NSString *)tag;
+/// 从弹窗内的唯一控件定位面板，只在面板上方有可用区域时点击背景。
+- (void)dismissSheetContaining:(NSString *)identifier type:(XCUIElementType)type;
 - (void)gone:(XCUIElement *)element;
-- (void)tapX:(CGFloat)x y:(CGFloat)y;
 - (NSDictionary *)request:(NSString *)action;
 - (void)expectTitle:(NSString *)title note:(NSString *)note;
 - (void)waitForHomeNav;

@@ -24,6 +24,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.cyxbs.components.config.compose.theme.LocalAppColors
 import com.cyxbs.components.view.wheel.WheelSelectCompose
@@ -182,6 +183,7 @@ internal fun EditScheduleTimeArea(
           WheelPair(
             hours, minutes, endHour, endMinute,
             modifier = Modifier.weight(1f),
+            hourModifier = Modifier.testTag("schedule_end_hour"),
             onHourDragStopped = {
               coroutineScope.launch {
                 settleInterval(ScheduleTimeBoundary.END, ScheduleTimeComponent.HOUR)
@@ -331,6 +333,7 @@ private fun ScheduleTimeTypeToggle(
   }
 }
 
+/** 时、分滚轮共用一行，hourModifier 只作用于小时列，便于精确定位拖动目标。 */
 @Composable
 private fun WheelPair(
   hours: ImmutableList<String>,
@@ -338,6 +341,7 @@ private fun WheelPair(
   hourLine: Animatable<Float, AnimationVector1D>,
   minuteLine: Animatable<Float, AnimationVector1D>,
   modifier: Modifier = Modifier,
+  hourModifier: Modifier = Modifier,
   onHourDragStopped: () -> Unit = {},
   onMinuteDragStopped: () -> Unit = {},
 ) {
@@ -346,7 +350,7 @@ private fun WheelPair(
     WheelSelectCompose(
       selectedLine = hourLine,
       options = hours,
-      modifier = Modifier.weight(1f).fillMaxHeight(),
+      modifier = hourModifier.weight(1f).fillMaxHeight(),
       onDragStopped = onHourDragStopped,
     )
     // 字体中的冒号字形并非相对数字的视觉中心对称，因此自行绘制以保证上下两点严格居中。
