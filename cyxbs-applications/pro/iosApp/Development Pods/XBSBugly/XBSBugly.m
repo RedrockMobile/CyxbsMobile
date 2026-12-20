@@ -33,6 +33,7 @@ NSString * const XBSBuglyAppID = @"41e7a3c1b3";
     return instance;
 }
 
+/// 初始化崩溃与卡顿上报。只有使用临时后端的模拟器由 CI 负责卡顿采样。
 + (void)buglyInit {
     
     BuglyConfig *config = [[BuglyConfig alloc] init];
@@ -45,7 +46,13 @@ NSString * const XBSBuglyAppID = @"41e7a3c1b3";
     config.channel = @"Cyxbs";
 #endif
     
+#if TARGET_OS_SIMULATOR
+    // 模拟器卡顿时，Bugly 解析线程堆栈会与主线程加载字体争用 dyld 锁。
+    // Mock 测试已由宿主机独立采样，仍保留崩溃和 Kotlin 异常上报。
+    config.blockMonitorEnable = NSProcessInfo.processInfo.environment[@"CYXBS_MOCK_TEST_BASE_URL"].length == 0;
+#else
     config.blockMonitorEnable = YES;
+#endif
     config.blockMonitorTimeout = 5;
     config.symbolicateInProcessEnable = YES;
     config.unexpectedTerminatingDetectionEnable = YES;

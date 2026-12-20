@@ -5,6 +5,8 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
 @interface CyxbsMobile2019_iOSUITests ()
 /// 仅覆盖冷启动到首次看到隐私确认按钮，退出重登不会重新开启。
 @property(nonatomic) BOOL waitingForFirstLaunch;
+/// 截图和查询层级也可能触发 XCTest 错误，采集期间不再递归采集。
+@property(nonatomic) BOOL collectingFailure;
 @end
 
 @implementation CyxbsMobile2019_iOSUITests
@@ -13,8 +15,15 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
 - (void)recordIssue:(XCTIssue *)issue {
 #if TARGET_OS_SIMULATOR
     if (issue.isFailure && self.app) {
+        if (self.collectingFailure) {
+            // 只记录采集自身的故障。向 XCTest 再提交一次失败会提前结束用例，丢掉首个错误。
+            NSLog(@"采集 iOS 失败现场时发生错误：%@", issue.compactDescription);
+            return;
+        }
+        self.collectingFailure = YES;
         XCTMutableIssue *failure = [issue mutableCopy];
         NSString *description = issue.compactDescription;
+        NSLog(@"iOS UI 测试原始失败：%@", description);
         if (self.waitingForFirstLaunch && ([description containsString:LoginAgreementTimeout] ||
             [description localizedCaseInsensitiveContainsString:@"timed out"])) {
             // 通过失败附件标记可恢复的超时，让 CI 无需根据日志猜测用例执行到了哪里。
@@ -22,9 +31,12 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
             timeout.name = @"first-launch-timeout";
             [failure addAttachment:timeout];
         }
-        XCTAttachment *screen = [XCTAttachment attachmentWithScreenshot:XCUIScreen.mainScreen.screenshot];
-        screen.name = @"failure-screen";
-        [failure addAttachment:screen];
+        XCUIScreenshot *screenshot = XCUIScreen.mainScreen.screenshot;
+        if (screenshot) {
+            XCTAttachment *screen = [XCTAttachment attachmentWithScreenshot:screenshot];
+            screen.name = @"failure-screen";
+            [failure addAttachment:screen];
+        }
         // 应用崩溃后无法查询控件，仍然保留系统截图和原始错误。
         if (self.app.state == XCUIApplicationStateRunningForeground) {
             XCTAttachment *tree = [XCTAttachment attachmentWithString:self.app.debugDescription];
@@ -32,6 +44,7 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
             [failure addAttachment:tree];
         }
         issue = failure;
+        self.collectingFailure = NO;
     }
 #endif
     [super recordIssue:issue];
