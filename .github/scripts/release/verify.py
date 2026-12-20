@@ -14,6 +14,23 @@ from release.pr import parse_release_pr
 from release.version import parse_online_version_name, read_online_version, read_versions
 
 
+def candidate_run_id(runs: list[dict], pr: dict, repository: str) -> int:
+    """按同仓库的 PR 编号和提交选择最新候选，失败时禁止退回早先的成功包。"""
+    # PR 合入后 GitHub 可能清空 pull_requests，运行标题保留了工作流生成的完整编号。
+    prefix = f"release #{pr['number']} · "
+    matches = [
+        run for run in runs
+        if run["event"] == "pull_request" and run["head_sha"] == pr["head"]["sha"]
+        and (run["head_repository"] or {}).get("full_name") == repository
+        and run["path"].split("@", 1)[0] == ".github/workflows/release-candidate.yml"
+        and run["display_title"].startswith(prefix)
+        and (not run.get("pull_requests") or any(item["number"] == pr["number"] for item in run["pull_requests"]))
+    ]
+    if not matches:
+        raise ValueError(f"找不到本仓库 PR #{pr['number']} 对应提交的发版检查运行")
+    return max(matches, key=lambda run: (run["created_at"], run["id"]))["id"]
+
+
 def sha256_file(path: Path) -> str:
     """分块计算候选附件哈希，避免把 APK 整体读入内存。"""
     hasher = hashlib.sha256()
@@ -201,30 +218,47 @@ def verify_next_version_commit(root: Path, published: str, artifacts: Path) -> N
         raise ValueError("下一版本提交改动了已发布的更新文案")
 
 
-def verify_github_release(release: dict, artifacts: Path, target: str) -> None:
-    """重跑时逐项核对已有 GitHub Release 与候选包、文案和目标提交。"""
+def github_release_files(artifacts: Path, tag: str) -> dict[str, Path]:
+    """从候选校验清单定位应发布的五份文件，供检查及补传共用。"""
+    apk, mapping, app_nav = candidate_files(artifacts / "SHA256SUMS", tag)
+    return {path.name: path for path in (apk, mapping, app_nav, artifacts / "release-metadata.zip",
+                                        artifacts / "cyxbsAppUpdate.json")}
+
+
+def verify_github_release(release: dict, artifacts: Path, target: str, *, allow_draft: bool = False) -> list[Path]:
+    """核对发布信息和已有附件。允许恢复草稿时，返回缺少的原候选文件。"""
     metadata = json.loads((artifacts / "release-metadata.json").read_text(encoding="utf-8"))
     notes = (artifacts / "release-notes.txt").read_text(encoding="utf-8").strip()
-    if (release.get("tag_name") != metadata["tag"]
+    draft = release["draft"]
+    if (release["prerelease"] or (draft and not allow_draft)
+            or release.get("tag_name") != metadata["tag"]
             or release.get("target_commitish") != target
             or release.get("name") != metadata["tag"]
             or (release.get("body") or "").strip() != notes):
         raise ValueError("已有 GitHub Release 的标题、版本、目标提交或更新内容不匹配")
-    apk, mapping, app_nav = candidate_files(artifacts / "SHA256SUMS", metadata["tag"])
-    expected = {apk.name, mapping.name, app_nav.name, "release-metadata.zip", "cyxbsAppUpdate.json"}
-    assets = {asset["name"]: asset for asset in release.get("assets", [])}
+    expected = github_release_files(artifacts, metadata["tag"])
+    assets = {asset["name"]: asset for asset in release["assets"]}
     # iOS 审核通过后独立追加同版本符号，重跑 Android 时仍须完整核对原有附件。
     symbols = rf"iOS-dSYM-{re.escape(metadata['tag'])}-Build[0-9]+(?:\.[0-9]+){{0,2}}-[0-9]{{8}}-[0-9]{{4}}\.zip"
     android_assets = set(assets)
-    if not metadata["tag"].endswith("-android"):
+    if not draft and not metadata["tag"].endswith("-android"):
         android_assets = {name for name in assets if not re.fullmatch(symbols, name)}
-    if android_assets != expected:
+    if android_assets - expected.keys():
         raise ValueError("已有 GitHub Release 的附件不匹配")
-    for name in expected:
-        digest = sha256_file(artifacts / name)
+    missing = []
+    for name, local in expected.items():
+        asset = assets.get(name)
+        # GitHub 上传中断可能留下空的 starter 附件，只有匹配来源的草稿允许补传。
+        if draft and (asset is None or (asset["state"] == "starter" and asset["size"] == 0)):
+            missing.append(local)
+            continue
+        if asset is None or asset["state"] != "uploaded":
+            raise ValueError(f"已有 GitHub Release 附件未上传：{name}")
+        digest = sha256_file(local)
         # GitHub Assets API 返回 sha256 digest；缺失时拒绝跳过二进制内容校验。
-        if assets[name].get("digest") != f"sha256:{digest}":
+        if asset.get("digest") != f"sha256:{digest}":
             raise ValueError(f"已有 GitHub Release 附件哈希不匹配：{name}")
+    return missing
 
 
 def main() -> None:

@@ -105,6 +105,10 @@ jobs:
     with:
       archive_action_id: ${{ needs.archive.outputs.archive_action_id }}
       build_id: ${{ needs.archive.outputs.build_id }}
+    secrets:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+      BUGLY_IOS_APP_KEY: ${{ secrets.BUGLY_IOS_APP_KEY }}
 
   # 外测失败可单独重跑。正式发版只等 archive，不依赖测试组配置和外测审核。
   distribute:

@@ -7,6 +7,16 @@ on:
         description: 由发布入口按本次 release 合入 SHA 核验的 PR
         type: string
         required: true
+    secrets:
+      # 发布 App 私钥只转给单端回写，Apple 和 Bugly 密钥只用于 iOS 分发环境。
+      RELEASE_APP_ENV_PRIVATE_KEY:
+        required: true
+      ASC_KEY_ID:
+        required: true
+      ASC_PRIVATE_KEY:
+        required: true
+      BUGLY_IOS_APP_KEY:
+        required: true
 
 permissions:
   actions: read
@@ -70,6 +80,8 @@ jobs:
     uses: ./.github/workflows/release-sync.yml
     with:
       pr: ${{ inputs.pr }}
+    secrets:
+      RELEASE_APP_ENV_PRIVATE_KEY: ${{ secrets.RELEASE_APP_ENV_PRIVATE_KEY }}
 
   archive:
     name: Archive for App Store
@@ -102,6 +114,10 @@ jobs:
     with:
       archive_action_id: ${{ needs.archive.outputs.archive_action_id }}
       build_id: ${{ fromJSON(needs.archive.outputs.candidate).buildId }}
+    secrets:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+      BUGLY_IOS_APP_KEY: ${{ secrets.BUGLY_IOS_APP_KEY }}
 
   publish:
     name: Submit for App Review

@@ -44,23 +44,26 @@ abstract class CyxbsReleaseTask : DefaultTask() {
             "secret 中缺少 release-token.txt 文件，为发版请求密钥，请寻找副站或站长添加，若已丢失，请联系上一届学长")
     }
 
-    // 发版的 token 由运维下发，只能由每届 Android 管理人持有 (移动副站或 Android 部长)
-    private val okHttpClient = OkHttpClient.Builder().addInterceptor {
-        it.proceed(
-            it.request()
-                .newBuilder()
-                .header("token", token).build()
-        )
-    }.connectTimeout(300, TimeUnit.MINUTES)//运维cdn宽带受限上传apk较慢
+    // CDN 回读校验使用无凭据的客户端，下载地址可能来自独立的文件服务器。
+    private val downloadClient = OkHttpClient.Builder()
+        .connectTimeout(300, TimeUnit.MINUTES)
         .callTimeout(300, TimeUnit.MINUTES)
-        .writeTimeout(300,TimeUnit.MINUTES)
-        .readTimeout(300,TimeUnit.MINUTES)
+        .writeTimeout(300, TimeUnit.MINUTES)
+        .readTimeout(300, TimeUnit.MINUTES)
+        .build()
+
+    // 只有官网发布 API 使用运维下发的 Token。禁止跳转，以免把请求头带到其他域名。
+    private val publishClient = downloadClient.newBuilder()
+        .followRedirects(false)
+        .addInterceptor { chain ->
+            chain.proceed(chain.request().newBuilder().header("token", token).build())
+        }
         .build()
 
     private val retrofit = Retrofit.Builder()
         .baseUrl("https://app.redrock.team")
         .addConverterFactory(GsonConverterFactory.create())
-        .client(okHttpClient)
+        .client(publishClient)
         .build()
 
     private val netService = retrofit.create(TaskService::class.java)
@@ -91,7 +94,7 @@ abstract class CyxbsReleaseTask : DefaultTask() {
             val apkUploadStep = ApkUploadStep(netService)
             apkUrl = apkUploadStep.execute(apk) ?: return
             // 下载 apk 进行效验
-            val apkDownloadStep = ApkDownloadStep(project, okHttpClient)
+            val apkDownloadStep = ApkDownloadStep(project, downloadClient)
             val apkDownloadResult = apkDownloadStep.execute(apk, apkUrl)
             if (!apkDownloadResult) {
                 println()

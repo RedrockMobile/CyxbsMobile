@@ -40,6 +40,9 @@ jobs:
     uses: ./.github/workflows/release-sync.yml
     with:
       pr: ${{ needs.select_release.outputs.pr }}
+    # 逐项传递环境密钥，只有下游绑定对应环境的任务才能取到值。
+    secrets:
+      RELEASE_APP_ENV_PRIVATE_KEY: ${{ secrets.RELEASE_APP_ENV_PRIVATE_KEY }}
 
   android:
     name: Android
@@ -53,6 +56,9 @@ jobs:
     with:
       pr: ${{ needs.select_release.outputs.pr }}
     secrets:
+      RELEASE_APP_ENV_PRIVATE_KEY: ${{ secrets.RELEASE_APP_ENV_PRIVATE_KEY }}
+      ANDROID_RELEASE_TOKEN: ${{ secrets.ANDROID_RELEASE_TOKEN }}
+      ANDROID_BUGLY_APP_KEY: ${{ secrets.ANDROID_BUGLY_APP_KEY }}
       BUGLY_APP_ID: ${{ secrets.BUGLY_APP_ID }}
 
   ios:
@@ -67,3 +73,8 @@ jobs:
     uses: ./.github/workflows/ios-publish.yml
     with:
       pr: ${{ needs.select_release.outputs.pr }}
+    secrets:
+      RELEASE_APP_ENV_PRIVATE_KEY: ${{ secrets.RELEASE_APP_ENV_PRIVATE_KEY }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+      BUGLY_IOS_APP_KEY: ${{ secrets.BUGLY_IOS_APP_KEY }}
