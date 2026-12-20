@@ -109,8 +109,12 @@
 /// 在课表分页器上逐页滑动，等标题变化后再读取网格。
 - (void)swipeTo:(NSString *)title earlier:(BOOL)earlier {
     XCUIElement *pager = [self readyToTap:[self element:@"course_week_pager" type:XCUIElementTypeAny]];
-    if (earlier) [pager swipeRight];
-    else [pager swipeLeft];
+    // 系统短滑依赖松手时的速度。和 Android 一样拖过分页器宽度的六成，慢帧下也能越过半页。
+    XCUICoordinate *left = [pager coordinateWithNormalizedOffset:CGVectorMake(0.2, 0.5)];
+    XCUICoordinate *right = [pager coordinateWithNormalizedOffset:CGVectorMake(0.8, 0.5)];
+    XCUICoordinate *start = earlier ? left : right;
+    XCUICoordinate *end = earlier ? right : left;
+    [start pressForDuration:0.05 thenDragToCoordinate:end];
     // 翻页动画时相邻两周会同时在无障碍树中，等目标周落位后再取快照。
     XCTAssertTrue([self.app.staticTexts[title] waitForExistenceWithTimeout:AppFlowTimeout], @"未到达 %@", title);
     [self waitForLayout:[self text:@"周三"]];

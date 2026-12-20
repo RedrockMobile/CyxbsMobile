@@ -29,10 +29,22 @@
         [self.app.textViews[@"schedule_title"] typeText:@"\n"];
     }
     XCUIElement *field = [self focusField:tag];
+    // 标题会自动获得焦点，但 showKeyboardOnFocus 为 false。只有光标时还不能输入，
+    // 允许在输入前再点一次标题唤起键盘，不能重发按键或重复提交。
+    if ([tag isEqualToString:@"schedule_title"]) {
+        XCUIElement *keyboard = self.app.keyboards.firstMatch;
+        if (!keyboard.exists && ![keyboard waitForExistenceWithTimeout:5]) {
+            [self tapWhenReady:field];
+            XCTAssertTrue([keyboard waitForExistenceWithTimeout:AppFlowTimeout], @"标题输入键盘未出现");
+        }
+    }
     NSString *old = field.value;
     NSString *deletes = [@"" stringByPaddingToLength:old.length withString:XCUIKeyboardKeyDelete startingAtIndex:0];
     [field typeText:[deletes stringByAppendingString:value]];
-    XCTAssertEqualObjects(field.value, value, @"%@未完整替换", tag);
+    // 按键发送结束时 Compose 可能还没更新无障碍树，等同一输入框的完整值再继续。
+    NSPredicate *updated = [NSPredicate predicateWithFormat:@"identifier == %@ AND value == %@", tag, value];
+    XCUIElement *result = [self.app.textViews matchingPredicate:updated].firstMatch;
+    XCTAssertTrue(result.exists || [result waitForExistenceWithTimeout:AppFlowTimeout], @"%@未完整替换，预期 %@，实际 %@", tag, value, field.value);
 }
 
 /// 保存前核对关联状态；新建清单直接回列表，其余路径保留详情。
