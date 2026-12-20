@@ -1,126 +1,166 @@
 name: CI
-
+# PR 合入后 GitHub 可能清空运行记录的 pull_requests，保留分支和编号供日常分发准确查找。
+run-name: >-
+  ${{ github.event.pull_request && format('{0} #{1} · {2}', github.base_ref, github.event.pull_request.number, github.event.pull_request.title) || github.ref_name }}
 
 on:
-
   pull_request:
-    branches:
-      - develop
-      - alpha/*
-
-
+    branches: [develop, 'alpha/*']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
-  on_start_build:
-    runs-on: macos-latest
+  # 确认入口随日常 PR 出现，独立于构建结果评论。合入前不接触 Apple 发布环境。
+  post_testflight_request:
+    name: iOS / Post TestFlight Request
+    if: >-
+      ${{ github.base_ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository &&
+          !startsWith(github.head_ref, 'sync/ios-fix/') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-      - name: Set up Python
-        uses: actions/setup-python@v5
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - uses: actions/github-script@v9
         with:
-          python-version: '3.9'
+          script: |
+            const { postRequest } = require('./.github/scripts/ios/testflight_request.cjs');
+            await postRequest({ github, context });
 
-      - name: Install python dependency
-        run: pip install beautifulsoup4
-
-      - name: Install python requests
-        run: pip install requests
-
-      - name: Send lark message
-        run: python ./.github/scripts/send_lark_message.py start "$LARK_BOT_APP_ID" "$LARK_BOT_APP_SECRET" "$GITHUB_RUN_ID" "$TITLE" "$BODY"
-        env:
-          LARK_BOT_APP_ID: ${{secrets.LARK_BOT_APP_ID}}
-          LARK_BOT_APP_SECRET: ${{secrets.LARK_BOT_APP_SECRET}}
-          TITLE: ${{ github.event.pull_request.title }}
-          BODY: ${{ github.event.pull_request.body}}
-
-  build:
-
-    runs-on: macos-latest
-
+  notify_ci_start:
+    name: Notify CI Start
+    continue-on-error: true
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-      - name: Set up JDK
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: 21
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.9'
-
-      - name: Install python requests
-        run: pip install requests
-
-      - name: create secret file
-        run: python ./.github/scripts/create_secret.py "$BUGLY_APP_ID" "$SOPHIX_APP_ID" "$SOPHIX_APP_SECRET" "$SOPHIX_RSA" "$UM_APP_KEY" "$UM_PUSH_SECRET" "$UM_SHARE_SINA_APP_KEY" "$UM_SHARE_SINA_APP_SECRET" "$UM_SHARE_QQ_ZONE_APP_ID" "$UM_SHARE_QQ_ZONE_APP_SECRET" "$amap_apikey" "$RELEASE_KEY_ALIAS" "$RELEASE_KEY_PASSWORD" "$RELEASE_STORE_PASSWORD" "$KEY_CYXBS_URL"
+          persist-credentials: false
+          sparse-checkout: .github/scripts/notifications
+      - name: 飞书通知开始检查
         env:
-          BUGLY_APP_ID: ${{secrets.BUGLY_APP_ID}}
-          SOPHIX_APP_ID: ${{secrets.SOPHIX_APP_ID }}
-          SOPHIX_APP_SECRET: ${{secrets.SOPHIX_APP_SECRET}}
-          SOPHIX_RSA: ${{secrets.SOPHIX_RSA}}
-          UM_APP_KEY: ${{secrets.UM_APP_KEY}}
-          UM_PUSH_SECRET: ${{secrets.UM_PUSH_SECRET}}
-          UM_SHARE_SINA_APP_KEY: ${{secrets.UM_SHARE_SINA_APP_KEY}}
-          UM_SHARE_SINA_APP_SECRET: ${{secrets.UM_SHARE_SINA_APP_SECRET}}
-          UM_SHARE_QQ_ZONE_APP_ID: ${{secrets.UM_SHARE_QQ_ZONE_APP_ID}}
-          UM_SHARE_QQ_ZONE_APP_SECRET: ${{secrets.UM_SHARE_QQ_ZONE_APP_SECRET}}
-          amap_apikey: ${{secrets.amap_apikey}}
-          RELEASE_KEY_ALIAS: ${{secrets.RELEASE_KEY_ALIAS}}
-          RELEASE_KEY_PASSWORD: ${{secrets.RELEASE_KEY_PASSWORD}}
-          RELEASE_STORE_PASSWORD: ${{secrets.RELEASE_STORE_PASSWORD}}
-          KEY_CYXBS_URL: ${{secrets.KEY_CYXBS_URL}}
+          LARK_BOT_APP_ID: ${{ secrets.LARK_BOT_APP_ID }}
+          LARK_BOT_APP_SECRET: ${{ secrets.LARK_BOT_APP_SECRET }}
+        run: python3 .github/scripts/notifications/lark.py start
 
-      - uses: actions/cache@v4
+  build_android_download:
+    name: Android / Build Download APK (test)
+    runs-on: ubuntu-latest
+    outputs:
+      apk_url: ${{ steps.upload.outputs.artifact-url }}
+      apk_name: ${{ steps.package.outputs.apk_name }}
+      app_size: ${{ steps.size.outputs.app_size }}
+    steps:
+      - uses: actions/checkout@v7
         with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*') }}
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Build with Gradle
-        run: ./gradlew cyxbs-application:test:channelRelease --no-configuration-cache
-
-      - name: Archive production artifacts
-        uses: actions/upload-artifact@v4
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-android
+      - name: 构建供成员下载的 test Release 真机包
+        id: package
+        run: |
+          ./gradlew :cyxbs-applications:test:channelRelease --no-configuration-cache
+          # 按北京时间记录打包完成的分钟，上传和 PR 评论共用同一个文件名。
+          apk_name="CyxbsMobile-test-$(TZ=Asia/Shanghai date +%Y%m%d-%H%M).apk"
+          cp cyxbs-applications/test/build/channel/*official*.apk "$RUNNER_TEMP/$apk_name"
+          echo "apk_name=$apk_name" >> "$GITHUB_OUTPUT"
+      - name: 统计 test 真机包大小
+        id: size
+        continue-on-error: true
+        run: python3 .github/scripts/notifications/artifact_size.py "$RUNNER_TEMP/${{ steps.package.outputs.apk_name }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        id: upload
         with:
-          name: CyxbsMobile-test
-          path: cyxbs-applications/test/build/channel/*official*.apk
+          # 覆盖旧产物时按 name 查找，必须与单文件上传采用的文件名一致。
+          name: ${{ steps.package.outputs.apk_name }}
+          path: ${{ runner.temp }}/${{ steps.package.outputs.apk_name }}
+          archive: false
+          if-no-files-found: error
           retention-days: 15
+          overwrite: true
 
-  send_message:
-    if: always()
-    runs-on: macos-latest
-    needs: build
+  build_android_pro:
+    name: Android / Build Release APK (pro)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      app_size: ${{ steps.size.outputs.app_size }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-      - name: Set up Python
-        uses: actions/setup-python@v5
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-android
+      - name: 构建测试签名的 pro ARM64 Release 和独立测试 APK
+        run: |
+          python .github/scripts/android/signing/prepare.py test
+          bash .github/scripts/android/build_test_apks.sh
+      - name: 统计自动化测试使用的 pro 安装包大小
+        id: size
+        continue-on-error: true
+        run: python3 .github/scripts/notifications/artifact_size.py ui-test-artifacts/pro-release.apk >> "$GITHUB_OUTPUT"
+      # 三组模拟器下载同一次构建的两份 APK，测试证书和签名配置留在构建机。
+      - uses: actions/upload-artifact@v7
         with:
-          python-version: '3.9'
+          name: android-ui
+          path: ui-test-artifacts/*.apk
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
-      - name: Install python dependence
-        run: pip install beautifulsoup4
+  android_test:
+    name: Android
+    needs: build_android_pro
+    uses: ./.github/workflows/android-test.yml
+    with:
+      apk_artifact: android-ui
 
-      - name: Send lark message
-        run: python ./.github/scripts/send_lark_message.py "${{needs.build.result}}" "$LARK_BOT_APP_ID" "$LARK_BOT_APP_SECRET" "$GITHUB_RUN_ID" "$TITLE" "$BODY"
+  ios_test:
+    name: iOS
+    uses: ./.github/workflows/ios-test.yml
+
+  pr_checks:
+    name: Check PR Results
+    # 只汇总构建与测试。失败时仍发送具体结果和已生成的下载链接。
+    if: ${{ !cancelled() }}
+    needs: [build_android_download, build_android_pro, android_test, ios_test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/notifications
+      - name: 汇总构建产物并更新 develop PR 评论
+        continue-on-error: true
+        uses: actions/github-script@v9
         env:
-          LARK_BOT_APP_ID: ${{secrets.LARK_BOT_APP_ID}}
-          LARK_BOT_APP_SECRET: ${{secrets.LARK_BOT_APP_SECRET}}
-          TITLE: ${{ github.event.pull_request.title }}
-          BODY: ${{ github.event.pull_request.body }}
+          RESULTS: ${{ toJSON(needs) }}
+        with:
+          script: |
+            const { reportDailyArtifacts } = require('./.github/scripts/notifications/pr_comment.cjs');
+            await reportDailyArtifacts({ github, context, core }, JSON.parse(process.env.RESULTS));
+      - name: 检查下载包和双端自动化结果
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"
+      - name: 飞书汇总检查结果
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          LARK_BOT_APP_ID: ${{ secrets.LARK_BOT_APP_ID }}
+          LARK_BOT_APP_SECRET: ${{ secrets.LARK_BOT_APP_SECRET }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: python3 .github/scripts/notifications/lark.py finish

@@ -51,8 +51,10 @@ class MapShowPictureNavEntry : AppNavEntry<MapShowPictureNavArgument>() {
 
   @Composable
   override fun Content(argument: MapShowPictureNavArgument) {
-    val images = mutableStateListOf<String>().apply {
-      addAll(argument.imageList)
+    val images = remember(argument.imageList) {
+      mutableStateListOf<String>().apply {
+        addAll(argument.imageList)
+      }
     }
     val currentIndex = remember { mutableStateOf(argument.currentIndex) }
     val pagerState = rememberBannerPagerState(

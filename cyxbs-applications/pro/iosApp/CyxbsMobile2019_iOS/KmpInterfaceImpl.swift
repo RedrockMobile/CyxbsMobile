@@ -22,19 +22,23 @@ class KmpInterfaceImpl: IOSKmpInterface {
         UserModel.default.setingTokenToOC(token: TokenModel(token: token))
     }
 
-    func getDefaultExpandCourse() -> Bool {
-        return UserDefaultsManager.shared.presentScheduleWhenOpenApp
-    }
-
     func enableUsePlatformToast() -> Bool {
         return true
     }
 
+    /// KMP 可能从任意协程线程进入该桥接方法，UIKit 的 HUD 创建和更新必须最终落在主线程。
     func toast(s: String, isLong: Bool) {
-        if isLong {
-            RemindHUD.shared().showDefaultHUDLong(withText: s)
+        let showToast = {
+            if isLong {
+                RemindHUD.shared().showDefaultHUDLong(withText: s)
+            } else {
+                RemindHUD.shared().showDefaultHUD(withText: s)
+            }
+        }
+        if Thread.isMainThread {
+            showToast()
         } else {
-            RemindHUD.shared().showDefaultHUD(withText: s)
+            DispatchQueue.main.async(execute: showToast)
         }
     }
 
@@ -116,9 +120,10 @@ class KmpInterfaceImpl: IOSKmpInterface {
         nav.pushViewController(vc, animated: true)
     }
 
-    func jumpSetting() {
+    /// CMP 设置页进入仍由原生承载的账号与安全页面。
+    func jumpAccountSecurity() {
         guard let nav = Self.topNavigationController() else { return }
-        let vc = MineSettingViewController()
+        let vc = selfSafeViewController()
         vc.hidesBottomBarWhenPushed = true
         nav.pushViewController(vc, animated: true)
     }

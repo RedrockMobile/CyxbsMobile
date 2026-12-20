@@ -13,41 +13,16 @@
 		1476CA1C2AFCD1C000635848 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1476CA1B2AFCD1C000635848 /* WidgetKit.framework */; };
 		1476CA1E2AFCD1C000635848 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1476CA1D2AFCD1C000635848 /* SwiftUI.framework */; };
 		1476CA2D2AFCD1C100635848 /* CyxbsWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1476CA1A2AFCD1C000635848 /* CyxbsWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		1476CA432AFCD21700635848 /* sno2021215154.data in Resources */ = {isa = PBXBuildFile; fileRef = 1476CA322AFCD21600635848 /* sno2021215154.data */; };
 		1476CA442AFCD21700635848 /* CyxbsWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA332AFCD21600635848 /* CyxbsWidgetBundle.swift */; };
 		1476CA452AFCD21700635848 /* CyxbsWidgetKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA342AFCD21600635848 /* CyxbsWidgetKind.swift */; };
-		1476CA462AFCD21700635848 /* CyxbsWidgetLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA352AFCD21600635848 /* CyxbsWidgetLiveActivity.swift */; };
 		1476CA472AFCD21700635848 /* ScheduleTimelineEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA362AFCD21600635848 /* ScheduleTimelineEntry.swift */; };
-		1476CA482AFCD21700635848 /* AppIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA372AFCD21600635848 /* AppIntent.swift */; };
 		1476CA492AFCD21700635848 /* ViewEX.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA382AFCD21700635848 /* ViewEX.swift */; };
 		1476CA4A2AFCD21700635848 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1476CA392AFCD21700635848 /* Assets.xcassets */; };
 		1476CA4B2AFCD21700635848 /* ScheduleProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA3A2AFCD21700635848 /* ScheduleProvider.swift */; };
 		1476CA4C2AFCD21700635848 /* CyxbsWidget.intentdefinition in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA3B2AFCD21700635848 /* CyxbsWidget.intentdefinition */; };
-		1476CA4D2AFCD21700635848 /* CyxbsWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA3C2AFCD21700635848 /* CyxbsWidget.swift */; };
 		1476CA4E2AFCD21700635848 /* ScheduleWidgetEntryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA3D2AFCD21700635848 /* ScheduleWidgetEntryView.swift */; };
 		1476CA4F2AFCD21700635848 /* ScheduleWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA3E2AFCD21700635848 /* ScheduleWidget.swift */; };
-		1476CA502AFCD21700635848 /* ScheduleSupplementaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA402AFCD21700635848 /* ScheduleSupplementaryView.swift */; };
-		1476CA512AFCD21700635848 /* ScheduleCollectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA412AFCD21700635848 /* ScheduleCollectionView.swift */; };
 		1476CA522AFCD21700635848 /* ScheduleSystemLarge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA422AFCD21700635848 /* ScheduleSystemLarge.swift */; };
-		1476CA542AFCD29500635848 /* UserDefualtsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FFFBD72AF8C0F3005A7EBD /* UserDefualtsManager.swift */; };
-		1476CA552AFCD29800635848 /* CacheManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FFFBD82AF8C0F3005A7EBD /* CacheManager.swift */; };
-		1476CA562AFCD29F00635848 /* UserModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FFFBDE2AF8C0F3005A7EBD /* UserModel.swift */; };
-		1476CA572AFCD2A500635848 /* Constants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FFFBCB2AF8C0F3005A7EBD /* Constants.swift */; };
-		1476CA582AFCD2A800635848 /* UIColor+Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FFFBCC2AF8C0F3005A7EBD /* UIColor+Theme.swift */; };
-		1476CA592AFCD2AB00635848 /* UIImageExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FFFBD42AF8C0F3005A7EBD /* UIImageExtensions.swift */; };
-		1476CA5A2AFCD2AD00635848 /* SwiftEX.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FFFBD52AF8C0F3005A7EBD /* SwiftEX.swift */; };
-		1476CA5B2AFCD2B200635848 /* APIConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FFFBF62AF8C0FD005A7EBD /* APIConfig.swift */; };
-		1476CA5C2AFCD2B400635848 /* HttpManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FFFBF82AF8C0FD005A7EBD /* HttpManager.swift */; };
-		1476CA5D2AFCD2B600635848 /* SessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FFFBF72AF8C0FD005A7EBD /* SessionManager.swift */; };
-		1476CA5E2AFCD2C400635848 /* SearchStudentModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6F5032AFB8CDA007C7CA6 /* SearchStudentModel.swift */; };
-		1476CA5F2AFCD2C600635848 /* ScheduleModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6F5042AFB8CDA007C7CA6 /* ScheduleModel.swift */; };
-		1476CA602AFCD2C800635848 /* CurriculumModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6F5052AFB8CDA007C7CA6 /* CurriculumModel.swift */; };
-		1476CA612AFCD2CE00635848 /* RYScheduleMaping.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6F50F2AFB8CDA007C7CA6 /* RYScheduleMaping.swift */; };
-		1476CA622AFCD2D100635848 /* ScheduleDrawType.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6F50C2AFB8CDA007C7CA6 /* ScheduleDrawType.swift */; };
-		1476CA632AFCD2D500635848 /* ScheduleCalModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6F50D2AFB8CDA007C7CA6 /* ScheduleCalModel.swift */; };
-		1476CA642AFCD2D800635848 /* ScheduleDataFetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6F5142AFB8CDA007C7CA6 /* ScheduleDataFetch.swift */; };
-		1476CA652AFCD2EE00635848 /* TokenModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6F5382AFB8CDA007C7CA6 /* TokenModel.swift */; };
-		1476CA662AFCD30300635848 /* PersonModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6F5402AFB8CDA007C7CA6 /* PersonModel.swift */; };
 		1476CA6F2AFCD41200635848 /* UserModelEX.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1476CA6D2AFCD3FD00635848 /* UserModelEX.swift */; };
 		147842EA27F0758F002359BA /* UIView+Frame.m in Sources */ = {isa = PBXBuildFile; fileRef = 147842E927F0758F002359BA /* UIView+Frame.m */; };
 		147842EE27F07A5A002359BA /* UIColor+Color.m in Sources */ = {isa = PBXBuildFile; fileRef = 147842ED27F07A59002359BA /* UIColor+Color.m */; };
@@ -83,7 +58,6 @@
 		14E7E4B227F57FC800B67469 /* FeedBackQuestionButton.m in Sources */ = {isa = PBXBuildFile; fileRef = 14E7E4AE27F57FC800B67469 /* FeedBackQuestionButton.m */; };
 		14E7E4B327F57FC800B67469 /* FeedBackSelectView.m in Sources */ = {isa = PBXBuildFile; fileRef = 14E7E4AF27F57FC800B67469 /* FeedBackSelectView.m */; };
 		14E7E4C127F5800100B67469 /* UICollectionView+ElementKindSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14E7E4C027F5800100B67469 /* UICollectionView+ElementKindSection.swift */; };
-		14E7E4C227F5800100B67469 /* UICollectionView+ElementKindSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14E7E4C027F5800100B67469 /* UICollectionView+ElementKindSection.swift */; };
 		14F6F4FB2AFB8171007C7CA6 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6F4CE2AFB8171007C7CA6 /* AppDelegate.swift */; };
 		14F6F4FD2AFB81B9007C7CA6 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 14F6F4FC2AFB81B9007C7CA6 /* LaunchScreen.storyboard */; };
 		14F6F4FF2AFB8C7D007C7CA6 /* 掌上重邮用户协议.md in Resources */ = {isa = PBXBuildFile; fileRef = 14F6F4FE2AFB8C7D007C7CA6 /* 掌上重邮用户协议.md */; };
@@ -195,6 +169,8 @@
 		1A5A5EF12361A82E00543BAE /* UserItemTool.m in Sources */ = {isa = PBXBuildFile; fileRef = 1A5A5EF02361A82E00543BAE /* UserItemTool.m */; };
 		1A9B7684235F50A900725937 /* CyxbsMobile2019_iOSTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 1A9B7683235F50A900725937 /* CyxbsMobile2019_iOSTests.m */; };
 		1A9B768F235F50A900725937 /* CyxbsMobile2019_iOSUITests.m in Sources */ = {isa = PBXBuildFile; fileRef = 1A9B768E235F50A900725937 /* CyxbsMobile2019_iOSUITests.m */; };
+		AC100001235F50A900725937 /* CourseFlow.m in Sources */ = {isa = PBXBuildFile; fileRef = AC200001235F50A900725937 /* CourseFlow.m */; };
+		AC100002235F50A900725937 /* ScheduleFlow.m in Sources */ = {isa = PBXBuildFile; fileRef = AC200002235F50A900725937 /* ScheduleFlow.m */; };
 		1ABE8026238D01EC00E88C4E /* CheckInViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 1ABE8025238D01EC00E88C4E /* CheckInViewController.m */; };
 		1AC2550523C9AB3700DF0475 /* CheckedInDot.m in Sources */ = {isa = PBXBuildFile; fileRef = 1AC2550423C9AB3700DF0475 /* CheckedInDot.m */; };
 		1AC2550823C9B14F00DF0475 /* DidNotCheckInDot.m in Sources */ = {isa = PBXBuildFile; fileRef = 1AC2550723C9B14F00DF0475 /* DidNotCheckInDot.m */; };
@@ -318,8 +294,6 @@
 		AA49098924F3BF5A007CB3BC /* TransitionManager.m in Sources */ = {isa = PBXBuildFile; fileRef = AA49098824F3BF5A007CB3BC /* TransitionManager.m */; };
 		AA4B0FB324D3E09B00221B5A /* TopBarScrollView.m in Sources */ = {isa = PBXBuildFile; fileRef = AA4B0FB224D3E09B00221B5A /* TopBarScrollView.m */; };
 		AA4CD61025EF7E0F002D9394 /* NothingStateView.m in Sources */ = {isa = PBXBuildFile; fileRef = AA4CD60F25EF7E0F002D9394 /* NothingStateView.m */; };
-		AA4FF36525879CD500C31286 /* MineSettingViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = AA4FF36425879CD500C31286 /* MineSettingViewController.m */; };
-		AA5368F02589E28800236CB5 /* QuitTipView.m in Sources */ = {isa = PBXBuildFile; fileRef = AA5368EF2589E28800236CB5 /* QuitTipView.m */; };
 		AA536DDA258C3F7C00F69E73 /* TopBarBasicViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = AA536DD9258C3F7C00F69E73 /* TopBarBasicViewController.m */; };
 		AA57588924EE739F002F6F6D /* TimeBtnSelectedBackView.m in Sources */ = {isa = PBXBuildFile; fileRef = AA57588824EE739F002F6F6D /* TimeBtnSelectedBackView.m */; };
 		AA57588C24EF5841002F6F6D /* NoticeWaySelectView.m in Sources */ = {isa = PBXBuildFile; fileRef = AA57588B24EF5841002F6F6D /* NoticeWaySelectView.m */; };
@@ -587,21 +561,15 @@
 		1476CA1B2AFCD1C000635848 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		1476CA1D2AFCD1C000635848 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		1476CA2A2AFCD1C100635848 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		1476CA322AFCD21600635848 /* sno2021215154.data */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; path = sno2021215154.data; sourceTree = "<group>"; };
 		1476CA332AFCD21600635848 /* CyxbsWidgetBundle.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CyxbsWidgetBundle.swift; sourceTree = "<group>"; };
 		1476CA342AFCD21600635848 /* CyxbsWidgetKind.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CyxbsWidgetKind.swift; sourceTree = "<group>"; };
-		1476CA352AFCD21600635848 /* CyxbsWidgetLiveActivity.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CyxbsWidgetLiveActivity.swift; sourceTree = "<group>"; };
 		1476CA362AFCD21600635848 /* ScheduleTimelineEntry.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ScheduleTimelineEntry.swift; sourceTree = "<group>"; };
-		1476CA372AFCD21600635848 /* AppIntent.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppIntent.swift; sourceTree = "<group>"; };
 		1476CA382AFCD21700635848 /* ViewEX.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ViewEX.swift; sourceTree = "<group>"; };
 		1476CA392AFCD21700635848 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		1476CA3A2AFCD21700635848 /* ScheduleProvider.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ScheduleProvider.swift; sourceTree = "<group>"; };
 		1476CA3B2AFCD21700635848 /* CyxbsWidget.intentdefinition */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.intentdefinition; path = CyxbsWidget.intentdefinition; sourceTree = "<group>"; };
-		1476CA3C2AFCD21700635848 /* CyxbsWidget.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CyxbsWidget.swift; sourceTree = "<group>"; };
 		1476CA3D2AFCD21700635848 /* ScheduleWidgetEntryView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ScheduleWidgetEntryView.swift; sourceTree = "<group>"; };
 		1476CA3E2AFCD21700635848 /* ScheduleWidget.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ScheduleWidget.swift; sourceTree = "<group>"; };
-		1476CA402AFCD21700635848 /* ScheduleSupplementaryView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ScheduleSupplementaryView.swift; sourceTree = "<group>"; };
-		1476CA412AFCD21700635848 /* ScheduleCollectionView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ScheduleCollectionView.swift; sourceTree = "<group>"; };
 		1476CA422AFCD21700635848 /* ScheduleSystemLarge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ScheduleSystemLarge.swift; sourceTree = "<group>"; };
 		1476CA532AFCD24600635848 /* CyxbsWidgetExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CyxbsWidgetExtension.entitlements; sourceTree = "<group>"; };
 		1476CA672AFCD38900635848 /* CyxbsWidgetExtension-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "CyxbsWidgetExtension-Bridging-Header.h"; sourceTree = "<group>"; };
@@ -852,6 +820,9 @@
 		1A9B7685235F50A900725937 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		1A9B768A235F50A900725937 /* CyxbsMobile2019_iOSUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CyxbsMobile2019_iOSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1A9B768E235F50A900725937 /* CyxbsMobile2019_iOSUITests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CyxbsMobile2019_iOSUITests.m; sourceTree = "<group>"; };
+		AC200000235F50A900725937 /* AppFlow.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppFlow.h; sourceTree = "<group>"; };
+		AC200001235F50A900725937 /* CourseFlow.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CourseFlow.m; sourceTree = "<group>"; };
+		AC200002235F50A900725937 /* ScheduleFlow.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ScheduleFlow.m; sourceTree = "<group>"; };
 		1A9B7690235F50A900725937 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		1ABE8024238D01EC00E88C4E /* CheckInViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CheckInViewController.h; sourceTree = "<group>"; };
 		1ABE8025238D01EC00E88C4E /* CheckInViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CheckInViewController.m; sourceTree = "<group>"; };
@@ -1090,7 +1061,6 @@
 		AA4496F7260625B5004B4E1A /* PrefixHeader.pch */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PrefixHeader.pch; sourceTree = "<group>"; };
 		AA4496F8260625B6004B4E1A /* CyxbsMobileLibraryHeader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobileLibraryHeader.h; sourceTree = "<group>"; };
 		AA4496F9260625B6004B4E1A /* CyxbsMobilePathAndKey.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobilePathAndKey.h; sourceTree = "<group>"; };
-		AA4496FA260625B7004B4E1A /* CyxbsMobileURL.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobileURL.h; sourceTree = "<group>"; };
 		AA4496FB260625B7004B4E1A /* CyxbsMobileEnum.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobileEnum.h; sourceTree = "<group>"; };
 		AA4496FC260625B8004B4E1A /* CyxbsMobileToolMacro.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobileToolMacro.h; sourceTree = "<group>"; };
 		AA49098424F3B6B4007CB3BC /* ClassSchedulInterController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ClassSchedulInterController.h; sourceTree = "<group>"; };
@@ -1101,10 +1071,6 @@
 		AA4B0FB224D3E09B00221B5A /* TopBarScrollView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TopBarScrollView.m; sourceTree = "<group>"; };
 		AA4CD60E25EF7E0F002D9394 /* NothingStateView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = NothingStateView.h; sourceTree = "<group>"; };
 		AA4CD60F25EF7E0F002D9394 /* NothingStateView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = NothingStateView.m; sourceTree = "<group>"; };
-		AA4FF36325879CD500C31286 /* MineSettingViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MineSettingViewController.h; sourceTree = "<group>"; };
-		AA4FF36425879CD500C31286 /* MineSettingViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MineSettingViewController.m; sourceTree = "<group>"; };
-		AA5368EE2589E28800236CB5 /* QuitTipView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = QuitTipView.h; sourceTree = "<group>"; };
-		AA5368EF2589E28800236CB5 /* QuitTipView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = QuitTipView.m; sourceTree = "<group>"; };
 		AA536DD8258C3F7C00F69E73 /* TopBarBasicViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TopBarBasicViewController.h; sourceTree = "<group>"; };
 		AA536DD9258C3F7C00F69E73 /* TopBarBasicViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TopBarBasicViewController.m; sourceTree = "<group>"; };
 		AA57588724EE739F002F6F6D /* TimeBtnSelectedBackView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TimeBtnSelectedBackView.h; sourceTree = "<group>"; };
@@ -1450,6 +1416,8 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		187D2C3E2E4D7EDD00D8B45C /* QA */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+			);
 			path = QA;
 			sourceTree = "<group>";
 		};
@@ -1543,19 +1511,15 @@
 		1476CA1F2AFCD1C000635848 /* CyxbsWidget */ = {
 			isa = PBXGroup;
 			children = (
-				1476CA372AFCD21600635848 /* AppIntent.swift */,
 				1476CA392AFCD21700635848 /* Assets.xcassets */,
 				1476CA3B2AFCD21700635848 /* CyxbsWidget.intentdefinition */,
-				1476CA3C2AFCD21700635848 /* CyxbsWidget.swift */,
 				1476CA332AFCD21600635848 /* CyxbsWidgetBundle.swift */,
 				1476CA342AFCD21600635848 /* CyxbsWidgetKind.swift */,
-				1476CA352AFCD21600635848 /* CyxbsWidgetLiveActivity.swift */,
 				1476CA3A2AFCD21700635848 /* ScheduleProvider.swift */,
 				1476CA3F2AFCD21700635848 /* ScheduleSystemLarge */,
 				1476CA362AFCD21600635848 /* ScheduleTimelineEntry.swift */,
 				1476CA3E2AFCD21700635848 /* ScheduleWidget.swift */,
 				1476CA3D2AFCD21700635848 /* ScheduleWidgetEntryView.swift */,
-				1476CA322AFCD21600635848 /* sno2021215154.data */,
 				1476CA382AFCD21700635848 /* ViewEX.swift */,
 				1476CA2A2AFCD1C100635848 /* Info.plist */,
 				1476CA672AFCD38900635848 /* CyxbsWidgetExtension-Bridging-Header.h */,
@@ -1566,8 +1530,6 @@
 		1476CA3F2AFCD21700635848 /* ScheduleSystemLarge */ = {
 			isa = PBXGroup;
 			children = (
-				1476CA402AFCD21700635848 /* ScheduleSupplementaryView.swift */,
-				1476CA412AFCD21700635848 /* ScheduleCollectionView.swift */,
 				1476CA422AFCD21700635848 /* ScheduleSystemLarge.swift */,
 			);
 			path = ScheduleSystemLarge;
@@ -3014,6 +2976,9 @@
 			isa = PBXGroup;
 			children = (
 				1A9B768E235F50A900725937 /* CyxbsMobile2019_iOSUITests.m */,
+				AC200000235F50A900725937 /* AppFlow.h */,
+				AC200001235F50A900725937 /* CourseFlow.m */,
+				AC200002235F50A900725937 /* ScheduleFlow.m */,
 				1A9B7690235F50A900725937 /* Info.plist */,
 			);
 			path = CyxbsMobile2019_iOSUITests;
@@ -3933,10 +3898,6 @@
 		AA4FF36225879C6E00C31286 /* Setting */ = {
 			isa = PBXGroup;
 			children = (
-				AA4FF36325879CD500C31286 /* MineSettingViewController.h */,
-				AA4FF36425879CD500C31286 /* MineSettingViewController.m */,
-				AA5368EE2589E28800236CB5 /* QuitTipView.h */,
-				AA5368EF2589E28800236CB5 /* QuitTipView.m */,
 				18CDF47F257F8DBD006E8E5C /* Safe */,
 			);
 			path = Setting;
@@ -5248,7 +5209,6 @@
 				AA4496FB260625B7004B4E1A /* CyxbsMobileEnum.h */,
 				AA4496F9260625B6004B4E1A /* CyxbsMobilePathAndKey.h */,
 				AA4496FC260625B8004B4E1A /* CyxbsMobileToolMacro.h */,
-				AA4496FA260625B7004B4E1A /* CyxbsMobileURL.h */,
 			);
 			path = Marco;
 			sourceTree = "<group>";
@@ -5278,9 +5238,11 @@
 			buildConfigurationList = 1476CA312AFCD1C100635848 /* Build configuration list for PBXNativeTarget "CyxbsWidgetExtension" */;
 			buildPhases = (
 				BF95850F95C3649A0F1C132D /* [CP] Check Pods Manifest.lock */,
+				E7A200000000000000000004 /* Generate Versioned Info.plist */,
 				1476CA162AFCD1C000635848 /* Sources */,
 				1476CA172AFCD1C000635848 /* Frameworks */,
 				1476CA182AFCD1C000635848 /* Resources */,
+				C0DEC0DE26F9000000000002 /* Copy Widget App Group Configuration */,
 			);
 			buildRules = (
 			);
@@ -5296,12 +5258,14 @@
 			buildConfigurationList = 1A9B7693235F50A900725937 /* Build configuration list for PBXNativeTarget "CyxbsMobile2019_iOS" */;
 			buildPhases = (
 				D20A96DC9B125C7C260E5CA0 /* [CP] Check Pods Manifest.lock */,
+				E7A200000000000000000005 /* Generate Versioned Info.plist */,
 				77621B9C2EAFAF15001AC358 /* Compile Compose Multiplatform */,
 				1A9B7663235F50A600725937 /* Sources */,
 				1A9B7664235F50A600725937 /* Frameworks */,
 				1A9B7665235F50A600725937 /* Resources */,
 				1476CA2E2AFCD1C100635848 /* Embed Foundation Extensions */,
 				4AABE1C961F30E7095829135 /* [CP] Embed Pods Frameworks */,
+				E7A200000000000000000003 /* Generate Crash Source Lines */,
 			);
 			buildRules = (
 			);
@@ -5424,7 +5388,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				1476CA4A2AFCD21700635848 /* Assets.xcassets in Resources */,
-				1476CA432AFCD21700635848 /* sno2021215154.data in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -5478,13 +5441,9 @@
 			inputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-CyxbsMobile2019_iOS/Pods-CyxbsMobile2019_iOS-frameworks-${CONFIGURATION}-input-files.xcfilelist",
 			);
-			inputPaths = (
-			);
 			name = "[CP] Embed Pods Frameworks";
 			outputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-CyxbsMobile2019_iOS/Pods-CyxbsMobile2019_iOS-frameworks-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -5508,7 +5467,26 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\ncd \"$SRCROOT/../../..\"\n./gradlew :cyxbs-applications:multiplatform:embedAndSignAppleFrameworkForXcode :cyxbs-applications:multiplatform:syncComposeResourcesForIos\n";
+			shellScript = "if [ \"YES\" = \"$OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED\" ]; then\n  echo \"Skipping Gradle build task invocation due to OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED environment variable set to \\\"YES\\\"\"\n  exit 0\nfi\nset -e\nif [ \"${CI_XCODE_CLOUD:-}\" = \"TRUE\" ]; then\n  . \"$SRCROOT/ci_scripts/xcode_cloud_environment.sh\"\nfi\ncd \"$SRCROOT/../../..\"\n# GitHub 模拟器构建记录任务耗时和缓存诊断，本地与 Cloud 沿用原参数。\n./gradlew :cyxbs-applications:multiplatform:embedAndSignAppleFrameworkForXcode :cyxbs-applications:multiplatform:syncComposeResourcesForIos ${CYXBS_GRADLE_PROFILE:+--profile --info}";
+		};
+		E7A200000000000000000003 /* Generate Crash Source Lines */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
+				"$(SRCROOT)/../../../build-logic/ios-crash-symbols/generate.py",
+				"$(SRCROOT)/../../../build-logic/crash-lines-budget.json",
+				"$(DWARF_DSYM_FOLDER_PATH)/$(DWARF_DSYM_FILE_NAME)/Contents/Resources/DWARF/$(EXECUTABLE_NAME)",
+			);
+			name = "Generate Crash Source Lines";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/cyxbs-crash-lines.bin",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n[ \"$PLATFORM_NAME\" = iphoneos ] || exit 0\nroot=\"$SRCROOT/../../..\"\ndwarf=\"$DWARF_DSYM_FOLDER_PATH/$DWARF_DSYM_FILE_NAME/Contents/Resources/DWARF/$EXECUTABLE_NAME\"\n# 启用 Debug Dylib 时，静态链接的 Kotlin 代码与 Swift 业务代码都位于该动态库。\nif [ \"${ENABLE_DEBUG_DYLIB:-NO}\" = YES ] && [ -n \"${EXECUTABLE_DEBUG_DYLIB_PATH:-}\" ]; then\n  dwarf=\"${dwarf%/*}/${EXECUTABLE_DEBUG_DYLIB_PATH##*/}\"\nfi\n/usr/bin/python3 \"$root/build-logic/ios-crash-symbols/generate.py\" --dwarf \"$dwarf\" --root \"$root\" --output \"$SCRIPT_OUTPUT_FILE_0\"\n";
 		};
 		BF95850F95C3649A0F1C132D /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -5532,6 +5510,26 @@
 			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
 		};
+		C0DEC0DE26F9000000000002 /* Copy Widget App Group Configuration */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(PROJECT_DIR)/$(CODE_SIGN_ENTITLEMENTS)",
+			);
+			name = "Copy Widget App Group Configuration";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/CourseWidgetAppGroup.plist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n# 只复制 Xcode Signing & Capabilities 使用的同一份 entitlement，Swift 不再维护第二份 ID。\ncp \"$PROJECT_DIR/$CODE_SIGN_ENTITLEMENTS\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/CourseWidgetAppGroup.plist\"\n";
+		};
 		D20A96DC9B125C7C260E5CA0 /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -5554,6 +5552,42 @@
 			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
 		};
+		E7A200000000000000000004 /* Generate Versioned Info.plist */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/../../../.github/scripts/release/version.py",
+				"$(SRCROOT)/../../../gradle.properties",
+				"$(SRCROOT)/CyxbsWidget/Info.plist",
+			);
+			name = "Generate Versioned Info.plist";
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/CyxbsInfo.plist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# 版本或模板变化后重新生成当前 target 的 plist，交给 Xcode 展开构建号并签名。\n/usr/bin/python3 -B \"$SCRIPT_INPUT_FILE_0\" ios --properties \"$SCRIPT_INPUT_FILE_1\" --plist \"$SCRIPT_INPUT_FILE_2\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+		E7A200000000000000000005 /* Generate Versioned Info.plist */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/../../../.github/scripts/release/version.py",
+				"$(SRCROOT)/../../../gradle.properties",
+				"$(SRCROOT)/CyxbsMobile2019_iOS/Info.plist",
+			);
+			name = "Generate Versioned Info.plist";
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/CyxbsInfo.plist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# 版本或模板变化后重新生成当前 target 的 plist，交给 Xcode 展开构建号并签名。\n/usr/bin/python3 -B \"$SCRIPT_INPUT_FILE_0\" ios --properties \"$SCRIPT_INPUT_FILE_1\" --plist \"$SCRIPT_INPUT_FILE_2\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -5561,40 +5595,15 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				14E7E4C227F5800100B67469 /* UICollectionView+ElementKindSection.swift in Sources */,
-				1476CA542AFCD29500635848 /* UserDefualtsManager.swift in Sources */,
 				1476CA472AFCD21700635848 /* ScheduleTimelineEntry.swift in Sources */,
-				1476CA5F2AFCD2C600635848 /* ScheduleModel.swift in Sources */,
-				1476CA5B2AFCD2B200635848 /* APIConfig.swift in Sources */,
-				1476CA5A2AFCD2AD00635848 /* SwiftEX.swift in Sources */,
-				1476CA632AFCD2D500635848 /* ScheduleCalModel.swift in Sources */,
-				1476CA612AFCD2CE00635848 /* RYScheduleMaping.swift in Sources */,
-				1476CA642AFCD2D800635848 /* ScheduleDataFetch.swift in Sources */,
 				1476CA4B2AFCD21700635848 /* ScheduleProvider.swift in Sources */,
 				1476CA4F2AFCD21700635848 /* ScheduleWidget.swift in Sources */,
-				1476CA502AFCD21700635848 /* ScheduleSupplementaryView.swift in Sources */,
 				1476CA4C2AFCD21700635848 /* CyxbsWidget.intentdefinition in Sources */,
 				1476CA442AFCD21700635848 /* CyxbsWidgetBundle.swift in Sources */,
-				1476CA592AFCD2AB00635848 /* UIImageExtensions.swift in Sources */,
-				1476CA482AFCD21700635848 /* AppIntent.swift in Sources */,
-				1476CA602AFCD2C800635848 /* CurriculumModel.swift in Sources */,
-				1476CA562AFCD29F00635848 /* UserModel.swift in Sources */,
 				1476CA452AFCD21700635848 /* CyxbsWidgetKind.swift in Sources */,
-				1476CA4D2AFCD21700635848 /* CyxbsWidget.swift in Sources */,
-				1476CA5E2AFCD2C400635848 /* SearchStudentModel.swift in Sources */,
-				1476CA5D2AFCD2B600635848 /* SessionManager.swift in Sources */,
-				1476CA582AFCD2A800635848 /* UIColor+Theme.swift in Sources */,
 				1476CA522AFCD21700635848 /* ScheduleSystemLarge.swift in Sources */,
-				1476CA462AFCD21700635848 /* CyxbsWidgetLiveActivity.swift in Sources */,
-				1476CA662AFCD30300635848 /* PersonModel.swift in Sources */,
-				1476CA5C2AFCD2B400635848 /* HttpManager.swift in Sources */,
-				1476CA622AFCD2D100635848 /* ScheduleDrawType.swift in Sources */,
-				1476CA552AFCD29800635848 /* CacheManager.swift in Sources */,
-				1476CA512AFCD21700635848 /* ScheduleCollectionView.swift in Sources */,
 				1476CA4E2AFCD21700635848 /* ScheduleWidgetEntryView.swift in Sources */,
-				1476CA652AFCD2EE00635848 /* TokenModel.swift in Sources */,
 				1476CA492AFCD21700635848 /* ViewEX.swift in Sources */,
-				1476CA572AFCD2A500635848 /* Constants.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -5661,7 +5670,6 @@
 				B074C03C2AFD20F00086AB07 /* ActivityCenterTopView.swift in Sources */,
 				14B73F81281BED7B00D08ADD /* MessagePresentController.m in Sources */,
 				75B1D7752B9EC71100BBC794 /* NSDictionaryExtension.m in Sources */,
-				AA4FF36525879CD500C31286 /* MineSettingViewController.m in Sources */,
 				14B73F76281BED7B00D08ADD /* SystemMessageCell.m in Sources */,
 				14B73F7B281BED7B00D08ADD /* MineMessageMoreVC.m in Sources */,
 				14B73F7F281BED7B00D08ADD /* DiscoverMineMessageVC.m in Sources */,
@@ -5711,7 +5719,6 @@
 				14FFFBEF2AF8C0F3005A7EBD /* PlaceholderCollectionViewCell.swift in Sources */,
 				AA3F82DA24E8E03C00B65042 /* ClassDetailView.m in Sources */,
 				B0F71C9E2ABC71B200F8B1AC /* PublishPageCell.m in Sources */,
-				AA5368F02589E28800236CB5 /* QuitTipView.m in Sources */,
 				752A03EE2B0796CF003256C1 /* ActivityMessageCell.swift in Sources */,
 				B0F71C922ABC71B200F8B1AC /* ExpressDeclareModel.m in Sources */,
 				B0C9F22F2B0126E1006F4286 /* ActivityRankingListVC.swift in Sources */,
@@ -6081,6 +6088,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				1A9B768F235F50A900725937 /* CyxbsMobile2019_iOSUITests.m in Sources */,
+				AC100001235F50A900725937 /* CourseFlow.m in Sources */,
+				AC100002235F50A900725937 /* ScheduleFlow.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -6118,13 +6127,12 @@
 				CODE_SIGN_ENTITLEMENTS = CyxbsWidgetExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
+				DEVELOPMENT_TEAM = 3M9757C25S;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = CyxbsWidget/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = CyxbsWidget;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2023 Redrock. All rights reserved.";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/CyxbsInfo.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -6132,7 +6140,6 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 7.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mredrock.cyxbs.CyxbsWidget3M975;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -6157,13 +6164,12 @@
 				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = "$(inherited)";
 				CODE_SIGN_ENTITLEMENTS = CyxbsWidgetExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
+				DEVELOPMENT_TEAM = 3M9757C25S;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = CyxbsWidget/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = CyxbsWidget;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2023 Redrock. All rights reserved.";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/CyxbsInfo.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -6171,7 +6177,6 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 7.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mredrock.cyxbs.CyxbsWidget3M975;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -6187,6 +6192,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				"ARCHS[sdk=iphonesimulator*]" = arm64;
 				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
@@ -6251,6 +6257,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				"ARCHS[sdk=iphonesimulator*]" = arm64;
 				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
@@ -6311,12 +6318,14 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = BBD6D6815FF2D7891EB58CCF /* Pods-CyxbsMobile2019_iOS.debug.xcconfig */;
 			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = "CyxbsMobile2019_iOS/掌上重邮.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
+				DEVELOPMENT_TEAM = 3M9757C25S;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				EXCLUDED_ARCHS = "";
 				FRAMEWORK_SEARCH_PATHS = (
@@ -6340,13 +6349,12 @@
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = "$(SRCROOT)/CyxbsMobile2019_iOS/PrefixHeader.pch";
 				HEADER_SEARCH_PATHS = "$(inherited)";
-				INFOPLIST_FILE = CyxbsMobile2019_iOS/Info.plist;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/CyxbsInfo.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 7.0.0;
 				OTHER_LDFLAGS = "$(inherited)";
 				OTHER_SWIFT_FLAGS = "$(inherited) -D DEBUG";
 				PRODUCT_BUNDLE_IDENTIFIER = com.mredrock.cyxbs;
@@ -6370,7 +6378,10 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = "CyxbsMobile2019_iOS/掌上重邮.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
+				/* 正式包启用符号剥离，源码行号表继续从单独生成的 dSYM 读取。 */
+				DEPLOYMENT_POSTPROCESSING = YES;
+				DEVELOPMENT_TEAM = 3M9757C25S;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				EXCLUDED_ARCHS = "";
 				FRAMEWORK_SEARCH_PATHS = (
@@ -6420,17 +6431,20 @@
 					"\"${PODS_ROOT}/Headers/Public/UMCShare\"",
 					"\"${PODS_ROOT}/Bugly\"",
 				);
-				INFOPLIST_FILE = CyxbsMobile2019_iOS/Info.plist;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/CyxbsInfo.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 7.0.0;
 				OTHER_LDFLAGS = "$(inherited)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.mredrock.cyxbs;
 				PRODUCT_NAME = "掌上重邮";
 				PROVISIONING_PROFILE_SPECIFIER = "";
+				/* 只剥离主程序的本地符号，保留原生接口使用的导出符号。 */
+				STRIP_INSTALLED_PRODUCT = YES;
+				STRIP_STYLE = "non-global";
+				STRIP_SWIFT_SYMBOLS = NO;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -6446,6 +6460,7 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 3M9757C25S;
 				INFOPLIST_FILE = CyxbsMobile2019_iOSTests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -6469,6 +6484,7 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 3M9757C25S;
 				INFOPLIST_FILE = CyxbsMobile2019_iOSTests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -6489,6 +6505,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 3M9757C25S;
 				INFOPLIST_FILE = CyxbsMobile2019_iOSUITests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -6507,6 +6524,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 3M9757C25S;
 				INFOPLIST_FILE = CyxbsMobile2019_iOSUITests/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (

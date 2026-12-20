@@ -1,0 +1,203 @@
+name: iOS Release UI tests
+
+on:
+  workflow_call:
+    outputs:
+      app_size:
+        description: Release 模拟器应用大小，含 Widget
+        value: ${{ jobs.build.outputs.app_size }}
+    inputs:
+      release_tag:
+        description: 发版 PR 在模拟器验证的目标版本，日常测试留空
+        type: string
+        required: false
+      fix_sha:
+        description: 拒审补发时，指定合并 release 前的修复提交
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Release Simulator App
+    runs-on: macos-26
+    timeout-minutes: 120
+    outputs:
+      app_size: ${{ steps.size.outputs.app_size }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.fix_sha || github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: 使用目标版本测试 App 和 Widget
+        if: inputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: python3 .github/scripts/release/version.py ios --release-tag "$RELEASE_TAG"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          # 日常和发版 PR 都允许写入，供同一 PR 的后续构建复用。
+          cache-read-only: false
+      - name: 复用 Kotlin/Native 的 LLVM 和 libffi 依赖
+        uses: actions/cache@v5
+        with:
+          # 这些工具位于 Gradle User Home 之外。版本目录变动后由 Kotlin 补齐缺少的依赖。
+          path: ~/.konan/dependencies
+          key: konan-dependencies-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+      - name: 复用 CocoaPods 下载的依赖
+        uses: actions/cache@v5
+        with:
+          # 不缓存 post_install 改过的 Pods 工程，每次仍按锁文件安装模拟器依赖。
+          path: ~/Library/Caches/CocoaPods/Pods
+          key: ios-pods-v1-${{ runner.arch }}-${{ hashFiles('cyxbs-applications/pro/iosApp/Podfile.lock') }}
+          restore-keys: ios-pods-v1-${{ runner.arch }}-
+      - name: 安装正式工程的模拟器依赖
+        working-directory: cyxbs-applications/pro/iosApp
+        run: IS_SIMULATOR=1 sh ci_scripts/install_pods.sh
+      - name: 获取 Xcode 构建版本和 iOS 工程版本
+        id: xcode
+        run: |
+          echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+          # 只在原生工程变化时保存新快照，避免每次改 Android 都重复上传。
+          echo "project=$(git rev-parse HEAD:cyxbs-applications/pro/iosApp)" >> "$GITHUB_OUTPUT"
+      - name: 复用 Kotlin/Native Release 依赖编译缓存
+        uses: actions/cache@v5
+        with:
+          # 仅保存模拟器 Release 的依赖编译结果，不保存编译器、应用或真机产物。
+          path: ~/.konan/kotlin-native-prebuilt-macos-aarch64-*/klib/cache/ios_simulator_arm64-optSTATIC-user-pl
+          key: konan-release-v1-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gradle/libs.versions.toml') }}
+      - name: 复用 Swift 和 Clang 编译缓存
+        uses: actions/cache@v5
+        with:
+          # 同版 Xcode 可从旧快照按编译输入复用结果，应用和测试包始终重新组装。
+          path: ${{ runner.temp }}/DerivedData/CompilationCache.noindex
+          key: ios-compiler-v1-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ steps.xcode.outputs.project }}
+          restore-keys: ios-compiler-v1-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-
+      - name: Build the Release simulator app and UI test runner
+        id: build
+        shell: bash
+        run: |
+          # 让 xcodebuild 的失败穿过日志管道，避免格式化成功掩盖构建失败。
+          set -o pipefail
+          # 构建机不启动设备，测试机通过 xctestrun 复用同一次构建。
+          python3 .github/mock-test/run.py ios --action build-for-testing \
+            --destination "generic/platform=iOS Simulator" --derived-data "$RUNNER_TEMP/DerivedData" 2>&1 \
+            | tee "$RUNNER_TEMP/ios-build.log" | xcbeautify --quiet --is-ci
+      - name: 统计 iOS Release 模拟器应用大小
+        id: size
+        continue-on-error: true
+        # 只统计主应用包，排除同目录的 UI 测试程序和调试符号。
+        run: python3 .github/scripts/notifications/artifact_size.py "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator/掌上重邮.app" >> "$GITHUB_OUTPUT"
+      - name: 汇总 iOS 编译与缓存统计
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        env:
+          IOS_APP_SIZE: ${{ steps.size.outputs.app_size }}
+        # 报告格式变化不应阻止已构建的 UI 测试运行。
+        continue-on-error: true
+        shell: bash
+        run: |
+          # 诊断报告只随日志上传，保留 Gradle HTML 报告用到的样式和脚本。
+          if [ -d build/reports/profile ]; then
+            cp -R build/reports/profile "$RUNNER_TEMP/gradle-profile"
+          fi
+          python3 .github/scripts/ios/build_summary.py | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 打包应用、测试程序和 Mock 后端
+        working-directory: ${{ runner.temp }}/DerivedData/Build/Products
+        # 只带上同一提交的 Mock 脚本和数据，两个模拟器任务解包后即可运行，无需再检出仓库。
+        run: |
+          tar -cf "$RUNNER_TEMP/ios-ui.tar" CyxbsMockTests_*.xctestrun Release-iphonesimulator/*.app \
+            -C "$GITHUB_WORKSPACE/.github" mock-test/run.py mock-test/scenarios.py \
+            mock-test/schedules.py mock-test/ios_diagnostics.py mock-test/fixtures/course.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-ui
+          path: ${{ runner.temp }}/ios-ui.tar
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - name: 保存 iOS 构建日志
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-simulator-build
+          path: |
+            ${{ runner.temp }}/ios-build.log
+            ${{ runner.temp }}/gradle-profile/
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
+  simulator:
+    name: Test · ${{ matrix.title }}
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: courses
+            title: 登录和课表
+          - suite: schedules
+            title: 事务和清单
+    steps:
+      - name: 设置简体中文（中国）并提前启动 iPhone 模拟器
+        run: |
+          device=$(xcrun simctl create CyxbsTests com.apple.CoreSimulator.SimDeviceType.iPhone-17)
+          echo "DEVICE_ID=$device" >> "$GITHUB_ENV"
+          # 新设备会继承宿主机语言。首次开机前只修改该设备的全局偏好，避免改语言后再重启。
+          prefs="$HOME/Library/Developer/CoreSimulator/Devices/$device/data/Library/Preferences/.GlobalPreferences.plist"
+          plutil -replace AppleLanguages -json '["zh-Hans-CN"]' "$prefs"
+          plutil -replace AppleLocale -string zh_CN "$prefs"
+          # boot 发起启动即返回，系统初始化与下载和解包重叠。
+          xcrun simctl boot "$device"
+      - uses: actions/download-artifact@v8
+        with:
+          name: ios-ui
+          path: ${{ runner.temp }}
+      - name: 解包并核对模拟器系统语言和地区
+        run: |
+          products="$RUNNER_TEMP/DerivedData/Build/Products"
+          mkdir -p "$products"
+          tar -xf "$RUNNER_TEMP/ios-ui.tar" -C "$products"
+          # 从运行中的系统回读，确认首次启动实际采用了预设值。
+          xcrun simctl bootstatus "$DEVICE_ID"
+          xcrun simctl spawn "$DEVICE_ID" defaults read NSGlobalDomain AppleLanguages | grep -F 'zh-Hans-CN'
+          xcrun simctl spawn "$DEVICE_ID" defaults read NSGlobalDomain AppleLocale | grep -Fx 'zh_CN'
+      - name: 运行本组 UI 测试
+        id: ui_test
+        shell: bash
+        # 让测试进度及时到达 tee，避免输出缓冲造成误判。
+        env:
+          NSUnbufferedIO: "YES"
+        working-directory: ${{ runner.temp }}/DerivedData/Build/Products
+        run: |
+          set -o pipefail
+          python3 mock-test/run.py ios --action test-without-building --suite ${{ matrix.suite }} \
+            --destination "id=$DEVICE_ID" --derived-data "$RUNNER_TEMP/DerivedData" 2>&1 \
+            | tee "$RUNNER_TEMP/ios-test.log" | xcbeautify --quiet --is-ci
+      - name: 导出失败截图和 UI 层级
+        if: failure() && steps.ui_test.outcome == 'failure'
+        # 只导出失败附件，不上传完整结果包。诊断失败时仍保留原测试错误和日志。
+        continue-on-error: true
+        run: |
+          xcrun xcresulttool export attachments --only-failures \
+            --path "$RUNNER_TEMP/DerivedData/ios-test.xcresult" --output-path "$RUNNER_TEMP/ios-failure"
+      - name: 保存本组测试日志和失败现场
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-simulator-${{ matrix.suite }}
+          path: |
+            ${{ runner.temp }}/ios-test.log
+            ${{ runner.temp }}/ios-failure/
+            ${{ steps.ui_test.outcome == 'failure' && format('{0}/ios-hang/', runner.temp) || '' }}
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true

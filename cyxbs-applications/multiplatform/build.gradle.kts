@@ -28,6 +28,10 @@ kotlin {
     desktopMain.dependencies {
       implementation(libs.filekit.core)
     }
+    findByName("webMain")?.dependencies {
+      // JS 和 Wasm 使用同一份 IANA 时区数据，确保能读取日程使用的命名时区。
+      implementation(npm("@js-joda/timezone", libs.versions.js.joda.timezone.get()))
+    }
   }
 }
 

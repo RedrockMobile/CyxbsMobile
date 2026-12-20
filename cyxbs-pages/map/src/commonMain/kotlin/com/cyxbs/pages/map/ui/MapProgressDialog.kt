@@ -34,7 +34,7 @@ fun MapProgressDialog() {
   val viewmodel = viewModel(MapComposeViewModel::class)
   if (viewmodel.progressDialogState.value) {
     Dialog(
-      onDismissRequest = { viewmodel.progressDialogState.value = false }
+      onDismissRequest = { viewmodel.cancelMapDownload() }
     ) {
       Box(
         modifier = Modifier

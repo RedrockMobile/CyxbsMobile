@@ -24,35 +24,40 @@ kotlinJvmTarget = "17"
 #                                            Android
 ####################################################################################################
 # https://developer.android.com/build/releases/gradle-plugin?hl=zh-cn
-agp = "9.3.1"
+# Kotlin 2.5 的元数据需要新版 R8，AGP 9.4.1 自带兼容版本。
+agp = "9.4.1"
 android-compileSdk = "37"
+# Compose Multiplatform 1.13 起要求使用 Android 37.1 SDK 编译。
+android-compileSdkMinor = "1"
 android-minSdk = "26"
 android-targetSdk = "37"
 # https://developer.android.com/jetpack/androidx/releases/appcompat
-androidx-appcompat = "1.7.1"
+androidx-appcompat = "1.8.0"
 # https://developer.android.com/jetpack/androidx/releases/lifecycle
-androidx-lifecycle = "2.11.0"
+androidx-lifecycle = "2.11.1"
 # https://developer.android.com/jetpack/androidx/releases/core
-androidx-core-ktx = "1.19.0"
+androidx-core-ktx = "1.19.1"
 # https://developer.android.com/jetpack/androidx/releases/core
 androidx-core-animation = "1.0.0"
 # https://developer.android.com/kotlin/ktx/extensions-list#androidxcollection
-androidx-collection-ktx = "1.6.0"
+androidx-collection-ktx = "1.7.0"
 # https://developer.android.com/jetpack/androidx/releases/fragment
-androidx-fragment = "1.8.9"
+androidx-fragment = "1.9.1"
 # https://developer.android.com/jetpack/androidx/releases/activity
 androidx-activity = "1.13.0"
 # https://developer.android.com/jetpack/androidx/releases/paging
-androidx-paging = "3.5.0"
+androidx-paging = "3.5.3"
 # https://developer.android.com/jetpack/androidx/releases/room
-androidx-room = "2.8.4"
+androidx-room = "2.8.5"
 # https://developer.android.com/jetpack/androidx/releases/room3
 # Room3 独立于 Room2，供 KMP noWeb target 使用。
-androidx-room3 = "3.0.0"
+androidx-room3 = "3.0.3"
 # https://developer.android.com/jetpack/androidx/releases/sqlite
-androidx-sqlite = "2.7.0"
+androidx-sqlite = "2.7.1"
 # https://developer.android.com/jetpack/androidx/releases/work
-androidx-work = "2.11.2"
+androidx-work = "2.12.0"
+# https://developer.android.com/jetpack/androidx/releases/glance
+androidx-glance = "1.2.0"
 # https://developer.android.com/jetpack/androidx/releases/test
 androidx-test = "1.7.0"
 androidx-test-ext-junit = "1.3.0"
@@ -101,41 +106,48 @@ wheelView = "4.1.15"
 #                                              Kotlin
 ####################################################################################################
 # https://github.com/JetBrains/kotlin/releases
-kotlin = "2.4.10"
+kotlin = "2.5.0"
 # https://github.com/google/ksp/releases
-ksp = "2.3.10" # KSP 2.3 起版本不再与 Kotlin 编译器版本绑定，但升级工具链时仍需验证兼容性
+ksp = "2.3.15" # 旧版依赖 Kotlin 2.5 已移除的 getKonanHome，导致 iOS 代码生成任务无法配置。
 # https://github.com/Kotlin/kotlinx.coroutines
 kotlinx-coroutines = "1.11.0"
 # https://github.com/Kotlin/kotlinx.collections.immutable
-kotlinx-collections = "0.5.1"
+kotlinx-collections = "0.5.2"
 # https://github.com/Kotlin/kotlinx.serialization
-kotlinx-serialization = "1.11.0"
+kotlinx-serialization = "1.13.0"
 # https://github.com/Kotlin/kotlinx-datetime
 kotlinx-datetime = "0.8.0"
+# https://github.com/js-joda/js-joda
+js-joda-timezone = "2.23.0" # 与 kotlinx-datetime 引入的 js-joda/core 3.2.0 共用同一实例。
 # https://github.com/Kotlin/kotlinx-atomicfu
 kotlinx-atomicfu = "0.33.0"
 # https://github.com/ktorio/ktor
-ktor = "3.5.1"
+ktor = "3.6.2"
 ########################################### KMP 第三方依赖 ###########################################
 # https://github.com/eygraber/uri-kmp
 kmp-uri = "0.0.21"
 # https://github.com/985892345/KtProvider
-kmp-ktProvider = "1.5.0" # 985892345 的 kt 多平台跨模块服务提供框架
+kmp-ktProvider = "1.6.1" # 985892345 的 kt 多平台跨模块服务提供框架
 # https://github.com/russhwolf/multiplatform-settings
 kmp-settings = "1.3.0"
 # https://github.com/Foso/Ktorfit
 kmp-ktorfit = "2.7.5"
 # https://github.com/generalio/MultiWeb 多平台的WebView
-multiweb = "0.2.9"
+multiweb = "0.2.12"
 
 
 ####################################################################################################
 #                                              Compose
 ####################################################################################################
 # https://github.com/JetBrains/compose-multiplatform/releases
-compose-multiplatform = "1.11.1"
+# ⚠️注意：升级 Compose/Kotlin 时，三端需要实测 LaunchedEffect 异常后能弹窗、继续重组。
+# Android：通过 WindowRecomposerPolicy.setFactory 注入上下文。
+# iOS：FrameChoreographer.configureForWindow（internal、@TestOnly），留意可见性检查。
+# Desktop：通过 SwingWindow 创建 ComposeWindow，复核 DesktopWindowBinding 使用的 internal API。
+compose-multiplatform = "1.13.0"
 # 官网文档可能更新不及时，版本请看 compose 发布时给出的版本
-compose-navigation3 = "1.1.1"
+compose-navigation3 = "1.2.0"
+compose-navigationevent = "1.1.0"
 # https://www.jetbrains.com/help/kotlin-multiplatform-dev/compose-lifecycle.html
 # 看 compose 发布时给出的版本
 compose-lifecycle = "2.11.0"
@@ -144,39 +156,39 @@ compose-savedstate = "1.4.0"
 # 看 compose 发布时给出的版本
 compose-material-icons = "1.7.3"
 # 看 compose 发布时给出的版本
-compose-adaptive = "1.3.0-alpha07"
+compose-adaptive = "1.3.0"
 # 多平台版本，非官方 https://github.com/Lavmee/constraintlayout-compose-multiplatform
-compose-constraintLayout = "0.7.0"
+compose-constraintLayout = "0.8.3"
 # 官方约束布局，但只有安卓版本 https://developer.android.com/jetpack/androidx/releases/constraintlayout
 compose-constraintLayout-android = "1.1.2"
 # https://github.com/alexzhirkevich/compottie
-compose-lottie = "2.2.4"
+compose-lottie = "2.4.0"
 
 ####################################################################################################
 #                                               三方库
 ####################################################################################################
 # https://developer.umeng.com/docs/67966/detail/206987
-umeng-common = "9.9.6"
+umeng-common = "10.0.2"
 umeng-asms = "1.8.7.2"
-umeng-push = "6.7.6"
+umeng-push = "7.0.4"
 # https://github.com/Tencent/VasDolly
 vasdolly = "3.0.6"
 # 具体a参考自官方文档 https://bugly.qq.com/v2/index
 # 其中掌邮接入了 异常上报 和 应用升级 两个功能，注意看完官网文档
-bugly = "4.1.9.3"
+bugly = "4.1.9.7"
 # https://github.com/greenrobot/EventBus
 eventBus = "3.3.1"
 # https://github.com/bumptech/glide/releases
-glide = "5.0.9"
+glide = "5.0.10"
 # https://github.com/Yalantis/uCrop
 # 一个裁剪图片的库
 ucrop = "2.2.11-native"
 # https://github.com/square/retrofit
 retrofit = "3.0.0"
 # https://github.com/square/okhttp
-okhttp = "5.4.0"
+okhttp = "5.5.1"
 # https://github.com/google/gson
-gson = "2.14.0"
+gson = "2.15.0"
 # https://github.com/ReactiveX/RxJava
 rxjava = "3.1.12"
 # https://github.com/ReactiveX/RxAndroid
@@ -193,21 +205,19 @@ pandora = "androidx_v2.1.0"
 # 字节很好用调试工具 https://github.com/bytedance/CodeLocator
 codelocator = "2.0.4"
 # https://github.com/square/kotlinpoet
-kotlinpoet = "2.3.0"
-# kmp大图浏览 https://github.com/jvziyaoyao/scale
-scale = "1.1.1-beta.3"
+kotlinpoet = "2.4.0"
 # coil kmp网络图片加载框架 https://github.com/coil-kt/coil
-coil = "3.5.0"
+coil = "3.6.3" # 包含 Compose Multiplatform 1.13 在 JS/Wasm 上的链接修复。
 # filekit 跨平台的文件操作三方库 https://github.com/vinceglb/FileKit
-filekit = "0.14.2"
+filekit = "0.17.1"
 # 文件操作库 https://github.com/square/okio
-okio = "3.18.1"
+okio = "3.18.2"
 # 权限申请的第三方库 https://github.com/icerockdev/moko-permissions
 moko-permissions = "0.20.1"
 # 高德地图的定位 https://lbs.amap.com/api/android-location-sdk/guide/create-project/android-studio-create-project
-amap = "11.2.000"
+amap = "11.3.101"
 # 多平台 BuildConfig 生成 https://github.com/gmazzo/gradle-buildconfig-plugin
-buildconfig = "6.0.10"
+buildconfig = "6.1.2"
 
 [libraries]
 ####################################################################################################
@@ -241,6 +251,8 @@ androidx-room3-runtime = { module = "androidx.room3:room3-runtime", version.ref 
 androidx-room3-compiler = { module = "androidx.room3:room3-compiler", version.ref = "androidx-room3" }
 androidx-room3-gradlePlugin = { module = "androidx.room3:room3-gradle-plugin", version.ref = "androidx-room3" }
 androidx-work = { module = "androidx.work:work-runtime-ktx", version.ref = "androidx-work" }
+androidx-glance = { module = "androidx.glance:glance", version.ref = "androidx-glance" }
+androidx-glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "androidx-glance" }
 # Room3 的 SQLite bundled driver：非 Web target 复用既有 SQLite 2.7.0 实现。
 androidx-sqlite-bundled = { module = "androidx.sqlite:sqlite-bundled", version.ref = "androidx-sqlite" }
 androidx-sqlite-bundled-jvm = { module = "androidx.sqlite:sqlite-bundled-jvm", version.ref = "androidx-sqlite" }
@@ -322,11 +334,13 @@ compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", v
 compose-material = { module = "org.jetbrains.compose.material:material", version.ref = "compose-multiplatform" }
 compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose-multiplatform" }
 compose-ui-tooling = { module = "org.jetbrains.compose.ui:ui-tooling", version.ref = "compose-multiplatform" }
+compose-ui-test-junit4 = { module = "org.jetbrains.compose.ui:ui-test-junit4", version.ref = "compose-multiplatform" }
 compose-resources = { module = "org.jetbrains.compose.components:components-resources", version.ref = "compose-multiplatform" }
 compose-preview = { module = "org.jetbrains.compose.ui:ui-tooling-preview", version.ref = "compose-multiplatform" }
 compose-material-icons = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "compose-material-icons" }
 compose-activity = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
 compose-navigation3 = { module = "org.jetbrains.androidx.navigation3:navigation3-ui", version.ref = "compose-navigation3" }
+compose-navigationevent = { module = "org.jetbrains.androidx.navigationevent:navigationevent-compose", version.ref = "compose-navigationevent" }
 compose-adaptive = { module = "org.jetbrains.compose.material3.adaptive:adaptive", version.ref = "compose-adaptive" }
 compose-adaptive-layout = { module = "org.jetbrains.compose.material3.adaptive:adaptive-layout", version.ref = "compose-adaptive" }
 compose-adaptive-navigation3 = { module = "org.jetbrains.compose.material3.adaptive:adaptive-navigation3", version.ref = "compose-adaptive" }
@@ -358,8 +372,6 @@ leakcanary = { module = "com.squareup.leakcanary:leakcanary-android", version.re
 pandora = { module = "com.github.whataa:pandora", version.ref = "pandora" }         # 很牛逼的 debug 检测工具，debug 模式下摇一摇手机或者按三次手机中间顶部区域触发
 codeLocator-core = { module = "com.bytedance.tools.codelocator:codelocator-core", version.ref = "codelocator" }
 kotlinpoet = { module = "com.squareup:kotlinpoet-ksp", version.ref = "kotlinpoet" }
-scale-sampling-decoder = { module = "com.jvziyaoyao.scale:sampling-decoder", version.ref = "scale" }
-scale-image-viewer = { module = "com.jvziyaoyao.scale:image-viewer", version.ref = "scale" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 coil-network-ktor3 = { module = "io.coil-kt.coil3:coil-network-ktor3", version.ref = "coil" }
 filekit-core = { module = "io.github.vinceglb:filekit-core", version.ref = "filekit" }

@@ -3,8 +3,8 @@
 > 打包时由 build-logic/manager/nav.AppNavReportTask 自动生成
 > 该文件需要被 git 提交用于后续使用
 
-- versionCode: 94
-- versionName: 7.0.0
+- versionCode: 95
+- versionName: 7.0.1-alpha
 
 ## 调试方法
 
@@ -77,6 +77,15 @@ object fields:
 解读：`title` / `content` 必填；`map` 可省略，若提供则为 `Map<String, TextInfo>` 的 JSON；`button` 可省略且允许为 null。`TextInfo` 中只有 `text` 必填，其它字段可省略。
 
 ## :cyxbs-components:base
+
+### dialog/crash
+
+- entry: `com.cyxbs.components.base.crash.CrashDialogNavEntry`
+- argument: `com.cyxbs.components.base.crash.CrashDialogNavArgument`
+
+```text
+deeplink: cyxbs://dialog/crash?report={String}
+```
 
 ### webview
 
@@ -159,7 +168,7 @@ deeplink: cyxbs://food
 - argument: `com.cyxbs.pages.home.api.HomeNavArgument`
 
 ```text
-deeplink: cyxbs://home?page=[String]
+deeplink: cyxbs://home?page=[String]&courseItemId=[String?]&courseOpenId=[Long?]
 ```
 
 ## :cyxbs-pages:login
@@ -199,7 +208,7 @@ deeplink: cyxbs://map/picture?imageList={List<String>}&currentIndex={Int}
 - argument: `com.cyxbs.pages.map.ui.PlaceDetailNavArgument`
 
 ```text
-deeplink: cyxbs://map/detail
+deeplink: cyxbs://map/detail?placeId={String}&expanded=[Boolean?]
 ```
 
 ### map/search
@@ -229,6 +238,15 @@ deeplink: cyxbs://about
 
 ```text
 deeplink: cyxbs://mine/edit
+```
+
+### mine/setting
+
+- entry: `com.cyxbs.pages.mine.setting.SettingNavEntry`
+- argument: `com.cyxbs.pages.mine.setting.SettingNavArgument`
+
+```text
+deeplink: cyxbs://mine/setting
 ```
 
 ### sign
@@ -352,4 +370,15 @@ deeplink: cyxbs://school/car
 
 ```text
 deeplink: cyxbs://sport
+```
+
+## :cyxbs-pages:widget
+
+### widget
+
+- entry: `com.cyxbs.pages.widget.page.CourseWidgetNavEntry`
+- argument: `com.cyxbs.pages.widget.page.CourseWidgetNavArgument`
+
+```text
+deeplink: cyxbs://widget
 ```

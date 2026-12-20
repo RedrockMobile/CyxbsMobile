@@ -10,11 +10,18 @@ import com.cyxbs.components.config.service.impl
 import com.cyxbs.components.config.service.startActivity
 import com.cyxbs.components.init.appTopActivity
 import com.cyxbs.components.navigation.appNavBackStack
+import com.cyxbs.components.utils.extensions.logg
+import com.cyxbs.components.utils.extensions.runCatchingCoroutine
+import com.cyxbs.components.utils.network.HttpClient
 import com.cyxbs.components.utils.utils.judge.NetworkUtil
 import com.cyxbs.pages.login.api.LoginNavArgument
-import com.cyxbs.pages.login.bean.DeviceInfoParams
 import com.cyxbs.pages.login.bean.LoginBean
-import com.cyxbs.pages.login.network.LoginApiService
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * .
@@ -56,28 +63,23 @@ actual class LoginViewModel actual constructor(argument: LoginNavArgument) :
     }
   }
 
+  /** 登录后异步上报设备信息，沿用登录时选定的服务地址。上报失败不影响进入首页。 */
   private fun postDeviceInfo() {
-    /**
-     * 登录后向后端发送一次登录时的设备信息以及wifi的ip，用于在校园网登录时能进行定位，防止有人乱登录搞出事故
-     * 如果连接方式为流量或者无法获取到wifi的ip，则直接上传 null 即可
-     */
-    var ipAddress: String? = null
-    //检测网络的连接方式
-    NetworkUtil.checkCurrentNetworkType()?.let {
-      //如果是通过wifi连接，则尝试获取wifi的ip
-      if (!it) {
-        ipAddress = NetworkUtil.getWifiIPAddress()
-      }
-    }
     launchByViewModelScope {
-      //上传设备以及ip信息
-      LoginApiService.INSTANCE.recordDeviceInfo(
-        DeviceInfoParams(
-          BaseApp.getAndroidID(),
-          BaseApp.getDeviceModel(),
-          ipAddress
-        )
-      )
+      runCatchingCoroutine {
+        val device = buildJsonObject {
+          put("phone", BaseApp.getAndroidID())
+          put("manufacturer", BaseApp.getDeviceModel())
+          // 仅在 Wi-Fi 下附带可用的 IP，保持旧接口省略空字段的行为。
+          if (NetworkUtil.checkCurrentNetworkType() == false) {
+            NetworkUtil.getWifiIPAddress()?.let { put("ip", it) }
+          }
+        }
+        HttpClient.post("/magipoke/token/record") {
+          contentType(ContentType.Application.Json)
+          setBody(device)
+        }
+      }.onFailure { logg("登录设备信息上报失败，${it::class.simpleName}") }
     }
   }
 

@@ -1,0 +1,179 @@
+const { execFileSync } = require('node:child_process');
+const { appendFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { setTimeout: sleep } = require('node:timers/promises');
+const { bundleId, request, required } = require('./app_store_connect.cjs');
+const { checkDistribution } = require('./rejection.cjs');
+
+const archiveScheme = 'CyxbsMobile2019_iOS';
+
+/** Cloud 按分支创建构建，必须用 Apple 返回的提交号证明构建属于本次 PR。 */
+function verifyCommit(attributes, expectedSha, requiredOnCompletion = false) {
+  const sha = attributes.sourceCommit?.commitSha;
+  if ((sha || requiredOnCompletion) && sha !== expectedSha) {
+    throw new Error(`Cloud 构建提交 ${sha || '未返回'} 与目标提交 ${expectedSha} 不一致。`);
+  }
+}
+
+/** 日常归档用分支，正式重打与拒审修复用固定标签。新标签可能稍后才同步到 Cloud。 */
+async function findRef(repositoryId, ref) {
+  let page = `/v1/scmRepositories/${encodeURIComponent(repositoryId)}/gitReferences?limit=200`;
+  while (page) {
+    const result = await request(page);
+    const match = result.data.find(({ attributes }) =>
+      !attributes.isDeleted && attributes.canonicalName === ref);
+    if (match) return match;
+    page = result.links?.next;
+  }
+}
+
+/** 与 Xcode 共用当前检出的 Gradle 版本解析，忽略开发版本后缀。 */
+function archiveVersion(cwd = process.cwd()) {
+  const args = [join(__dirname, '../release/version.py'), 'ios'];
+  return execFileSync('python3', args, { cwd, encoding: 'utf8' }).trim();
+}
+
+/** develop 只归档一次，日常外测包必须同时具备正式提审资格。 */
+function verifyArchiveWorkflow(attributes) {
+  const { actions, isEnabled } = attributes;
+  // UI 已由 GitHub 运行，Cloud 只运行一次真机归档。
+  const archive = actions?.[0];
+  if (!isEnabled || actions?.length !== 1 || archive.actionType !== 'ARCHIVE'
+      || archive.scheme !== archiveScheme || archive.platform !== 'IOS'
+      || archive.buildDistributionAudience !== 'APP_STORE_ELIGIBLE') {
+    throw new Error(`请启用 Xcode Cloud 工作流，仅保留 ${archiveScheme} 的 iOS 归档，并将「分发准备」设为 App Store Connect。`);
+  }
+}
+
+/** 核对 App、仓库和归档方式后启动一次真机归档，返回用于匹配上传结果的运行和应用 ID。 */
+async function startBuild({ branch, sha: expectedSha, tag, fix }) {
+  const workflowId = required('XCODE_CLOUD_WORKFLOW_ID');
+  const { data: workflow, included } = await request(
+    `/v1/ciWorkflows/${encodeURIComponent(workflowId)}?include=repository,product`,
+  );
+  verifyArchiveWorkflow(workflow.attributes);
+  const repository = included?.find(item =>
+    item.type === 'scmRepositories' && item.id === workflow.relationships.repository.data.id);
+  const repoName = repository && `${repository.attributes.ownerName}/${repository.attributes.repositoryName}`;
+  if (repoName?.toLowerCase() !== required('GITHUB_REPOSITORY').toLowerCase()) {
+    throw new Error('Xcode Cloud workflow 连接的仓库与 GitHub 仓库不一致。');
+  }
+  // 直接核对 Cloud 产品对应的应用，外测组尚未配置也能归档并保留正式候选。
+  const productId = workflow.relationships.product.data.id;
+  const { data: link } = await request(`/v1/ciProducts/${encodeURIComponent(productId)}/relationships/app`);
+  const { data: app } = await request(`/v1/apps/${encodeURIComponent(link.id)}`);
+  if (app.attributes.bundleId !== bundleId) {
+    throw new Error(`Xcode Cloud workflow 必须使用正式 iOS 应用 ${bundleId}。`);
+  }
+  const ref = tag ? `refs/tags/${tag}` : `refs/heads/${branch}`;
+  let source = await findRef(repository.id, ref);
+  for (let attempt = 0; tag && !source && attempt < 6; attempt++) {
+    await sleep(10_000);
+    source = await findRef(repository.id, ref);
+  }
+  if (!source) throw new Error(`Xcode Cloud 连接的仓库找不到 ${ref}。`);
+  await checkDistribution(app.id, fix);
+  // 创建请求只发一次。超时后由 GitHub Actions 显示失败，避免自动重试创建重复构建。
+  const { data: run } = await request('/v1/ciBuildRuns', {
+    data: {
+      type: 'ciBuildRuns',
+      relationships: {
+        workflow: { data: { type: 'ciWorkflows', id: workflowId } },
+        sourceBranchOrTag: { data: { type: 'scmGitReferences', id: source.id } },
+      },
+    },
+  });
+  verifyCommit(run.attributes, expectedSha);
+  console.log(`Xcode Cloud 已接受构建 #${run.attributes.number}（${run.id}）。`);
+  return { cloudRunId: run.id, appId: app.id };
+}
+
+/** 等待指定 Cloud 运行，只有目标提交归档成功才能向后续任务传递运行 ID。 */
+async function waitForBuild(runId, expectedSha) {
+  const path = `/v1/ciBuildRuns/${encodeURIComponent(runId)}`;
+  const deadline = Date.now() + 90 * 60_000;
+  let previousProgress;
+  while (Date.now() < deadline) {
+    const { data: run } = await request(path);
+    const { attributes } = run;
+    const label = `Xcode Cloud #${attributes.number}（${runId}）`;
+    verifyCommit(attributes, expectedSha, attributes.executionProgress === 'COMPLETE');
+    if (attributes.executionProgress === 'COMPLETE') {
+      if (attributes.completionStatus !== 'SUCCEEDED') {
+        throw new Error(`${label} 未成功，状态为 ${attributes.completionStatus}。`);
+      }
+      const { data: actions } = await request(`${path}/actions?limit=200`);
+      if (actions.length !== 1 || actions[0].attributes.actionType !== 'ARCHIVE'
+          || actions[0].attributes.completionStatus !== 'SUCCEEDED') {
+        throw new Error(`${label} 未完成预期的真机归档。`);
+      }
+      const message = `${label} 的 iOS 真机归档已通过。`;
+      console.log(message);
+      // 日常外测和拒审补发都用这个动作的归档取符号，避免相同版本的其他构建混入。
+      appendFileSync(required('GITHUB_OUTPUT'), `archive_action_id=${actions[0].id}\n`);
+      appendFileSync(required('GITHUB_STEP_SUMMARY'),
+        `## iOS 真机归档通过\n\n${message}\n\n提交 \`${expectedSha}\` · [App Store Connect](https://appstoreconnect.apple.com/apps)\n`);
+      return;
+    }
+    // 保持原轮询频率，仅在状态变化时记录，避免长时间归档刷屏。
+    if (attributes.executionProgress !== previousProgress) {
+      previousProgress = attributes.executionProgress;
+      console.log(`${label} 当前状态为 ${previousProgress}，每 30 秒复查一次。`);
+    }
+    await sleep(30_000);
+  }
+  throw new Error(`等待 Xcode Cloud 构建 ${runId} 超过 90 分钟。`);
+}
+
+/** Cloud 归档完成后按运行 ID 查询上传结果，等 Apple 处理完再返回唯一的 iOS Build。 */
+async function waitForUploadedBuild(runId, version, appId) {
+  const query = new URLSearchParams({
+    'filter[preReleaseVersion.platform]': 'IOS',
+    'filter[app]': appId,
+    include: 'preReleaseVersion',
+  });
+  const path = `/v1/ciBuildRuns/${encodeURIComponent(runId)}/builds?${query}`;
+  const deadline = Date.now() + 30 * 60_000;
+  let previousState;
+  while (Date.now() < deadline) {
+    const { data: builds, included } = await request(path);
+    if (builds.length > 1) throw new Error('本次 Cloud 运行关联了多个 iOS Build，无法唯一确定候选包。');
+    const build = builds[0];
+    if (build && build.attributes.processingState !== 'PROCESSING') {
+      const { processingState, buildAudienceType, expired } = build.attributes;
+      if (processingState !== 'VALID' || buildAudienceType !== 'APP_STORE_ELIGIBLE' || expired) {
+        throw new Error(`候选 Build ${build.id} 无法分发，处理状态 ${processingState}，发布类型 ${buildAudienceType}，过期 ${expired}。`);
+      }
+      const release = included?.find(item =>
+        item.type === 'preReleaseVersions' && item.id === build.relationships.preReleaseVersion.data.id);
+      if (release?.attributes.platform !== 'IOS' || release.attributes.version !== version) {
+        throw new Error(`候选 Build 的 iOS 版本 ${release?.attributes.version || '未返回'} 与预期版本 ${version} 不一致。`);
+      }
+      return build;
+    }
+    // Apple 创建 Build 记录和完成处理是两个阶段，分别提示一次。
+    const state = build ? 'Apple 正在处理归档' : '等待 Apple 创建 Build';
+    if (state !== previousState) {
+      previousState = state;
+      console.log(`Xcode Cloud ${runId}：${state}，每 30 秒复查一次。`);
+    }
+    await sleep(30_000);
+  }
+  throw new Error(`Apple 未在 30 分钟内处理好 Cloud 运行 ${runId} 的 iOS Build。`);
+}
+
+/** 从已固定的源码归档，上传后核对真实版本。正式包不主动加入外部测试组。 */
+async function archiveRelease({ sha, tag, version, fix }) {
+  const { cloudRunId, appId } = await startBuild({ sha, tag, fix });
+  await waitForBuild(cloudRunId, sha);
+  const build = await waitForUploadedBuild(cloudRunId, version, appId);
+  const candidate = { sourceSha: sha, version, cloudRunId, buildId: build.id, buildNumber: build.attributes.version };
+  appendFileSync(required('GITHUB_OUTPUT'), `candidate=${JSON.stringify(candidate)}\n`);
+}
+
+if (require.main === module) archiveRelease(JSON.parse(required('IOS_ARCHIVE'))).catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
+
+module.exports = { archiveVersion, startBuild, waitForBuild, waitForUploadedBuild, archiveRelease };

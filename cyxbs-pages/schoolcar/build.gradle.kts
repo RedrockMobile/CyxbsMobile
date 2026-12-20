@@ -35,9 +35,5 @@ kotlin {
 			//TODO 高德3d地图等待完全移除
 			compileOnly("com.amap.api:3dmap:latest.integration")
 		}
-		noWebMain.dependencies {
-			implementation(libs.scale.image.viewer)
-			implementation(libs.scale.sampling.decoder)
-		}
 	}
 }

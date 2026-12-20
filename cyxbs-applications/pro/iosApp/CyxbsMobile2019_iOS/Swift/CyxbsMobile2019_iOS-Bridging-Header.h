@@ -152,10 +152,10 @@ for(NSString *fontFamilyName in [UIFont familyNames]){
 #pragma mark - “我的”接口
 
 /// 登录接口
-#define Mine_POST_logIn_API @"https://be-prod.redrock.cqupt.edu.cn/magipoke/token"
+#define Mine_POST_logIn_API @"https://be-prod.redrock.team/magipoke/token"
 
 /// 刷新token
-#define Mine_POST_refreshToken_API @"https://be-prod.redrock.cqupt.edu.cn/magipoke/token/refresh"
+#define Mine_POST_refreshToken_API @"https://be-prod.redrock.team/magipoke/token/refresh"
 
 /// 上传头像
 #define Mine_GET_upLoadProfile_API @"https://cyxbsmobile.redrock.team/app/index.php/Home/Photo/uploadArticle"
@@ -329,4 +329,4 @@ typedef NS_ENUM(NSInteger, ScheduleType) {
 #import "TestArrangeViewController.h" // 我的考试
 #import "StampCenterVC.h" // 邮票中心
 #import "FeedBackMainPageViewController.h" // 反馈中心
-#import "MineSettingViewController.h" // 设置
+#import "selfSafeViewController.h" // 账号与安全

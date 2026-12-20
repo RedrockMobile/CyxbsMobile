@@ -4,7 +4,12 @@ plugins {
 
 android {
   namespace = "com.mredrock.cyxbs.common"
-  compileSdk = libs.versions.android.compileSdk.get().toInt()
+  // 旧 Android 库和新版模块共用同一个编译 SDK。
+  compileSdk {
+    version = release(libs.versions.android.compileSdk.get().toInt()) {
+      minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()
+    }
+  }
   defaultConfig {
     minSdk = libs.versions.android.minSdk.get().toInt()
   }

@@ -46,18 +46,21 @@ class BottomNavViewModel(
   val alpha: MutableFloatState = mutableFloatStateOf(1F)
 
   val discoverItem = BottomNavItem(
+    "home_nav_discover",
     Res.string.home_nav_discover,
     Res.drawable.home_ic_explore_selected,
     Res.drawable.home_ic_explore_unselected,
   )
 
   val fairgroundItem = BottomNavItem(
+    "home_nav_fairground",
     Res.string.home_nav_fairground,
     Res.drawable.home_ic_fairground_selectored,
     Res.drawable.home_ic_fairground_unselectored,
   )
 
   val mineItem = BottomNavItem(
+    "home_nav_mine",
     Res.string.home_nav_mine,
     Res.drawable.home_ic_mine_selected,
     Res.drawable.home_ic_mine_unselected,
@@ -82,6 +85,7 @@ class BottomNavViewModel(
 
   @Stable
   inner class BottomNavItem(
+    val testTag: String, // 双端测试使用，用于定位按钮
     val title: StringResource,
     val selectedIcon: DrawableResource, // 选中时图标
     val unselectedIcon: DrawableResource, // 未选中时图标

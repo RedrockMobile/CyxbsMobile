@@ -16,8 +16,6 @@
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
-	<key>CFBundleShortVersionString</key>
-	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -28,6 +26,16 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>redrock.zscy.youwen.share</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>com.mredrock.cyxbs.navigation</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>cyxbs</string>
 			</array>
 		</dict>
 	</array>

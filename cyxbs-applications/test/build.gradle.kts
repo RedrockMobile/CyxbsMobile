@@ -1,3 +1,7 @@
+import apk.findOfficialReleaseApk
+import apk.installAndShareApk
+import com.android.build.api.artifact.SingleArtifact
+
 plugins {
   id("manager.app-android")
   alias(libs.plugins.vasdolly) // 腾讯打包插件 https://github.com/Tencent/VasDolly
@@ -66,50 +70,58 @@ channel {
   lowMemory = false
 }
 
-// 一键打包并安装 release 包的任务 releaseAndInstall
-tasks.register("buildReleaseAndInstall") {
-  group = "com.tencent.vasdolly"
-  dependsOn("channelRelease")
-  doLast {
-    channel.outputDir.listFiles().also {
-      println("buildReleaseAndInstall: ${it?.joinToString("\n")}")
-    }
-    val apkFile = channel.outputDir.listFiles()!!.first {
-      it.name.contains("official") // 找到第一个 official 的渠道包
-    }
-    // Windows 的 platform-tools 中可执行文件名为 adb.exe，macOS/Linux 为 adb
-    val adb = project.localProperties["sdk.dir"].toString() + File.separator + "platform-tools" + File.separator +
-      if (System.getProperty("os.name").lowercase().contains("windows")) "adb.exe" else "adb"
-    val installResult = providers.exec {
-      // adb install 安装
-      commandLine(
-        adb, "install", "-r",
-        apkFile
+// 快速构建 test 模块的 Debug 包并安装
+androidComponents.onVariants(androidComponents.selector().withName("debug")) { variant ->
+  // 让 AGP 用分享后缀生成 APK，产物元数据也会记录相同的文件名。
+  variant.outputs.single().outputFileName.set("test-debug.Apk")
+  val adb = androidComponents.sdkComponents.adb
+  val apkDirectory = variant.artifacts.get(SingleArtifact.APK)
+  val apkLoader = variant.artifacts.getBuiltArtifactsLoader()
+  val applicationId = variant.applicationId
+  val processProviders = providers
+
+  tasks.register("buildDebugAndInstall") {
+    group = "com.tencent.vasdolly"
+    description = "打包、覆盖安装并启动 test Debug 应用，同时生成 APK 分享文件。"
+    dependsOn("assembleDebug")
+    notCompatibleWithConfigurationCache("安装时需要加载 AGP 生成的 APK 元数据")
+    doLast {
+      val apk = apkLoader.load(apkDirectory.get())?.elements?.singleOrNull()
+        ?: error("安装需要 test 模块生成一个 Debug APK。")
+      processProviders.installAndShareApk(
+        apk = File(apk.outputFile),
+        adb = adb.get().asFile,
+        applicationId = applicationId.get(),
+        logger = logger,
       )
-      isIgnoreExitValue = true
-    }.result.get()
-    if (installResult.exitValue == 0) {
-      println("applicationId = " + android.defaultConfig.applicationId)
-      providers.exec {
-        // adb shell am start 打开 app
-        commandLine(
-          adb, "shell", "monkey",
-          "-c", "android.intent.category.LAUNCHER",
-          "-p", android.defaultConfig.applicationId,
-          1
-        )
-        isIgnoreExitValue = true
-      }.result.get()
     }
-    if (apkFile.name.endsWith(".apk")) {
-      // 改名为 .Apk 后缀，方便发到 QQ
-      apkFile.renameTo(apkFile.parentFile.resolve(apkFile.name.replace(".apk", ".Apk")))
+  }
+}
+
+// 快速构建 test 模块的 Release 包并安装
+androidComponents.onVariants(androidComponents.selector().withName("release")) { variant ->
+  val adb = androidComponents.sdkComponents.adb
+  val applicationId = variant.applicationId
+  val processProviders = providers
+
+  tasks.register("buildReleaseAndInstall") {
+    group = "com.tencent.vasdolly"
+    description = "打包 official 渠道的 Release APK，覆盖安装并启动应用。"
+    dependsOn("channelRelease")
+    notCompatibleWithConfigurationCache("安装时需要读取 VasDolly 的渠道产物目录")
+    doLast {
+      processProviders.installAndShareApk(
+        apk = channel.outputDir.findOfficialReleaseApk(),
+        adb = adb.get().asFile,
+        applicationId = applicationId.get(),
+        logger = logger,
+      )
     }
   }
 }
 
 tasks.all {
-  if (name == "channelRelease" || name == "wasmJsBrowserDevelopmentRun" || name == "buildReleaseAndInstall") {
+  if (name == "channelRelease" || name == "wasmJsBrowserDevelopmentRun") {
     // 抑制 channelRelease 不能缓存的报错
     notCompatibleWithConfigurationCache("suppres configuration cache")
   }

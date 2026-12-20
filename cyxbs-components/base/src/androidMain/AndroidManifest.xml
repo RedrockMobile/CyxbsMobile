@@ -3,7 +3,10 @@
 
     <application>
         <activity android:name=".pages.PhotoViewerActivity"/>
-        <activity android:name=".crash.CrashActivity" />
+        <!-- 主进程连续崩溃后，由独立进程显示报告并结束原进程。 -->
+        <activity
+            android:name=".crash.CrashActivity"
+            android:process=":crash" />
         <activity android:name=".pages.SecretActivity"
             android:launchMode="singleInstance"/>
         <activity android:name=".crash.NetworkApiResultActivity" />

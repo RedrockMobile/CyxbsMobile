@@ -1,6 +1,5 @@
 package com.cyxbs.pages.map.ui
 
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,13 +7,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
@@ -28,7 +27,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cyxbs.components.utils.compose.clickableSingle
 import com.cyxbs.components.utils.compose.dark
-import com.cyxbs.pages.map.viewmodel.MapComposeViewModel
+import com.cyxbs.pages.map.viewmodel.SearchViewModel
 import cyxbsmobile.cyxbs_pages.map.generated.resources.Res
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_delete
 import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_search
@@ -45,7 +44,7 @@ fun SearchCompose(
   modifier: Modifier = Modifier,
   needPlaceList: Boolean = false
 ) {
-  val viewmodel = viewModel(MapComposeViewModel::class)
+  val viewmodel = viewModel { SearchViewModel() }
   val backState = rememberNavigationEventState(NavigationEventInfo.None)
   NavigationBackHandler(
     state = backState,
@@ -74,35 +73,33 @@ fun SearchCompose(
 @Composable
 fun SearchResultCompose(modifier: Modifier = Modifier) {
   val textColor = 0xFF234780.dark(0xFFF0F0F2)
-  val viewmodel = viewModel(MapComposeViewModel::class)
+  val searchIconPainter = painterResource(Res.drawable.map_ic_search)
+  val viewmodel = viewModel { SearchViewModel() }
   LazyColumn(
     modifier = modifier.fillMaxSize()
   ) {
     items(
       count = viewmodel.searchResultList.size,
-      key = { id -> viewmodel.searchResultList[id].placeId }
+      key = { id -> viewmodel.searchResultList[id].placeId },
+      contentType = { "search_result" },
     ) { index ->
       val placeItem = viewmodel.searchResultList[index]
       Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
+          .fillMaxWidth()
           .clickableSingle {
             viewmodel.mapSearchPagerState.value = 0
             viewmodel.addHot(placeItem.placeId)
             viewmodel.addSearchHistory(placeItem)
             viewmodel.searchToPlace(placeItem)
           }
-          .animateItem(
-            fadeInSpec = tween(durationMillis = 500),
-            placementSpec = tween(durationMillis = 200),
-            fadeOutSpec = tween(durationMillis = 200)
-          )
       ) {
         Image(
           modifier = Modifier
             .padding(start = 16.dp)
             .size(15.dp),
-          painter = painterResource(Res.drawable.map_ic_search),
+          painter = searchIconPainter,
           contentDescription = null
         )
         Text(
@@ -121,7 +118,7 @@ fun SearchHistoryCompose(
   modifier: Modifier = Modifier,
   needPlaceList: Boolean = false
 ) {
-  val viewmodel = viewModel(MapComposeViewModel::class)
+  val viewmodel = viewModel { SearchViewModel() }
   val showState = remember { mutableStateOf(false) }
   Column(
     modifier = modifier.fillMaxSize()
@@ -150,12 +147,15 @@ fun SearchHistoryCompose(
         color = 0xFFABBCD8.dark(0xFF5A5A5A)
       )
     }
+    val historyItemColor = 0xFF23477F.dark(0xFFF0F0F2)
+    val deleteIconPainter = painterResource(Res.drawable.map_ic_delete)
     LazyColumn(
       modifier = Modifier.padding(top = 8.dp)
     ) {
       items(
         count = viewmodel.searchHistory.size,
-        key = { id -> viewmodel.searchHistory[id].placeId }
+        key = { id -> viewmodel.searchHistory[id].placeId },
+        contentType = { "search_history" },
       ) { index ->
         val placeItem = viewmodel.searchHistory[index]
         Row(
@@ -172,7 +172,7 @@ fun SearchHistoryCompose(
               },
             text = placeItem.placeName,
             fontSize = 16.sp,
-            color = 0xFF23477F.dark(0xFFF0F0F2),
+            color = historyItemColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
@@ -184,15 +184,14 @@ fun SearchHistoryCompose(
               }
               .size(31.dp)
               .padding(8.dp),
-            painter = painterResource(Res.drawable.map_ic_delete),
+            painter = deleteIconPainter,
             contentDescription = null
           )
         }
       }
     }
   }
-  ClearAllHistoryDialog(showState)
-  LaunchedEffect(Unit) {
-    viewmodel.getSearchHistory()
+  if (showState.value) {
+    ClearAllHistoryDialog(showState)
   }
 }

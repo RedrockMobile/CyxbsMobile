@@ -1,0 +1,298 @@
+const { setTimeout: sleep } = require('node:timers/promises');
+const { request } = require('./app_store_connect.cjs');
+const { rejectionReasons } = require('./rejection.cjs');
+const { publishSymbols } = require('./release_symbols.cjs');
+
+// 每小时调度一次。按 Build 单独计数，接口异常也消耗预算，避免重复请求失效版本。
+const maxChecks = 168;
+const symbolRetries = 3;
+const iosTitle = /^v(\d+\.\d+\.\d+)-([1-9]\d*)(?:-ios)?$/;
+const submitted = /^<!-- cyxbs-ios-review ([\w-]+) ([\w-]+) (\d+) (\S+) ([a-f0-9]{40}) -->/;
+const createFixLabel = '创建 iOS 修复分支';
+
+/** 分支沿用被拒 PR 的版本和 Gradle 构建号。Cloud 每次重新归档都会分配另一个构建号。 */
+function fixBranchName(number, title) {
+  const match = iosTitle.exec(title);
+  if (!match) throw new Error('原发版标题缺少有效的 iOS 版本或构建号。');
+  return `ios-fix/pr${number}_${match[1]}_${match[2]}`;
+}
+
+/** 仅接受分支名与补发标题一致的 iOS PR，返回用于查询拒审记录的原 PR 号。 */
+function fixSourceNumber(pr) {
+  const match = /^ios-fix\/pr([1-9]\d*)_/.exec(pr.head.ref);
+  if (match && iosTitle.test(pr.title) && pr.title.endsWith('-ios')
+      && pr.head.ref === fixBranchName(match[1], pr.title)) return Number(match[1]);
+}
+
+/** 补发 PR 最后一次合并仅用于跟上 release。它的第一父提交才是模拟器和 Cloud 共用的源码。 */
+async function reviewSource({ github, context }, pr) {
+  if (pr.head.ref === 'develop') return pr.head.sha;
+  const { data } = await github.rest.repos.getCommit({ ...context.repo, ref: pr.head.sha });
+  if (data.parents.length !== 2) throw new Error('未找到补发 PR 更新 release 前的修复提交。');
+  return data.parents[0].sha;
+}
+
+/** 只认 Actions 自己发出的标记。保留评论 ID，计数直接更新原提审评论，不每小时刷一条通知。 */
+async function botComments({ github, context }, number) {
+  const comments = await github.paginate(github.rest.issues.listComments, {
+    ...context.repo, issue_number: number, per_page: 100,
+  });
+  return comments.filter(c => c.user?.login === 'github-actions[bot]');
+}
+
+/** 版本和 Build 一起标识一次审核。同一版本拒审重打后不能复用原结果。 */
+function resultMarker({ versionId, buildId }) {
+  return `<!-- cyxbs-ios-review-result ${versionId} ${buildId} -->`;
+}
+
+/** 保留原有拒审标记。最终通知失败时，从提审评论恢复已确认的审核结果和符号发布进度。 */
+function submissionBody(review) {
+  const { versionId, buildId, appId, title, sourceSha, buildNumber, releaseTag, symbolsRunId, checks, outcome } = review;
+  const status = outcome === 'pending' ? '已提交 App Store 审核。审核通过后自动发布。'
+    : outcome === 'uploaded' || outcome === 'manual' ? '已通过审核。' : reviewResult(outcome);
+  return [
+    `<!-- cyxbs-ios-review ${versionId} ${buildId} ${appId} ${title} ${sourceSha} -->`,
+    `<!-- cyxbs-ios-progress ${buildNumber} ${releaseTag} ${symbolsRunId} ${checks} ${outcome} -->`,
+    `**iOS ${title.slice(1).split('-')[0]} (${buildNumber})** ${status}`,
+  ].join('\n');
+}
+
+/** 审核记录和结果按构建配对。旧格式的拒审评论仍可用于创建修复分支。 */
+async function reviewRecords(client, pr) {
+  const comments = await botComments(client, pr.number);
+  const records = [];
+  for (const comment of comments) {
+    const marker = comment.body.match(submitted);
+    if (!marker) continue;
+    const [, versionId, buildId, appId, title, sourceSha] = marker;
+    if (!iosTitle.test(title)) continue;
+    const review = { number: pr.number, versionId, buildId, appId, title, sourceSha };
+    const progress = comment.body.split(/\r?\n/)[1]?.match(
+      /^<!-- cyxbs-ios-progress (\d+(?:\.\d+){0,2}) (\S+) (\d+) (\d+) (pending|uploaded|manual|replaced|DEVELOPER_REJECTED|METADATA_REJECTED|INVALID_BINARY|REJECTED) -->$/,
+    );
+    if (progress) {
+      const [, buildNumber, releaseTag, symbolsRunId, checks, outcome] = progress;
+      if (releaseTag !== title && releaseTag !== title.replace(/-ios$/, '')) continue;
+      Object.assign(review, { buildNumber, releaseTag, symbolsRunId, checks: Number(checks), outcome });
+    }
+    const result = comments.find(c => c.body.startsWith(resultMarker(review)))?.body;
+    records.push({ review, result, commentId: comment.id, createdAt: comment.created_at });
+  }
+  return records;
+}
+
+/** 修复入口只处理原 PR 最后一次提审，防止使用旧拒审记录创建分支。 */
+async function readReview(client, pr) {
+  return (await reviewRecords(client, pr)).at(-1);
+}
+
+/** Apple 接受提审后才登记。重跑不重置次数，也不受其他 PR 创建或关闭影响。 */
+async function recordReview(client, review) {
+  const { github, context } = client;
+  const pr = context.payload.pull_request;
+  if (review.sourceSha !== await reviewSource(client, pr)) throw new Error('归档提交与发版 PR 不符。');
+  const existing = (await reviewRecords(client, pr)).find(record =>
+    record.review.versionId === review.versionId && record.review.buildId === review.buildId);
+  if (existing) return !existing.result;
+  await github.rest.issues.createComment({
+    ...context.repo, issue_number: pr.number,
+    body: submissionBody({ ...review, title: pr.title, releaseTag: review.releaseTag || pr.title, checks: 0, outcome: 'pending' }),
+  });
+  return true;
+}
+
+/** 按最近活动分页，提审/计数都会更新 PR。30 天窗口避免历史发版和失效评论造成永久空转。 */
+async function pendingReviews(client) {
+  const { github, context } = client;
+  const { owner, repo } = context.repo;
+  const pages = github.paginate.iterator(github.rest.pulls.list, {
+    owner, repo, base: 'release', state: 'closed', sort: 'updated', direction: 'desc', per_page: 100,
+  });
+  const pending = [];
+  const since = Date.now() - 30 * 86400_000;
+  for await (const { data } of pages) {
+    for (const pr of data) {
+      if (Date.parse(pr.updated_at) < since) return pending;
+      if (!pr.merged_at || pr.head.repo?.full_name !== `${owner}/${repo}`
+          || !(pr.head.ref === 'develop' || pr.head.ref.startsWith('ios-fix/'))) continue;
+      for (const { review, result, createdAt } of await reviewRecords(client, pr)) {
+        if (!result && !(Date.parse(createdAt) < since)) pending.push(review);
+      }
+    }
+  }
+  return pending;
+}
+
+/** 与登记任务共用串行队列，所有构建都已结束时才关闭整个定时工作流。 */
+async function stopIfIdle(client) {
+  if ((await pendingReviews(client)).length) return;
+  await client.github.rest.actions.disableWorkflow({
+    ...client.context.repo, workflow_id: 'ios-review.yml',
+  });
+}
+
+/** 等待中的状态不发评论。审核通过和实际可下载分开表述。 */
+function reviewResult(state) {
+  if (rejectionReasons.has(state)) return '❌ App Store 审核未通过';
+  switch (state) {
+    case 'WAITING_FOR_REVIEW':
+    case 'IN_REVIEW':
+    case 'WAITING_FOR_EXPORT_COMPLIANCE':
+      return;
+    case 'ACCEPTED':
+    case 'PENDING_APPLE_RELEASE':
+    case 'PENDING_DEVELOPER_RELEASE':
+    case 'PROCESSING_FOR_DISTRIBUTION':
+    case 'PROCESSING_FOR_APP_STORE':
+    case 'READY_FOR_DISTRIBUTION':
+    case 'READY_FOR_SALE':
+    case 'REPLACED_WITH_NEW_VERSION':
+      return '✅ App Store 审核已通过';
+    case 'DEVELOPER_REJECTED':
+      return '已撤回 App Store 提审';
+    case 'replaced':
+      return '原 Build 已被替换，已停止跟踪。';
+    default:
+      throw new Error(`未识别的 App Store 审核状态 ${state}，请核对 Apple 后台。`);
+  }
+}
+
+/** 生成拒审后的操作指引。只预填补发 PR，不主动创建，避免双端发版重复发布 Android。 */
+function rejectionGuide({ repo, serverUrl }, { number, title, sourceSha }, state, subject) {
+  const reason = rejectionReasons.get(state);
+  if (!reason) return [];
+  const retryTitle = title.endsWith('-ios') ? title : `${title}-ios`;
+  const query = new URLSearchParams({ quick_pull: '1', template: 'release.md', title: retryTitle });
+  const branch = fixBranchName(number, title);
+  const root = `${serverUrl}/${repo.owner}/${repo.repo}`;
+  const url = `${root}/compare/release...${branch}?${query}`;
+  const lines = [
+    '', `**Apple 状态** \`${state}\` · ${reason}`,
+    `[查看拒审处理流程图](${root}/blob/develop/.github/RELEASE_TROUBLESHOOTING.md#ios-拒审后补发) · 先在 App Store Connect 的「App 审核」查看审核员留言。`,
+  ];
+  // 无效构建必须替换，不能引导发版人拿原包再次提审。
+  if (state !== 'INVALID_BINARY') {
+    lines.push(
+      '', '**只需补材料**',
+      '按留言补齐资料，可沿用原构建重新提交。请在 Apple 后台跟进结果。',
+    );
+  }
+  return [
+    '<!-- cyxbs-ios-rejected -->',
+    ...lines,
+    '',
+    '**需要改代码或重新打包**',
+    `- [ ] ${createFixLabel} \`${branch}\`（有写权限的成员勾选后由 Actions 创建）`,
+    '',
+    `原包提交 [\`${sourceSha}\`](${root}/commit/${sourceSha}) · \`${subject}\``,
+    `如无法勾选，可手动执行 \`git switch -c ${branch} ${sourceSha}\`。`,
+    '',
+    '只修复本次拒审问题，保留原版本和构建号。推送后按流程图更新分支并合入。',
+    `[创建 iOS 补发 PR](${url}) · \`${branch} → release\` · \`${retryTitle}\``,
+  ];
+}
+
+/** 只查询当前版本绑定的构建。换包结束旧跟踪，缺失的关系或未返回的详情留给下一轮。 */
+async function checkBuild(review, readApple) {
+  const { versionId, buildId } = review;
+  const { data, included } = await readApple(`/v1/appStoreVersions/${versionId}?include=build`);
+  if (data.id !== versionId) throw new Error('Apple 返回的版本不符。');
+  const state = data.attributes.appVersionState || data.attributes.appStoreState;
+  const current = data.relationships?.build?.data?.id;
+  if (current && current !== buildId) return { state: 'replaced', message: reviewResult('replaced') };
+  if (state === 'DEVELOPER_REJECTED') return { state, message: reviewResult(state) };
+  const build = included?.find(item => item.type === 'builds' && item.id === buildId);
+  if (!current || !build || data.attributes.versionString !== review.title.slice(1).split('-')[0]
+      || (review.buildNumber && build.attributes.version !== review.buildNumber)) {
+    throw new Error('Apple 未返回匹配的版本和构建。');
+  }
+  console.log(`PR #${review.number} App Store 审核状态 ${state}`);
+  const message = reviewResult(state);
+  if (!message || rejectionReasons.has(state)) return { state, message };
+  return { approved: true, message };
+}
+
+/** 在原 PR 通知一次，保留拒审操作入口。跟踪超时仅表示自动查询停止，不推断 Apple 的结论。 */
+async function finishReview({ github, context }, pr, review, message, state) {
+  const people = new Set([pr.user?.login, pr.merged_by?.login].filter(Boolean));
+  const mentions = [...people].map(login => `@${login}`).join(' ');
+  let subject;
+  if (rejectionReasons.has(state)) {
+    const { data: commit } = await github.rest.repos.getCommit({ ...context.repo, ref: review.sourceSha });
+    subject = commit.commit.message.split(/\r?\n/, 1)[0].replaceAll('`', 'ˋ');
+  }
+  const version = review.title.slice(1).split('-')[0];
+  await github.rest.issues.createComment({
+    ...context.repo, issue_number: review.number,
+    body: [
+      resultMarker(review), `**iOS ${version} (${review.buildNumber || review.buildId})** ${message}`,
+      '', `${mentions} · [App Store Connect](https://appstoreconnect.apple.com/apps/${review.appId})`,
+      ...rejectionGuide(context, review, state, subject),
+    ].join('\n'),
+  });
+}
+
+/** 每次运行重读计数，避免手动重跑使用过期快照。先记次再请求，超时或进程中断也不会无限重试。 */
+async function notifyReview(client, target, readApple = request, upload = publishSymbols, wait = sleep) {
+  const { github, context } = client;
+  const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: target.number });
+  const record = (await reviewRecords(client, pr)).find(({ review }) =>
+    review.versionId === target.versionId && review.buildId === target.buildId);
+  if (!record || record.result) return;
+  const { review, commentId } = record;
+  const finish = (message, state) => finishReview(client, pr, review, message, state);
+  const save = () => github.rest.issues.updateComment({
+    ...context.repo, comment_id: commentId, body: submissionBody(review),
+  });
+  const root = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}`;
+  const symbols = `[归档任务](${root}/actions/runs/${review.symbolsRunId})`;
+  const expired = () => finish(`已达到 ${maxChecks} 次审核查询上限，未撤回提审。请在 App Store Connect 跟进，通过后从${symbols}手动补传 dSYM。`);
+  const manual = () => finish(`✅ App Store 审核已通过。dSYM 上传失败，请从${symbols}手动补传到 \`${review.releaseTag}\`。`);
+  if (!review.symbolsRunId) return finish('缺少原归档记录，已停止自动跟踪，请手动核对审核结果和符号。');
+  // 只有最终通知写入失败时才会再次读到已处理的状态，此时只补发通知。
+  if (review.outcome === 'manual') return manual();
+  if (review.outcome === 'uploaded') {
+    return finish(`✅ App Store 审核已通过。[查看 dSYM](${root}/releases/tag/${review.releaseTag})`);
+  }
+  if (review.outcome !== 'pending') return finish(reviewResult(review.outcome), review.outcome);
+  if (review.checks >= maxChecks) return expired();
+  review.checks++;
+  await save();
+  let result;
+  try {
+    result = await checkBuild(review, readApple);
+  } catch (error) {
+    if (review.checks < maxChecks) throw error;
+    console.warn(error.message);
+    return expired();
+  }
+  if (!result.message) return review.checks >= maxChecks ? expired() : undefined;
+  if (!result.approved) {
+    // 先保存拒审等最终结论，避免最后一次查询后评论失败，重跑时误报超时。
+    review.outcome = result.state;
+    await save();
+    return finish(result.message, result.state);
+  }
+
+  // 审核通过后在本次任务内完成上传。短暂网络故障可重试，不为附件单独保留小时轮询。
+  let url;
+  if (pr.merged && pr.base.ref === 'release' && pr.head.repo?.full_name === `${context.repo.owner}/${context.repo.repo}`
+      && review.sourceSha === await reviewSource(client, pr)) {
+    for (let attempt = 0; attempt <= symbolRetries; attempt++) {
+      if (attempt) await wait(10_000);
+      try {
+        url = await upload(client, { ...review, headSha: pr.head.sha, mergeSha: pr.merge_commit_sha });
+        break;
+      } catch (error) {
+        console.warn(`dSYM 第 ${attempt + 1} 次上传失败，${error.message}`);
+      }
+    }
+  } else {
+    console.warn('提审来源与已合入的 PR 不符，跳过自动上传。');
+  }
+  review.outcome = url ? 'uploaded' : 'manual';
+  await save();
+  return url ? finish(`✅ App Store 审核已通过。[下载 dSYM](${url})`) : manual();
+}
+
+module.exports = { recordReview, pendingReviews, notifyReview, stopIfIdle, readReview, reviewSource, createFixLabel, fixBranchName, fixSourceNumber };

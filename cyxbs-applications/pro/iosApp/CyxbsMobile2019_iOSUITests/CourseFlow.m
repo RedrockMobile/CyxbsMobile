@@ -1,0 +1,120 @@
+#import "AppFlow.h"
+
+@implementation CyxbsMobile2019_iOSUITests (Courses)
+
+/// 检查整学期和每一周，含单双周、同名异地、完全重叠与部分重叠。
+- (void)verifyCourses {
+    [self openWeek];
+    NSArray *titles = @[@"整学期", @"第一周", @"第二周", @"第三周", @"第四周", @"第五周", @"第六周",
+        @"第七周", @"第八周", @"第九周", @"第十周", @"第十一周", @"第十二周", @"第十三周", @"第十四周", @"第十五周", @"第十六周"];
+    NSInteger current = [self.plan[@"current"] integerValue];
+    NSDictionary *weeks = self.plan[@"weeks"];
+    for (NSInteger i = current - 1; i >= 0; i--) [self swipeTo:titles[i] earlier:YES];
+    [self button:@"样例课程 05，教学楼 109"];
+    [self button:@"样例课程 09，教学楼 108"];
+    for (NSInteger i = 1; i <= weeks.count; i++) {
+        [self swipeTo:titles[i] earlier:NO];
+        [self checkRows:weeks[@(i).stringValue] week:i];
+        if (i == current) [self checkOverlap];
+        if (i == 7) {
+            [[self button:@"样例课程 01，教学楼 101"] tap];
+            [self element:@"教学楼 101" type:XCUIElementTypeAny];
+            [self text:@"测试教师 03"];
+            [self closeCourse];
+        }
+    }
+    [[self button:@"回到本周"] tap];
+    [self text:titles[current]];
+    [self closeWeek];
+}
+
+/// 用一次快照比对整周，避免每张课程卡片都重新请求一次层级。
+- (void)checkRows:(NSArray *)rows week:(NSInteger)week {
+    NSMutableDictionary *positions = [NSMutableDictionary dictionary];
+    NSMutableArray<id<XCUIElementSnapshot>> *cards = [NSMutableArray array];
+    id<XCUIElementSnapshot> root = [self.app snapshotWithError:NULL];
+    XCTAssertNotNil(root);
+    NSMutableArray *nodes = root.children.mutableCopy;
+    while (nodes.count) {
+        id<XCUIElementSnapshot> node = nodes.lastObject;
+        [nodes removeLastObject];
+        [nodes addObjectsFromArray:node.children];
+        if (node.elementType == XCUIElementTypeStaticText) positions[node.label] = [NSValue valueWithCGRect:node.frame];
+        if (node.elementType == XCUIElementTypeButton && [node.label hasPrefix:@"样例课程 "] &&
+            [node.label containsString:@"教学楼"]) [cards addObject:node];
+    }
+    NSMutableDictionary<NSString *, NSMutableArray *> *groups = [NSMutableDictionary dictionary];
+    for (NSDictionary *row in rows) {
+        NSString *key = [NSString stringWithFormat:@"%@/%@/%@", row[@"day"], row[@"first"], row[@"last"]];
+        if (!groups[key]) groups[key] = [NSMutableArray array];
+        [groups[key] addObject:row];
+    }
+    XCTAssertEqual(groups.count, cards.count, @"第 %ld 周的课程卡片数量异常", (long)week);
+    CGFloat width = CGRectGetWidth([positions[@"周一"] CGRectValue]);
+    for (NSArray *variants in groups.allValues) {
+        NSDictionary *row = variants.firstObject;
+        CGFloat x = CGRectGetMidX([positions[row[@"day"]] CGRectValue]);
+        NSArray *labels = [variants valueForKey:@"label"];
+        id<XCUIElementSnapshot> found = nil;
+        for (id<XCUIElementSnapshot> card in cards) {
+            if ([labels containsObject:card.label] && fabs(CGRectGetMidX(card.frame) - x) < width) found = card;
+        }
+        XCTAssertNotNil(found, @"第 %ld 周 %@ %@", (long)week, row[@"day"], labels);
+        NSInteger visible = 0;
+        for (NSInteger n = 1; n <= 12; n++) {
+            NSValue *line = positions[@(n).stringValue];
+            XCTAssertNotNil(line, @"缺少第 %ld 节", (long)n);
+            CGFloat y = CGRectGetMidY(line.CGRectValue);
+            BOOL covered = CGRectGetMinY(found.frame) <= y && y <= CGRectGetMaxY(found.frame);
+            BOOL expected = [row[@"first"] integerValue] <= n && n <= [row[@"last"] integerValue];
+            // 部分遮挡的节次应由同一列另一张卡片覆盖。
+            if (covered) {
+                visible++;
+                XCTAssertTrue(expected, @"%@ 多出了第 %ld 节", labels, (long)n);
+            } else if (expected) {
+                BOOL shared = NO;
+                for (NSDictionary *other in rows) {
+                    if (![variants containsObject:other] && [other[@"day"] isEqual:row[@"day"]] &&
+                        [other[@"first"] integerValue] <= n && n <= [other[@"last"] integerValue]) shared = YES;
+                }
+                XCTAssertTrue(shared, @"%@ 缺少第 %ld 节", labels, (long)n);
+            }
+        }
+        XCTAssertGreaterThan(visible, 0);
+    }
+}
+
+/// 完全重叠卡片只能看到上层，滑动底部详情检查另一堂课。
+- (void)checkOverlap {
+    XCUIElement *upper = self.app.buttons[@"样例课程 10，教学楼 110"];
+    [(upper.exists ? upper : [self button:@"样例课程 11，教学楼 111"]) tap];
+    [self text:@"课程类型"];
+    NSString *first = self.app.staticTexts[@"测试教师 30"].exists ? @"测试教师 30" : @"测试教师 31";
+    [self text:first];
+    [self swipeLeftAt:0.86];
+    [self text:[first isEqual:@"测试教师 30"] ? @"测试教师 31" : @"测试教师 30"];
+    [self closeCourse];
+}
+
+/// 点弹层外的课表空白处收起详情。
+- (void)closeCourse {
+    [self tapX:0.82 y:0.35];
+    [self gone:self.app.staticTexts[@"课程类型"]];
+}
+
+/// 按指定高度横滑，分别作用于网格和详情分页。
+- (void)swipeLeftAt:(CGFloat)y {
+    [[self.app coordinateWithNormalizedOffset:CGVectorMake(0.8, y)] pressForDuration:0.05
+        thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.2, y)]];
+}
+
+/// 等待标题变化后再读取网格，禁止跳过中间周次。
+- (void)swipeTo:(NSString *)title earlier:(BOOL)earlier {
+    if (earlier) {
+        [[self.app coordinateWithNormalizedOffset:CGVectorMake(0.2, 0.5)] pressForDuration:0.05
+            thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.8, 0.5)]];
+    } else [self swipeLeftAt:0.5];
+    // 翻页动画时相邻两周会同时在无障碍树中，等目标周落位后再取快照。
+    XCTAssertTrue([self.app.staticTexts[title] waitForExistenceWithTimeout:8], @"未到达 %@", title);
+}
+@end

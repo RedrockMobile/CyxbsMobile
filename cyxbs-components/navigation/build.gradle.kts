@@ -12,6 +12,8 @@ kotlin {
       implementation(projects.cyxbsComponents.account.api)
 
       api(libs.compose.navigation3)
+      // 多个业务模块直接使用返回手势 API，共享编译需要显式暴露 Navigation Event。
+      api(libs.compose.navigationevent)
       implementation(libs.compose.adaptive)
       implementation(libs.compose.adaptive.layout)
       api(libs.compose.adaptive.navigation3)

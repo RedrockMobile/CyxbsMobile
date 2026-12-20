@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.times
@@ -80,7 +81,7 @@ class MobileHomePage : PlatformHomePage {
         modifier = Modifier.fillMaxSize()
       ) {
         HomeViewPagerCompose(argument)
-        HomeCourseCompose()
+        HomeCourseCompose(argument)
         HomeNavCompose(modifier = Modifier.align(Alignment.BottomCenter))
       }
     }
@@ -156,14 +157,22 @@ internal fun HomeViewPagerCompose(
 }
 
 @Composable
-private fun HomeCourseCompose(modifier: Modifier = Modifier) {
+private fun HomeCourseCompose(argument: HomeNavArgument, modifier: Modifier = Modifier) {
   val bottomNavViewModel = viewModel(BottomNavViewModel::class)
   val courseFrameViewModel = viewModel(MobileCourseFrameViewModel::class)
   // CourseBottomSheetViewModel 提供对外控制课表展示和监听当前展示状态
   val courseBottomSheetViewModel = viewModel(CourseBottomSheetViewModel::class)
+  LaunchedEffect(argument.courseOpenId) {
+    val itemId = argument.courseItemId?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
+    if (argument.courseOpenId != null) {
+      // 主页只负责展开课表并调用通用定位入口；ID 解析、切页和原 item 弹窗由 Frame 封装。
+      courseBottomSheetViewModel.state.value = true
+      courseFrameViewModel.frame.showCourseItemDetail(itemId)
+    }
+  }
   courseFrameViewModel.frame.HomeCourseContent(
     modifier = modifier,
-    bottomBarHeight = bottomNavViewModel.height
+    bottomBarHeight = bottomNavViewModel.height,
   )
   LaunchedEffect(Unit) {
     val bottomSheetState = courseFrameViewModel.frame.bottomSheetState
@@ -194,7 +203,8 @@ private fun HomeCourseCompose(modifier: Modifier = Modifier) {
     }
   }
   LaunchedEffect(Unit) {
-    courseFrameViewModel.frame.bottomSheetState.settledAnchorFlow.collect {
+    // 初始 Collapsed 只是 BottomSheetState 的默认值，不能覆盖启动页刚写入的展开请求。
+    courseFrameViewModel.frame.bottomSheetState.settledAnchorFlow.drop(1).collect {
       when (it) {
         BottomSheetAnchor.Hidden -> {
           if (courseBottomSheetViewModel.state.value != null) {
@@ -221,6 +231,7 @@ private fun HomeCourseCompose(modifier: Modifier = Modifier) {
   }
 }
 
+/** 底栏随课表移动，双端测试按固定标识定位，避免依赖本地化文案。 */
 @Composable
 private fun HomeNavCompose(modifier: Modifier = Modifier) {
   val bottomNavViewModel = viewModel(BottomNavViewModel::class)
@@ -234,6 +245,7 @@ private fun HomeNavCompose(modifier: Modifier = Modifier) {
         alpha = bottomNavViewModel.alpha.floatValue
         translationY = (bottomNavViewModel.offsetYRadio.floatValue * bottomNavViewModel.height).toPx()
       }
+      .testTag("home_bottom_nav")
       .shadow(shadowElevation)
       .background(LocalAppColors.current.topBg)
       .navigationBarsPadding()
@@ -257,6 +269,7 @@ private fun HomeNavItemCompose(item: BottomNavViewModel.BottomNavItem, modifier:
   val scale = remember { Animatable(initialValue = 1F) }
   Column(
     modifier = modifier
+      .testTag(item.testTag)
       .pointerInput(Unit) {
         detectTapGestures(
           onPress = {

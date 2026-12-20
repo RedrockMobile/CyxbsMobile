@@ -1,0 +1,122 @@
+name: Android Release UI tests
+
+on:
+  workflow_call:
+    inputs:
+      apk_artifact:
+        required: true
+        description: 发版 PR 的 ARM64 正式包或日常 PR 的测试签名 APK 组合
+        type: string
+      test_artifact:
+        description: 与候选包同签名的 UI 测试 APK 和校验信息
+        type: string
+      metadata:
+        description: 发版版本检查生成的 JSON
+        type: string
+      notes:
+        description: Android 实际发版文案
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    name: Test · ${{ matrix.title }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      # 更新检查走线上，其余组各自启动 Mock 服务，单组失败不取消其他诊断。
+      fail-fast: false
+      matrix:
+        include:
+          - suite: update
+            title: 更新弹窗和下载
+          - suite: courses
+            title: 登录和课表
+          - suite: schedules
+            title: 事务和清单
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          # 分组只执行已构建的 APK，保留校验脚本和 Mock 数据即可。
+          sparse-checkout: |
+            .github/mock-test
+            .github/scripts/android
+            .github/scripts/release
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.apk_artifact }}
+          path: ui-test-artifacts
+      - uses: actions/download-artifact@v8
+        if: github.base_ref == 'release'
+        with:
+          name: ${{ inputs.test_artifact }}
+          path: ui-test-artifacts
+      - name: 核对 ARM64 候选包的版本、文案、提交和两个 APK 的校验值
+        if: github.base_ref == 'release'
+        env:
+          PYTHONPATH: .github/scripts
+          PR_BODY: ${{ inputs.notes }}
+          CHECKED_RELEASE_METADATA: ${{ inputs.metadata }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/android/verify_test_apks.py
+
+      - name: Select latest stable Android emulator API
+        id: emulator_api
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          SDK_MANAGER=$(command -v sdkmanager || true)
+          if [ -z "$SDK_MANAGER" ]; then
+            SDK_MANAGER="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          if [ ! -x "$SDK_MANAGER" ]; then
+            echo '::error::未找到 sdkmanager，无法查询最新稳定 Android 镜像。'
+            exit 1
+          fi
+          if ! "$SDK_MANAGER" --list --channel=0 > "$RUNNER_TEMP/android-sdk-packages.txt"; then
+            echo '::error::查询 Android SDK 稳定通道失败，请检查网络和 SDK 工具后重跑。'
+            exit 1
+          fi
+          API_LEVEL=$(python3 .github/scripts/android/emulator.py \
+            --sdk-list "$RUNNER_TEMP/android-sdk-packages.txt")
+          echo "api-level=$API_LEVEL" >> "$GITHUB_OUTPUT"
+          echo "Android 模拟器：API $API_LEVEL · Google APIs x86_64 · 16 KB · Medium Phone · ARM64 转译" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Enable KVM for Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: 运行本组模拟器检查
+        id: emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ steps.emulator_api.outputs.api-level }}
+          # 未指定设备时，avdmanager 会创建 320×640 的小屏模拟器。
+          profile: medium_phone
+          # Ubuntu 使用 KVM 加速 x86_64 系统，由 Android 转译 ARM64 原生库。
+          target: google_apis_ps16k
+          arch: x86_64
+          channel: stable
+          # Action 返回前会关闭模拟器，必须在测试脚本内完成现场采集。
+          script: python3 .github/scripts/android/run_emulator_tests.py ${{ matrix.suite }}
+      - name: 保存 Android 模拟器失败现场
+        if: failure() && steps.emulator.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-emulator-failure-${{ matrix.suite }}
+          path: ${{ runner.temp }}/android-emulator-failure/
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: warn
+      - name: 提示模拟器检查失败原因
+        if: failure()
+        run: echo '::error::Android 模拟器检查失败：请查看本组日志及 android-emulator-failure-${{ matrix.suite }} 附件。'
