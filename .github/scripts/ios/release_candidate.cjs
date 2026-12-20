@@ -8,7 +8,7 @@ const { archiveVersion } = require('./xcode_cloud_candidate.cjs');
 
 /** 仅从日常工作流查找本仓库合入 develop 的完整提交，不能退回到其他提交的成功包。 */
 function findDailyRun(repo, sha) {
-  const path = `repos/${repo}/actions/workflows/ios-daily.yml/runs?event=pull_request&per_page=100`;
+  const path = `repos/${repo}/actions/workflows/ios-daily.yml/runs?event=push&branch=develop&head_sha=${sha}&per_page=100`;
   // 运行列表包含大量仓库数据，先在 gh 内只保留身份和状态，避免超出子进程输出上限。
   const fields = '[.workflow_runs[] | {id, display_title, status, html_url, repo: .head_repository.full_name}]';
   const runs = JSON.parse(execFileSync('gh', ['api', path, '--jq', fields], { encoding: 'utf8' }));

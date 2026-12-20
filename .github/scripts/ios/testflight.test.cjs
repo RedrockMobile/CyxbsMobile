@@ -55,6 +55,14 @@ test('拒绝未合入的日常 PR、外仓、草稿和非指定分支', () => {
   assert.throws(() => uploadPlan(pr('develop', 'release', true), repo));
 });
 
+test('外测归档和分发只接受当前 develop 推送对应的合入提交', async t => {
+  const state = fixture(t, pr('feature', 'develop', true));
+  process.env.GITHUB_SHA = 'c'.repeat(40);
+  await assert.rejects(main('archive'), /推送不符/);
+  await assert.rejects(main('distribute'), /推送不符/);
+  assert.deepEqual(state.writes, []);
+});
+
 /** 用临时公钥验证实际发出的 JWT，避免误把团队密钥的 iss 传给个人密钥接口。 */
 function checkToken(authorization) {
   const [header, claims, signature] = authorization.slice('Bearer '.length).split('.');
@@ -75,13 +83,12 @@ function fixture(t, pull, audience = 'APP_STORE_ELIGIBLE') {
     rmSync(dir, { recursive: true, force: true });
   });
   process.env = {
-    GITHUB_EVENT_PATH: join(dir, 'event'), GITHUB_REPOSITORY: repo, GITHUB_API_URL: 'https://api.github.com',
+    MERGED_PR: JSON.stringify(pull), GITHUB_SHA: pull.merge_commit_sha, GITHUB_REPOSITORY: repo, GITHUB_API_URL: 'https://api.github.com',
     GITHUB_STEP_SUMMARY: join(dir, 'summary'), GITHUB_OUTPUT: join(dir, 'output'), RUNNER_TEMP: dir,
     GH_TOKEN: 'test', GITHUB_RUN_ID: '123', TESTFLIGHT_BETA_GROUP_ID: 'group', ASC_KEY_ID: 'key',
     ASC_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }),
     XCODE_CLOUD_WORKFLOW_ID: 'workflow',
   };
-  writeFileSync(process.env.GITHUB_EVENT_PATH, JSON.stringify({ pull_request: pull }));
   const state = {
     branch: pull.merged ? 'develop' : pull.head.ref, sha: pull.merged ? pull.merge_commit_sha : pull.head.sha,
     appId: 'app', develop: pull.merge_commit_sha, audience, assigned: false, writes: [], daily: join(dir, 'daily-build.json'),

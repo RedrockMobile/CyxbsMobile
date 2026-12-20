@@ -66,7 +66,7 @@ flowchart TD
 | 2. 处理冲突 | 命令执行到 `git merge origin/develop` 后，用 `git status` 找出冲突文件。在 IDE 逐个解决，保留新版功能和构建号（例如 `95`），验证本次修复仍然生效 |
 | 3. 提交并推送 | 将已解决的文件加入暂存区，执行 `git merge --continue`，再用评论中的命令推送 |
 | 4. 合入同步 PR | 确认方向为 `sync/ios-fix/pr42_7.0.0_94 → develop`。选择 **Create a merge commit**，保留 `release` 合并历史，避免下次发版被严格检查拦截 |
-| 5. 确认完成 | 回到补发 PR #43 的 [iOS App Store Publish](workflows/ios-publish.yml)，单独重跑 `iOS / Sync Release to Develop`。任务通过即可，无需重新归档或提审 |
+| 5. 确认完成 | 回到补发 PR #43 的 [Release Publish](workflows/release-publish.yml)，单独重跑 `iOS / Sync Release to Develop`。任务通过即可，无需重新归档或提审 |
 
 ## PR 检查失败
 
@@ -88,7 +88,7 @@ flowchart TD
 | 审核通知 | 启用失败时核对默认分支和 `actions: write` 权限，单独重跑 `iOS / Track App Store Review`。每个 Build 最多查询 168 次。超限后在 App Store Connect 跟进，Apple 的审核继续进行 |
 | Android 候选产物缺失或不匹配 | 比对原 PR、合并提交、候选工作流与附件保留状态。禁止换用其他 APK |
 | Android 官网更新失败 | GitHub Release 会继续发布，CI 最后标记失败并在原 PR 提醒作者和合并人。官网若仍返回旧清单，客户端就会采用旧版本。核对上传日志和更新清单，修复后在原工作流选择 `Re-run failed jobs`。原评论更新为「官网更新已恢复」后再发布下一版 Android |
-| GitHub Release 发布失败 | 核对原提交、版本、文案、标签和文件校验值。修复后重跑原合并提交的 [Android Release Publish](workflows/android-publish.yml)。不要覆盖同名 Release 或用同一构建号另开 PR |
+| GitHub Release 发布失败 | 核对原提交、版本、文案、标签和文件校验值。修复后重跑原合并提交的 [Release Publish](workflows/release-publish.yml)。不要覆盖同名 Release 或用同一构建号另开 PR |
 | Bugly mapping 补传失败 | 已发布的版本不受影响。核对密钥和日志，必要时从 GitHub Release 下载对应 mapping 手动补传 |
 | iOS 符号补传失败 | 先看原归档任务的 `ios-dsym-构建ID-版本-Apple构建号` 附件。双端若缺少目标 Release，先恢复 Android 发布任务。CI 在同一次任务内每隔 10 秒重试，最多重试 3 次。仍失败时按原 PR 链接下载对应 ZIP，按[附件示例](RELEASE.md#核对合入和发布)命名并上传。仅 iOS 若需手动建 Release，请使用原 `-ios` 标题和归档提交 |
 | iOS Bugly 符号上传失败 | 外测和提审不受影响。核对 [GitHub 环境配置](CI.md#ios-发布配置)，单独重跑 `iOS / Save dSYM and Upload to Bugly`。手动补传时取同一次 Xcode Cloud 归档的 `dSYMs/*.app.dSYM`，相同版本重新打包的符号不能混用 |
@@ -98,6 +98,7 @@ flowchart TD
 | 情况 | 如何处理 |
 | --- | --- |
 | 补发 PR 收到冲突提醒 | 按 [iOS 修复同步冲突](#ios-修复同步冲突)操作 |
-| `sync-release` 合入后同步失败 | 检查合并提交与 PR 源提交的内容是否相同，以及发布 App 对 `develop` 的写权限。修复后重跑 [Sync Release to Develop](workflows/release-sync.yml)，无需发版 |
+| 部署被 `refs/pull/…/merge` 拦截 | 不要放宽环境限制。旧 PR 任务重跑不会改变事件来源。从 `release` 的合并提交切出修复分支，用 **Create a merge commit** 合入 `develop`，再发起一次 `sync-release` 验证回写 |
+| `sync-release` 合入后同步失败 | 检查合并提交与 PR 源提交的内容是否相同，以及发布 App 对 `develop` 的写权限。修复后重跑 [Release Publish](workflows/release-publish.yml) 中的 `Sync Release to Develop`，无需发版 |
 | iOS 同步权限或网络错误 | 检查[发布 App 配置](CI.md#发布配置)，修复后只重跑 `iOS / Sync Release to Develop` |
 | Android 版本回写或同步失败 | 已成功的发布结果保留。先检查两个分支的版本、提交和冲突，处理后重跑原合并提交的 Android 发布任务 |

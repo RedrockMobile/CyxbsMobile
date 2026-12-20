@@ -1,8 +1,22 @@
 name: Android Release Publish
 
 on:
-  push:
-    branches: [release]
+  workflow_call:
+    inputs:
+      pr:
+        description: 由发布入口按本次 release 合入 SHA 核验的 PR
+        type: string
+        required: true
+    secrets:
+      BUGLY_APP_ID:
+        required: false
+      # 下列值只在 publish 任务进入 github-release-app 环境后读取，入口不转发这些凭据。
+      RELEASE_APP_ENV_PRIVATE_KEY:
+        required: false
+      ANDROID_RELEASE_TOKEN:
+        required: false
+      ANDROID_BUGLY_APP_KEY:
+        required: false
 
 permissions:
   actions: read
@@ -18,65 +32,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  select_release:
-    name: Android / Check Release Target
-    # 专用 App 的正式版本与下一版本提交不重复触发发布；普通合并提交始终接受检查。
-    if: "${{ github.actor != 'redrockmobile-android-release[bot]' || (!startsWith(github.event.head_commit.message, ':bookmark: 发布') && !startsWith(github.event.head_commit.message, ':bookmark: 预备')) }}"
-    runs-on: ubuntu-latest
-    outputs:
-      android: ${{ steps.release.outputs.android }}
-      tag: ${{ steps.release.outputs.tag }}
-      pr: ${{ steps.release.outputs.pr }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            .github/scripts/release/__init__.py
-            .github/scripts/release/pr.py
-            .github/scripts/release/version.py
-          sparse-checkout-cone-mode: false
-      - name: Check whether the merged PR releases Android
-        id: release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > "$RUNNER_TEMP/pulls.json"
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          from release.pr import parse_release_pr
-          temp = Path(os.environ['RUNNER_TEMP'])
-          matches = [pr for pr in json.loads((temp / 'pulls.json').read_text())
-                     if pr.get('merge_commit_sha') == os.environ['GITHUB_SHA']
-                     and pr['base']['ref'] == 'release'
-                     and (pr['head']['ref'] == 'develop' or pr['head']['ref'].startswith('ios-fix/'))
-                     and (pr['head'].get('repo') or {}).get('full_name') == os.environ['GITHUB_REPOSITORY']
-                     and pr.get('merged_at')]
-          if len(matches) != 1:
-              raise SystemExit('release push 必须对应唯一的发版合并 PR')
-          pr = matches[0]
-          # 仅同步代码时不读取发版文案、不写版本、不发布任何产物。
-          if pr['head']['ref'] == 'develop' and pr['title'] == 'sync-release':
-              print('只同步 develop 到 release，跳过 Android 发布。')
-              raise SystemExit(0)
-          plan = parse_release_pr(pr['title'], pr.get('body'))
-          if pr['head']['ref'] != 'develop' and plan['android'] is not None:
-              raise SystemExit('iOS 补发分支禁止发布 Android')
-          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-              output.write(f"android={json.dumps(plan['android'] is not None)}\n")
-              if plan['android'] is not None:
-                  output.write(f"tag={plan['tag']}\n")
-                  output.write(f"pr={json.dumps(pr, ensure_ascii=False)}\n")
-          if plan['android'] is None:
-              print('本次 PR 只发 iOS，跳过 Android 发布。')
-          PY
-
   publish:
-    name: Android / Publish Release
-    needs: select_release
-    if: needs.select_release.outputs.android == 'true'
+    name: Publish Release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release' && fromJSON(inputs.pr).merge_commit_sha == github.sha
     # 仅在 release 合入后使用发布凭据，不能给候选 PR 使用。
     environment: github-release-app
     runs-on: ubuntu-latest
@@ -95,7 +53,7 @@ jobs:
       - run: python -m pip install requests
       - name: Restore the merged release PR
         env:
-          MERGED_PR: ${{ needs.select_release.outputs.pr }}
+          MERGED_PR: ${{ inputs.pr }}
         run: |
           printf '%s\n' "$MERGED_PR" > "$RUNNER_TEMP/pr.json"
           jq -rj '.head.sha' "$RUNNER_TEMP/pr.json" > "$RUNNER_TEMP/head.sha"
@@ -103,7 +61,7 @@ jobs:
         id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.select_release.outputs.tag }}
+          RELEASE_TAG: ${{ fromJSON(inputs.pr).title }}
           # 允许读取改名前已生成的候选产物，两种路径按同一提交取最新运行。
           CANDIDATE_WORKFLOW_PATHS: >-
             .github/workflows/release-candidate.yml
@@ -419,8 +377,8 @@ jobs:
           exit 1
 
   notify_website:
-    name: Android / Notify Website Status
-    needs: [select_release, publish]
+    name: Notify Website Status
+    needs: publish
     # 首次成功不发评论。修复后重跑成功时，撤下原 PR 里过期的失败提示。
     if: >-
       ${{ !cancelled() && (needs.publish.outputs.website == 'failure' ||
@@ -432,8 +390,8 @@ jobs:
       # push 事件没有 PR 上下文，按已核验的编号读取实际合并人。重跑时更新原评论。
       - uses: actions/github-script@v9
         env:
-          PR_NUMBER: ${{ fromJSON(needs.select_release.outputs.pr).number }}
-          RELEASE_TAG: ${{ needs.select_release.outputs.tag }}
+          PR_NUMBER: ${{ fromJSON(inputs.pr).number }}
+          RELEASE_TAG: ${{ fromJSON(inputs.pr).title }}
           RELEASE_RESULT: ${{ needs.publish.outputs.release }}
           WEBSITE_RESULT: ${{ needs.publish.outputs.website }}
         with:

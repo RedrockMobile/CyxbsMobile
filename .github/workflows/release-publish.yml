@@ -1,0 +1,69 @@
+name: Release Publish
+
+# 环境只接受 release 分支。PR 关闭事件的部署来源可能是 refs/pull/<编号>/merge。
+on:
+  push:
+    branches: [release]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  select_release:
+    name: Check Release Target
+    # Android 发布和预增版本会再次写入 release，不能重复触发发版。
+    if: "${{ github.actor != 'redrockmobile-android-release[bot]' || (!startsWith(github.event.head_commit.message, ':bookmark: 发布') && !startsWith(github.event.head_commit.message, ':bookmark: 预备')) }}"
+    runs-on: ubuntu-latest
+    outputs:
+      pr: ${{ steps.target.outputs.pr }}
+      sync_only: ${{ steps.target.outputs.sync_only }}
+      android: ${{ steps.target.outputs.android }}
+      ios: ${{ steps.target.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/release
+      - id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: .github/scripts
+        run: python3 -m release.merged
+
+  sync:
+    needs: select_release
+    if: needs.select_release.outputs.sync_only == 'true'
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/release-sync.yml
+    with:
+      pr: ${{ needs.select_release.outputs.pr }}
+
+  android:
+    name: Android
+    needs: select_release
+    if: needs.select_release.outputs.android == 'true'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    uses: ./.github/workflows/android-publish.yml
+    with:
+      pr: ${{ needs.select_release.outputs.pr }}
+    secrets:
+      BUGLY_APP_ID: ${{ secrets.BUGLY_APP_ID }}
+
+  ios:
+    name: iOS
+    needs: select_release
+    if: needs.select_release.outputs.ios == 'true'
+    # 固定源码标签和启用审核查询分别需要写 contents 和 actions，下游按任务缩小权限。
+    permissions:
+      contents: write
+      actions: write
+      pull-requests: write
+    uses: ./.github/workflows/ios-publish.yml
+    with:
+      pr: ${{ needs.select_release.outputs.pr }}
