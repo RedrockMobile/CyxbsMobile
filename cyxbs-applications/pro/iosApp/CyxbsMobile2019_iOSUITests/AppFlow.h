@@ -1,5 +1,8 @@
 #import <XCTest/XCTest.h>
 
+/// 页面和同步就绪后立即继续，慢速模拟器共用这段等待上限。
+static const NSTimeInterval AppFlowTimeout = 30;
+
 /// 测试入口和共用操作。Runner 接收本次场景计划，日程状态由临时后端维护。
 @interface CyxbsMobile2019_iOSUITests : XCTestCase
 @property(nonatomic, strong) XCUIApplication *app;

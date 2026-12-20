@@ -35,7 +35,7 @@ internal class UpdateFlow(private val phone: Phone) {
     context.startActivity(Intent("com.mredrock.cyxbs.action.TEST_UPDATE_DIALOG")
       .setPackage(context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     val title = By.pkg(context.packageName).text("有新版本更新")
-    check(device.wait(Until.hasObject(title), 30_000)) { "未显示线上更新弹窗" }
+    check(device.wait(Until.hasObject(title), UI_TIMEOUT_MS)) { "未显示线上更新弹窗" }
     val body = phone.find(By.pkg(context.packageName).textStartsWith("最新版本: ")).text
     // 逐字核对实际文案，不能忽略空格、换行或版本后的固定提示。
     val expected = "最新版本: $version\n$notes\n\n点击点击，现在就更新一发吧~"
@@ -78,7 +78,7 @@ internal class UpdateFlow(private val phone: Phone) {
       if (attempt == 4) return
       val leftDialog = device.wait(Condition<UiDevice, Boolean> {
         it.currentPackageName != context.packageName || !it.hasObject(title)
-      }, 2_000)
+      }, 5_000L)
       if (leftDialog) return
     }
   }
@@ -126,7 +126,7 @@ internal class UpdateFlow(private val phone: Phone) {
       if (component.contains("IntentDispatcher")) return@Condition false
       check(encodeUrl(target) == encodeUrl(url)) { "浏览器地址与官网不符，期望 $url，实际 $target" }
       true
-    }, 30_000)) { "点击更新后未进入下载页，前台为 $component，地址为 $actual" }
+    }, UI_TIMEOUT_MS)) { "点击更新后未进入下载页，前台为 $component，地址为 $actual" }
   }
 
   /** 用前台 Activity 的记录 ID 找到它的 VIEW Intent，排除后台历史任务里相同的下载地址。 */

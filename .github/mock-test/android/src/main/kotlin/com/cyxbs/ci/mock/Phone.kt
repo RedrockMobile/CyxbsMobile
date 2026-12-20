@@ -9,6 +9,10 @@ import java.util.regex.Pattern
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.abs
+
+/** UI 和同步条件满足即继续，只给繁忙的模拟器放宽等待上限。 */
+internal const val UI_TIMEOUT_MS = 30_000L
 
 /** 共用模拟器操作。仅在测试进程内访问本次运行的临时后端。 */
 internal class Phone(val device: UiDevice) {
@@ -18,8 +22,8 @@ internal class Phone(val device: UiDevice) {
   fun control(action: String): JSONObject {
     val base = InstrumentationRegistry.getArguments().getString("mockTestBaseUrl")
     val connection = URL("$base/__test/$action").openConnection() as HttpURLConnection
-    connection.connectTimeout = 3000
-    connection.readTimeout = 3000
+    connection.connectTimeout = 10_000
+    connection.readTimeout = 10_000
     connection.requestMethod = if (action == "plan") "GET" else "POST"
     return try {
       JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
@@ -44,7 +48,7 @@ internal class Phone(val device: UiDevice) {
             (note == null || row.getJSONObject("description").getString("data") == note)
         }
       }
-    }, 15_000)) { "同步结果异常，预期 $title / $note，实际 $state" }
+    }, UI_TIMEOUT_MS)) { "同步结果异常，预期 $title / $note，实际 $state" }
   }
 
   /** 课表浮层会遮挡其下方的无障碍树，优先按文字定位，仅首页入口使用相对坐标。 */
@@ -67,16 +71,21 @@ internal class Phone(val device: UiDevice) {
     return null
   }
 
-  /** 每次轮询重读窗口，连续两次位置一致才使用坐标，避免在转场中点击。 */
+  /** 允许布局取整带来的少量像素偏差，不放宽业务用例对课表坐标的断言。 */
+  private fun Rect.isStableAfter(previous: Rect?): Boolean = previous != null &&
+    abs(left - previous.left) <= 2 && abs(right - previous.right) <= 2 &&
+    abs(top - previous.top) <= 2 && abs(bottom - previous.bottom) <= 2
+
+  /** 每次轮询重读窗口，连续两次位置稳定才使用坐标，避免在转场中点击。 */
   fun waitForTag(tag: String): Rect {
     val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
     var previous: Rect? = null
     return checkNotNull(device.wait(Condition<UiDevice, Rect?> {
       val bounds = automation.rootInActiveWindow?.findTag(tag)
-      val settled = bounds != null && bounds == previous
+      val settled = bounds != null && bounds.isStableAfter(previous)
       previous = bounds
       bounds.takeIf { settled }
-    }, 20_000L)) { "控件未停稳：$tag" }
+    }, UI_TIMEOUT_MS)) { "控件未停稳：$tag" }
   }
 
   /** 课表抽屉收起后，等整条底栏回到原位再操作首页。 */
@@ -94,7 +103,7 @@ internal class Phone(val device: UiDevice) {
 
   /** 等待旧弹层退出后再操作下一层。 */
   fun gone(selector: BySelector) {
-    check(device.wait(Until.gone(selector), 10000)) { "仍显示 $selector" }
+    check(device.wait(Until.gone(selector), UI_TIMEOUT_MS)) { "仍显示 $selector" }
   }
 
   /** 手势只切换一页，等目标周次停稳后再执行下一次操作。 */
@@ -121,26 +130,26 @@ internal class Phone(val device: UiDevice) {
   /** 需要读取文字或计算手势起点时，使用最后一次采样的控件。 */
   fun settledObject(selector: BySelector): UiObject2 = stableTarget(selector).first
 
-  /** 连续两次看到控件可用且可见区域不变后返回，重组时丢弃已失效的采样。 */
+  /** 连续两次看到控件可用且可见区域稳定后返回，重组时丢弃已失效的采样。 */
   private fun stableTarget(selector: BySelector): Pair<UiObject2, Rect> {
     var previous: Rect? = null
     return checkNotNull(device.wait(Condition<UiDevice, Pair<UiObject2, Rect>?> {
       try {
         val target = it.findObject(selector)
         val bounds = target?.takeIf { it.isEnabled }?.visibleBounds?.takeUnless { it.isEmpty }
-        val result = if (target != null && bounds != null && bounds == previous) target to bounds else null
+        val result = if (target != null && bounds != null && bounds.isStableAfter(previous)) target to bounds else null
         previous = bounds
         result
       } catch (_: StaleObjectException) {
         previous = null
         null
       }
-    }, 20_000L)) { "控件未停稳：$selector" }
+    }, UI_TIMEOUT_MS)) { "控件未停稳：$selector" }
   }
 
   /** 控件超时只输出选择器，完整层级由失败附件提供。 */
   fun find(selector: BySelector): UiObject2 =
-    checkNotNull(device.wait(Until.findObject(selector), 20_000L)) {
+    checkNotNull(device.wait(Until.findObject(selector), UI_TIMEOUT_MS)) {
       "等待控件超时：$selector"
     }
 }

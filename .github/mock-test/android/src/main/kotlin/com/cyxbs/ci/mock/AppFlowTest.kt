@@ -5,9 +5,9 @@ import android.net.ConnectivityManager
 import android.os.Bundle
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Condition
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
 import java.io.File
 import java.util.regex.Pattern
 import org.junit.Before
@@ -100,7 +100,7 @@ class AppFlowTest {
     try {
       control("offline")
       device.executeShellCommand("cmd connectivity airplane-mode enable")
-      check(device.wait(Condition<UiDevice, Boolean> { network.activeNetwork == null }, 15000)) { "模拟器未断网" }
+      check(device.wait(Condition<UiDevice, Boolean> { network.activeNetwork == null }, UI_TIMEOUT_MS)) { "模拟器未断网" }
       schedules.create("offline", "Local")
       awaitServer(failed = true)
       control("online")
@@ -136,9 +136,17 @@ class AppFlowTest {
   /** 首次登录和退出重登都等待表单就绪，只提交一次，再分别检查登录响应和首页数据。 */
   private fun login() = with(phone) {
     val consent = By.text("同意并继续")
-    val button = device.wait(Until.findObject(consent), 5_000L)
-    tap(if (button != null) consent else By.desc("同意用户协议和隐私政策"))
-    if (button != null) gone(consent)
+    // 重登可能只有协议勾选框，任一入口出现就继续，避免每次等满弹窗超时。
+    val agreement = By.desc("同意用户协议和隐私政策")
+    val entry = checkNotNull(device.wait(Condition<UiDevice, BySelector?> {
+      when {
+        it.hasObject(consent) -> consent
+        it.hasObject(agreement) -> agreement
+        else -> null
+      }
+    }, UI_TIMEOUT_MS)) { "未显示登录协议入口" }
+    tap(entry)
+    if (entry === consent) gone(consent)
     val input = By.clazz("android.widget.EditText")
     find(input)
     val fields = device.findObjects(input).sortedBy { it.visibleBounds.top }
@@ -183,7 +191,7 @@ class AppFlowTest {
       } else {
         device.hasObject(By.pkg(instrumentation.targetContext.packageName).text(Pattern.compile(".+")))
       }
-    }, 30_000)) { "未进入应用首次启动界面" }
+    }, 60_000L)) { "未进入应用首次启动界面" }
   }
 
 }

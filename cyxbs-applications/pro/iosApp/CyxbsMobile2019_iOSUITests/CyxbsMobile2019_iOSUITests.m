@@ -92,7 +92,7 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
     NSPredicate *agreementQuery = [NSPredicate predicateWithFormat:@"label IN %@ OR identifier IN %@",
                                     agreementNames, agreementNames];
     XCUIElement *agreement = [self.app.buttons matchingPredicate:agreementQuery].firstMatch;
-    XCTAssertTrue([agreement waitForExistenceWithTimeout:45], @"%@", LoginAgreementTimeout);
+    XCTAssertTrue([agreement waitForExistenceWithTimeout:self.waitingForFirstLaunch ? 60 : AppFlowTimeout], @"%@", LoginAgreementTimeout);
     self.waitingForFirstLaunch = NO;
     BOOL showsDialog = [agreement.label isEqualToString:consentTitle];
     [self tapWhenReady:agreement];
@@ -107,7 +107,7 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
     [self tapWhenReady:[self button:@"登 录"]];
     [self gone:self.app.buttons[@"登 录"]];
     NSPredicate *loaded = [NSPredicate predicateWithFormat:@"label MATCHES %@ OR label == %@", @"样例课程 [0-9]{2}", @"今天和明天都没课咯～"];
-    XCTAssertTrue([[[self.app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:loaded].firstMatch waitForExistenceWithTimeout:20]);
+    XCTAssertTrue([[[self.app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:loaded].firstMatch waitForExistenceWithTimeout:AppFlowTimeout]);
 }
 
 /// Runner 从临时后端查询或改变服务端状态，不通过应用内部接口更改测试数据。
@@ -116,7 +116,7 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
     NSURL *url = [NSURL URLWithString:[base stringByAppendingFormat:@"/__test/%@", action]];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     request.HTTPMethod = @"POST";
-    request.timeoutInterval = 5;
+    request.timeoutInterval = 10;
     XCTestExpectation *done = [[XCTestExpectation alloc] initWithDescription:action];
     __block NSDictionary *result;
     [[[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
@@ -125,7 +125,7 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
         }
         [done fulfill];
     }] resume];
-    XCTAssertEqual([XCTWaiter waitForExpectations:@[done] timeout:5], XCTWaiterResultCompleted,
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[done] timeout:request.timeoutInterval], XCTWaiterResultCompleted,
                    @"等待后端请求 %@ 超时", action);
     XCTAssertNotNil(result, @"后端请求失败 %@", action);
     return result;
@@ -133,7 +133,7 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
 
 /// 轮询实际服务端快照。传入空标题表示必须没有遗留记录。
 - (void)expectTitle:(NSString *)title note:(NSString *)note {
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:15];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:AppFlowTimeout];
     NSArray *records;
     do {
         records = [self request:@"state"][@"records"];
@@ -150,7 +150,7 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
 - (XCUIElement *)element:(NSString *)name type:(XCUIElementType)type {
     XCUIElement *element = [[self.app descendantsMatchingType:type] matchingIdentifier:name].firstMatch;
     // 已经呈现的网格、编辑页元素无需每次都等待一轮 XCTest 轮询。
-    XCTAssertTrue(element.exists || [element waitForExistenceWithTimeout:15], @"找不到 %@", name);
+    XCTAssertTrue(element.exists || [element waitForExistenceWithTimeout:AppFlowTimeout], @"找不到 %@", name);
     return element;
 }
 
@@ -160,28 +160,33 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
 /// 定位 Compose 静态文字节点。
 - (XCUIElement *)text:(NSString *)name { return [self element:name type:XCUIElementTypeStaticText]; }
 
-/// 连续两次读到相同的非空区域才算停稳。只在准备点击时要求控件可接收触摸。
+/// 连续两次采样允许边缘有 1 pt 的布局偏差。点击前才检查目标是否能接收触摸。
 - (BOOL)waitForStableElement:(XCUIElement *)element requireHittable:(BOOL)requireHittable timeout:(NSTimeInterval)timeout {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
     CGRect previous = CGRectNull;
-    do {
-        BOOL ready = element.exists && (!requireHittable || (element.enabled && element.hittable));
-        CGRect frame = ready ? element.frame : CGRectNull;
-        if (!CGRectIsEmpty(frame) && CGRectEqualToRect(frame, previous)) return YES;
+    // 繁忙的模拟器一次查询可能超过整个等待窗口，至少给出两次采样的机会。
+    for (NSUInteger sample = 0; sample < 2 || deadline.timeIntervalSinceNow > 0; sample++) {
+        if (sample > 0) [NSThread sleepForTimeInterval:0.2];
+        // 逐个访问 exists、enabled 和 frame 会反复跨进程查询，改为从同一份快照读取。
+        id<XCUIElementSnapshot> snapshot = [element snapshotWithError:NULL];
+        CGRect frame = snapshot ? snapshot.frame : CGRectNull;
+        if (!CGRectIsEmpty(previous) && !CGRectIsEmpty(frame) &&
+            CGRectContainsRect(CGRectInset(previous, -1, -1), frame) &&
+            CGRectContainsRect(CGRectInset(frame, -1, -1), previous) &&
+            (!requireHittable || (snapshot.enabled && element.hittable))) return YES;
         previous = frame;
-        [NSThread sleepForTimeInterval:0.2];
-    } while (deadline.timeIntervalSinceNow > 0);
+    }
     return NO;
 }
 
 /// 位置参照只需要可见且稳定，不能用其他按钮的点击状态推断它的位置。
 - (void)waitForLayout:(XCUIElement *)element {
-    XCTAssertTrue([self waitForStableElement:element requireHittable:NO timeout:10], @"布局未停稳：%@", element);
+    XCTAssertTrue([self waitForStableElement:element requireHittable:NO timeout:AppFlowTimeout], @"布局未停稳：%@", element);
 }
 
 /// 对将要接收手势的控件等待布局稳定，保留原来的点击区域和手势类型。
 - (XCUIElement *)readyToTap:(XCUIElement *)element {
-    XCTAssertTrue([self waitForStableElement:element requireHittable:YES timeout:10], @"控件未停稳或不可点击：%@", element);
+    XCTAssertTrue([self waitForStableElement:element requireHittable:YES timeout:AppFlowTimeout], @"控件未停稳或不可点击：%@", element);
     return element;
 }
 
@@ -192,7 +197,7 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
 
 /// 等待旧弹层退出，避免事件落在动画中的控件上。
 - (void)gone:(XCUIElement *)element {
-    XCTAssertTrue([element waitForNonExistenceWithTimeout:10], @"控件未消失 %@", element);
+    XCTAssertTrue([element waitForNonExistenceWithTimeout:AppFlowTimeout], @"控件未消失 %@", element);
 }
 
 /// 首页入口或弹层外空白没有独立节点，调用方需先等待所在页面停稳。
@@ -205,7 +210,7 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
     XCUIElement *bar = [self.app descendantsMatchingType:XCUIElementTypeAny][@"home_bottom_nav"];
     NSPredicate *ready = [NSPredicate predicateWithFormat:@"exists == YES AND hittable == YES"];
     XCTestExpectation *visible = [self expectationForPredicate:ready evaluatedWithObject:bar handler:nil];
-    [self waitForExpectations:@[visible] timeout:20];
+    [self waitForExpectations:@[visible] timeout:AppFlowTimeout];
 }
 
 /// 从底部课表摘要向上拖动，兼容事务占用摘要的情况。
@@ -213,7 +218,7 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
     [self waitForHomeNav];
     XCUICoordinate *header = [self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.87)];
     [header pressForDuration:0.05 thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.25)]];
-    if (![self.app.staticTexts[@"第六周"] waitForExistenceWithTimeout:3]) [self tapWhenReady:[self button:@"回到本周"]];
+    if (![self.app.staticTexts[@"第六周"] waitForExistenceWithTimeout:8]) [self tapWhenReady:[self button:@"回到本周"]];
     [self text:@"第六周"];
     [self waitForLayout:[self text:@"周三"]];
 }

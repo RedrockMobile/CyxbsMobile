@@ -116,7 +116,7 @@
             thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.8, 0.5)]];
     } else [self swipeLeftAt:0.5];
     // 翻页动画时相邻两周会同时在无障碍树中，等目标周落位后再取快照。
-    XCTAssertTrue([self.app.staticTexts[title] waitForExistenceWithTimeout:8], @"未到达 %@", title);
+    XCTAssertTrue([self.app.staticTexts[title] waitForExistenceWithTimeout:AppFlowTimeout], @"未到达 %@", title);
     [self waitForLayout:[self text:@"周三"]];
 }
 @end

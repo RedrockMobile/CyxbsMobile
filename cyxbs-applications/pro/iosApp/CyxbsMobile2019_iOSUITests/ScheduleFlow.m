@@ -20,12 +20,12 @@
 /// 点击标题或备注输入框，替换整段内容，并在保存前确认界面接收了输入。
 - (void)replaceField:(NSUInteger)index value:(NSString *)value {
     XCUIElement *field = [self.app.textViews elementBoundByIndex:index];
-    if (![self waitForStableElement:field requireHittable:YES timeout:3]) {
+    if (![self waitForStableElement:field requireHittable:YES timeout:6]) {
         // 标题的输入法动作是“下一项”。让面板先把备注移到键盘上方，避免误滑下层课表。
         if (index == 1 && self.app.keyboards.firstMatch.exists) {
             [[self.app.textViews elementBoundByIndex:0] typeText:@"\n"];
         }
-        XCTAssertTrue([self waitForStableElement:field requireHittable:YES timeout:7], @"%@输入框未停稳或不可点击：%@",
+        XCTAssertTrue([self waitForStableElement:field requireHittable:YES timeout:AppFlowTimeout], @"%@输入框未停稳或不可点击：%@",
                       index == 0 ? @"标题" : @"备注", field);
     }
     NSString *old = field.value;
@@ -55,7 +55,7 @@
 /// 只读详情和编辑页共用输入框。先等弹层入场，再通过保存按钮确认已进入编辑状态。
 - (void)beginEditing {
     XCUIElement *edit = self.app.buttons[@"编辑"];
-    XCTAssertTrue([edit waitForExistenceWithTimeout:10]);
+    XCTAssertTrue([edit waitForExistenceWithTimeout:AppFlowTimeout]);
     [self tapWhenReady:edit];
 }
 
@@ -67,7 +67,7 @@
     XCTAssertTrue([[self button:@"repeat"].label containsString:@"每周"]);
     // 展开每周规则后整个面板向上移动，等新行出现并完成布局再点击。
     XCUIElement *once = self.app.buttons[@"仅一次"];
-    XCTAssertTrue([once waitForExistenceWithTimeout:5]);
+    XCTAssertTrue([once waitForExistenceWithTimeout:AppFlowTimeout]);
     [self tapWhenReady:once];
     [self gone:self.app.buttons[@"按次数"]];
     XCTAssertTrue([[self button:@"repeat"].label containsString:@"仅一次"]);
@@ -107,12 +107,12 @@
     [self waitForHomeNav];
     [self tapX:0.2 y:self.app.frame.size.width * 1.35 / self.app.frame.size.height];
     // 页面转场时下层课表摘要也可能包含同名按钮。进入列表后只点卡片内的标题文字。
-    XCTAssertTrue([self.app.buttons[@"新建事项"] waitForExistenceWithTimeout:10]);
+    XCTAssertTrue([self.app.buttons[@"新建事项"] waitForExistenceWithTimeout:AppFlowTimeout]);
 }
 
 /// 仅删除当前测试创建的日程，等待后端收到删除请求后再返回首页。
 - (void)deleteDetail {
-    XCTAssertTrue([self.app.buttons[@"删除"] waitForExistenceWithTimeout:8]);
+    XCTAssertTrue([self.app.buttons[@"删除"] waitForExistenceWithTimeout:AppFlowTimeout]);
     [self tapWhenReady:self.app.buttons[@"删除"]];
     XCUIElement *dialog = [self element:@"删除日程" type:XCUIElementTypeAny];
     // 确认弹窗的文字按钮和详情页的删除图标同名，只点最上层弹窗的操作。
@@ -140,7 +140,7 @@
     [self openList];
     [self tapWhenReady:[self text:@"Linked"]];
     NSPredicate *linked = [NSPredicate predicateWithFormat:@"label CONTAINS %@", @"已关联清单"];
-    XCTAssertTrue([[[self.app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:linked].firstMatch waitForExistenceWithTimeout:8]);
+    XCTAssertTrue([[[self.app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:linked].firstMatch waitForExistenceWithTimeout:AppFlowTimeout]);
     [self deleteDetail];
     [self closeList];
 }
@@ -159,9 +159,9 @@
     [self tapWhenReady:[self button:@"标记完成"]];
     // 勾选时卡片会在未完成和已完成之间移动，过早点击会落在移动中的正文上。
     XCUIElement *restore = self.app.buttons[@"恢复未完成"];
-    XCTAssertTrue([restore waitForExistenceWithTimeout:8]);
+    XCTAssertTrue([restore waitForExistenceWithTimeout:AppFlowTimeout]);
     [self tapWhenReady:restore];
-    XCTAssertTrue([self.app.buttons[@"标记完成"] waitForExistenceWithTimeout:8]);
+    XCTAssertTrue([self.app.buttons[@"标记完成"] waitForExistenceWithTimeout:AppFlowTimeout]);
     [self tapWhenReady:[self text:@"Finished"]];
     [self deleteDetail];
     [self closeList];
@@ -169,7 +169,7 @@
 
 /// 确认离线写入失败后重启应用。调用方应先确认恢复同步，再展开课表。
 - (void)restoreService {
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:12];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:AppFlowTimeout];
     while ([[self request:@"state"][@"failed"] integerValue] == 0) {
         XCTAssertGreaterThan(deadline.timeIntervalSinceNow, 0, @"未观察到离线写入");
         [NSThread sleepForTimeInterval:0.3];

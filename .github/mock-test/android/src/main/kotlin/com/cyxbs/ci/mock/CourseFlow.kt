@@ -50,7 +50,7 @@ internal class CourseFlow(private val phone: Phone) {
       } catch (_: StaleObjectException) {
         null // 只在读取中途发生重组时重新取整页，仍由下方逐项检查内容。
       }
-    }, 5000)) { "课表未稳定显示 $count 张卡片" }
+    }, UI_TIMEOUT_MS)) { "课表未稳定显示 $count 张卡片" }
   }
 
   /** 用星期和首尾节次的中心点校验卡片位置，完全重叠的一组只占一个格子。 */
@@ -97,7 +97,7 @@ internal class CourseFlow(private val phone: Phone) {
   private fun openDetail(label: String) = with(phone) {
     val card = By.desc(label).clickable(true)
     settledObject(card).click(100)
-    if (!device.wait(Until.hasObject(By.text("课程类型")), 3000)) settledObject(card).click(100)
+    if (!device.wait(Until.hasObject(By.text("课程类型")), 8_000L)) settledObject(card).click(100)
     find(By.text("课程类型"))
     Unit
   }
