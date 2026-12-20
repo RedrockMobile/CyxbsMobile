@@ -30,7 +30,7 @@
     return NO;
 }
 
-/// 标题为第一个输入框，备注为第二个。Compose 仅有焦点时不一定能输入，仍需实际点击。
+/// 点击标题或备注输入框，替换整段内容，并在保存前确认界面接收了输入。
 - (void)replaceField:(NSUInteger)index value:(NSString *)value {
     XCUIElement *field = [self.app.textViews elementBoundByIndex:index];
     if (![self waitForField:field timeout:3]) {
@@ -42,12 +42,11 @@
                       index == 0 ? @"标题" : @"备注", field);
     }
     NSString *old = field.value;
-    [field tap];
-    if (old.length) {
-        [field tapWithNumberOfTaps:3 numberOfTouches:1];
-        [field typeText:XCUIKeyboardKeyDelete];
-    }
-    [field typeText:value];
+    // 测试文本都在一行内，点输入框右侧把光标放到末尾，再逐字删除，避免依赖选词手势。
+    [[field coordinateWithNormalizedOffset:CGVectorMake(0.95, 0.5)] tap];
+    NSString *deletes = [@"" stringByPaddingToLength:old.length withString:XCUIKeyboardKeyDelete startingAtIndex:0];
+    [field typeText:[deletes stringByAppendingString:value]];
+    XCTAssertEqualObjects(field.value, value, @"%@未完整替换", index == 0 ? @"标题" : @"备注");
 }
 
 /// 保存前核对关联状态；新建清单直接回列表，其余路径保留详情。
@@ -177,7 +176,7 @@
     [self closeList];
 }
 
-/// 先检查失败请求已发生，再恢复服务并重启，避免旧进程补发掩盖本地持久化错误。
+/// 确认离线写入失败后重启应用。调用方应先确认恢复同步，再展开课表。
 - (void)restoreService {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:12];
     while ([[self request:@"state"][@"failed"] integerValue] == 0) {
@@ -187,7 +186,6 @@
     [self.app terminate];
     [self request:@"online"];
     [self.app launch];
-    [self openWeek];
 }
 
 /// 保持同一份本地数据库和服务端数据，验证离线新增及不同字段冲突的整合。
@@ -195,12 +193,15 @@
     [self request:@"offline"];
     [self create:@"Local" slot:@"offline"];
     [self restoreService];
+    // 冷启动时同步和首页加载同时进行，等服务端收到补传后再操作课表。
     [self expectTitle:@"Local" note:@"Original"];
+    [self openWeek];
     [self request:@"offline"];
     [self request:@"remote"];
     [self edit:@"Local" link:NO];
     [self restoreService];
     [self expectTitle:@"Revised" note:@"RemoteNote"];
+    [self openWeek];
     [[self button:@"Revised，RemoteNote"] tap];
     [self button:@"编辑"];
     XCTAssertEqualObjects([self.app.textViews elementBoundByIndex:1].value, @"RemoteNote");

@@ -57,9 +57,11 @@ internal class ScheduleFlow(private val phone: Phone) {
     find(By.text("按次数"))
     find(By.textContains("每周"))
     find(By.text("仅一次")).click()
-    find(By.textContains("仅一次"))
-    val before = find(timeRange).text
-    find(timeRange).click()
+    // 停止重复后弹窗会缩短，等结束条件消失且时间入口停稳，再用同一控件点击。
+    gone(By.text("按次数"))
+    val time = settledObject(timeRange)
+    val before = time.text
+    time.click()
     val center = settledObject(By.text("—")).visibleCenter
     val x = device.displayWidth * 64 / 100
     device.swipe(x, center.y, x, center.y - device.displayWidth / 11, 75)

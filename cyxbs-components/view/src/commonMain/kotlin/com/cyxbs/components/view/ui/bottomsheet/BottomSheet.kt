@@ -182,12 +182,15 @@ private fun BottomSheetBackgroundCompose(
       is BottomSheetMotionState.Settling -> motion.targetAnchor == BottomSheetAnchor.Expanded
     }
   }
-  LaunchedEffect(Unit) { focusRequester.requestFocus() }
+  LaunchedEffect(dismissInteractionEnabled) {
+    if (dismissInteractionEnabled) focusRequester.requestFocus()
+  }
   Box(
     modifier = modifier
       .fillMaxSize()
       .focusRequester(focusRequester)
-      .focusable()
+      // 收起时背景仍占满窗口，保留焦点语义会让 Android 无障碍树漏掉下方可操作的页面。
+      .focusable(enabled = dismissInteractionEnabled)
       .plusDsl {
         if (dismissOnBackPress) {
           backHandler(enabled = dismissInteractionEnabled) {

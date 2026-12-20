@@ -148,8 +148,8 @@ def run_android(args, base_url=None, port=None, student=None, cases=()):
         subprocess.run([*adb, "reverse", "--remove", endpoint], check=False)
 
 
-def run_ios(args, derived_data, base_url=None, student=None):
-    """构建 Release 测试包，或在独立模拟器上按随包的 xctestrun 运行，无需重新安装 Pods。"""
+def run_ios(args, derived_data, base_url=None, student=None, plan=None):
+    """构建 Release 测试包，或把本次 Mock 服务地址、学号和场景计划传给 XCUITest。"""
     env = os.environ.copy()
     diagnostics = nullcontext()
     # 日志会作为 CI 附件保存，隐藏脚本环境变量。构建时保留各项耗时供排查。
@@ -167,9 +167,10 @@ def run_ios(args, derived_data, base_url=None, student=None):
             "-Dorg.gradle.project.kotlin.internal.native.enableReleaseBinaryCache=true",
         ])
     if args.action != "build-for-testing":
-        # Xcode 去掉 TEST_RUNNER_ 前缀后，将本次服务地址和学号传给 XCUITest。
+        # Xcode 将这些参数传给测试进程。测试计划在宿主机生成，避免模拟器冷启动时再请求一次。
         env["TEST_RUNNER_CYXBS_MOCK_TEST_BASE_URL"] = base_url
         env["TEST_RUNNER_CYXBS_MOCK_TEST_STUDENT"] = student
+        env["TEST_RUNNER_CYXBS_MOCK_TEST_PLAN"] = json.dumps(plan, separators=(",", ":"))
     if args.action == "test-without-building":
         # 构建机和测试机路径不同，xctestrun 使用相对于 Build/Products 的测试宿主和应用。
         workdir = Path(derived_data).resolve() / "Build/Products"
@@ -237,10 +238,10 @@ def main():
             if args.platform == "android":
                 run_android(args, base_url, port, student, plan["cases"])
             elif args.derived_data:
-                run_ios(args, args.derived_data, base_url, student)
+                run_ios(args, args.derived_data, base_url, student, plan)
             else:
                 with TemporaryDirectory(prefix="cyxbs-mock-test-") as path:
-                    run_ios(args, path, base_url, student)
+                    run_ios(args, path, base_url, student, plan)
         finally:
             server.shutdown()
             worker.join()

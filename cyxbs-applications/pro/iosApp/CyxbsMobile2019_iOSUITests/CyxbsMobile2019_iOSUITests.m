@@ -26,11 +26,17 @@
 - (void)testAppFlows {
 #if TARGET_OS_SIMULATOR
     self.continueAfterFailure = NO;
-    NSString *url = NSProcessInfo.processInfo.environment[@"CYXBS_MOCK_TEST_BASE_URL"];
+    NSDictionary *environment = NSProcessInfo.processInfo.environment;
+    NSString *url = environment[@"CYXBS_MOCK_TEST_BASE_URL"];
     XCTAssertTrue([url hasPrefix:@"http://127.0.0.1:"], @"需要本地测试服务");
+    // 计划只供测试进程断言课表和选区，应用内的数据仍由临时服务返回。
+    NSData *planData = [environment[@"CYXBS_MOCK_TEST_PLAN"] dataUsingEncoding:NSUTF8StringEncoding];
+    XCTAssertNotNil(planData, @"缺少本次 UI 测试计划");
+    self.plan = [NSJSONSerialization JSONObjectWithData:planData options:0 error:NULL];
+    XCTAssertTrue([self.plan isKindOfClass:NSDictionary.class] && [self.plan[@"cases"] count] > 0,
+                  @"无有效 UI 测试场景");
     self.app = [[XCUIApplication alloc] init];
     self.app.launchEnvironment = @{@"CYXBS_MOCK_TEST_BASE_URL": url};
-    self.plan = [self request:@"plan"];
     [self.app launch];
     [self login];
     for (NSString *name in self.plan[@"cases"]) {
@@ -63,21 +69,16 @@
 - (void)login {
     NSString *student = NSProcessInfo.processInfo.environment[@"CYXBS_MOCK_TEST_STUDENT"];
     XCTAssertTrue(student.length > 0);
-    // 点弹窗按钮本身并等待关闭。按钮里的同名文字存在时，弹窗可能仍处于转场。
-    XCUIElement *consent = self.app.buttons[@"同意并继续"];
-    XCUIElement *checkbox = self.app.buttons[@"同意用户协议和隐私政策"];
-    NSPredicate *ready = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
-        if (consent.exists) return consent.hittable;
-        return checkbox.exists && checkbox.hittable;
-    }];
-    XCTestExpectation *agreement = [self expectationForPredicate:ready evaluatedWithObject:self.app handler:nil];
-    [self waitForExpectations:@[agreement] timeout:20];
-    if (consent.exists) {
-        [consent tap];
-        [self gone:consent];
-    } else {
-        [checkbox tap];
-    }
+    // 冷启动首次取控件树可能耗时一整轮查询，用一个原生等待覆盖弹窗和登录页两种入口。
+    NSString *consentTitle = @"同意并继续";
+    NSArray *agreementNames = @[consentTitle, @"同意用户协议和隐私政策"];
+    NSPredicate *agreementQuery = [NSPredicate predicateWithFormat:@"label IN %@ OR identifier IN %@",
+                                    agreementNames, agreementNames];
+    XCUIElement *agreement = [self.app.buttons matchingPredicate:agreementQuery].firstMatch;
+    XCTAssertTrue([agreement waitForExistenceWithTimeout:45], @"未找到隐私协议确认按钮");
+    BOOL showsDialog = [agreement.label isEqualToString:consentTitle];
+    [agreement tap];
+    if (showsDialog) [self gone:self.app.buttons[consentTitle]];
     XCUIElement *number = [self element:@"请输入学号" type:XCUIElementTypeTextView];
     [number tap];
     [number typeText:student];
@@ -90,13 +91,13 @@
     XCTAssertTrue([[[self.app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:loaded].firstMatch waitForExistenceWithTimeout:20]);
 }
 
-/// Runner 只读计划或控制模拟后端，不通过应用内部接口更改测试数据。
+/// Runner 从临时后端查询或改变服务端状态，不通过应用内部接口更改测试数据。
 - (NSDictionary *)request:(NSString *)action {
     NSString *base = self.app.launchEnvironment[@"CYXBS_MOCK_TEST_BASE_URL"];
     NSURL *url = [NSURL URLWithString:[base stringByAppendingFormat:@"/__test/%@", action]];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
-    BOOL isPlan = [action isEqualToString:@"plan"];
-    request.HTTPMethod = isPlan ? @"GET" : @"POST";
+    request.HTTPMethod = @"POST";
+    request.timeoutInterval = 5;
     XCTestExpectation *done = [[XCTestExpectation alloc] initWithDescription:action];
     __block NSDictionary *result;
     [[[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
@@ -105,9 +106,8 @@
         }
         [done fulfill];
     }] resume];
-    // 仅首次获取测试计划时为模拟器冷启动预留时间，后续控制请求仍需快速反馈。
-    NSTimeInterval timeout = isPlan ? 30 : 5;
-    XCTAssertEqual([XCTWaiter waitForExpectations:@[done] timeout:timeout], XCTWaiterResultCompleted);
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[done] timeout:5], XCTWaiterResultCompleted,
+                   @"等待后端请求 %@ 超时", action);
     XCTAssertNotNil(result, @"后端请求失败 %@", action);
     return result;
 }

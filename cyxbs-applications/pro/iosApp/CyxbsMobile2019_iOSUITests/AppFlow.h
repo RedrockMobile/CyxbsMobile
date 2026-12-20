@@ -1,6 +1,6 @@
 #import <XCTest/XCTest.h>
 
-/// 测试入口和共用操作。测试计划和日程状态只保存在本次运行的临时后端。
+/// 测试入口和共用操作。Runner 接收本次场景计划，日程状态由临时后端维护。
 @interface CyxbsMobile2019_iOSUITests : XCTestCase
 @property(nonatomic, strong) XCUIApplication *app;
 @property(nonatomic, copy) NSDictionary *plan;
