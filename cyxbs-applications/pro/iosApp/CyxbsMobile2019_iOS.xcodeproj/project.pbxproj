@@ -169,6 +169,8 @@
 		1A5A5EF12361A82E00543BAE /* UserItemTool.m in Sources */ = {isa = PBXBuildFile; fileRef = 1A5A5EF02361A82E00543BAE /* UserItemTool.m */; };
 		1A9B7684235F50A900725937 /* CyxbsMobile2019_iOSTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 1A9B7683235F50A900725937 /* CyxbsMobile2019_iOSTests.m */; };
 		1A9B768F235F50A900725937 /* CyxbsMobile2019_iOSUITests.m in Sources */ = {isa = PBXBuildFile; fileRef = 1A9B768E235F50A900725937 /* CyxbsMobile2019_iOSUITests.m */; };
+		AC100001235F50A900725937 /* CourseFlow.m in Sources */ = {isa = PBXBuildFile; fileRef = AC200001235F50A900725937 /* CourseFlow.m */; };
+		AC100002235F50A900725937 /* ScheduleFlow.m in Sources */ = {isa = PBXBuildFile; fileRef = AC200002235F50A900725937 /* ScheduleFlow.m */; };
 		1ABE8026238D01EC00E88C4E /* CheckInViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 1ABE8025238D01EC00E88C4E /* CheckInViewController.m */; };
 		1AC2550523C9AB3700DF0475 /* CheckedInDot.m in Sources */ = {isa = PBXBuildFile; fileRef = 1AC2550423C9AB3700DF0475 /* CheckedInDot.m */; };
 		1AC2550823C9B14F00DF0475 /* DidNotCheckInDot.m in Sources */ = {isa = PBXBuildFile; fileRef = 1AC2550723C9B14F00DF0475 /* DidNotCheckInDot.m */; };
@@ -818,6 +820,9 @@
 		1A9B7685235F50A900725937 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		1A9B768A235F50A900725937 /* CyxbsMobile2019_iOSUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CyxbsMobile2019_iOSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1A9B768E235F50A900725937 /* CyxbsMobile2019_iOSUITests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CyxbsMobile2019_iOSUITests.m; sourceTree = "<group>"; };
+		AC200000235F50A900725937 /* AppFlow.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppFlow.h; sourceTree = "<group>"; };
+		AC200001235F50A900725937 /* CourseFlow.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CourseFlow.m; sourceTree = "<group>"; };
+		AC200002235F50A900725937 /* ScheduleFlow.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ScheduleFlow.m; sourceTree = "<group>"; };
 		1A9B7690235F50A900725937 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		1ABE8024238D01EC00E88C4E /* CheckInViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CheckInViewController.h; sourceTree = "<group>"; };
 		1ABE8025238D01EC00E88C4E /* CheckInViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CheckInViewController.m; sourceTree = "<group>"; };
@@ -1056,7 +1061,6 @@
 		AA4496F7260625B5004B4E1A /* PrefixHeader.pch */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PrefixHeader.pch; sourceTree = "<group>"; };
 		AA4496F8260625B6004B4E1A /* CyxbsMobileLibraryHeader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobileLibraryHeader.h; sourceTree = "<group>"; };
 		AA4496F9260625B6004B4E1A /* CyxbsMobilePathAndKey.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobilePathAndKey.h; sourceTree = "<group>"; };
-		AA4496FA260625B7004B4E1A /* CyxbsMobileURL.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobileURL.h; sourceTree = "<group>"; };
 		AA4496FB260625B7004B4E1A /* CyxbsMobileEnum.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobileEnum.h; sourceTree = "<group>"; };
 		AA4496FC260625B8004B4E1A /* CyxbsMobileToolMacro.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CyxbsMobileToolMacro.h; sourceTree = "<group>"; };
 		AA49098424F3B6B4007CB3BC /* ClassSchedulInterController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ClassSchedulInterController.h; sourceTree = "<group>"; };
@@ -2972,6 +2976,9 @@
 			isa = PBXGroup;
 			children = (
 				1A9B768E235F50A900725937 /* CyxbsMobile2019_iOSUITests.m */,
+				AC200000235F50A900725937 /* AppFlow.h */,
+				AC200001235F50A900725937 /* CourseFlow.m */,
+				AC200002235F50A900725937 /* ScheduleFlow.m */,
 				1A9B7690235F50A900725937 /* Info.plist */,
 			);
 			path = CyxbsMobile2019_iOSUITests;
@@ -5202,7 +5209,6 @@
 				AA4496FB260625B7004B4E1A /* CyxbsMobileEnum.h */,
 				AA4496F9260625B6004B4E1A /* CyxbsMobilePathAndKey.h */,
 				AA4496FC260625B8004B4E1A /* CyxbsMobileToolMacro.h */,
-				AA4496FA260625B7004B4E1A /* CyxbsMobileURL.h */,
 			);
 			path = Marco;
 			sourceTree = "<group>";
@@ -5232,6 +5238,7 @@
 			buildConfigurationList = 1476CA312AFCD1C100635848 /* Build configuration list for PBXNativeTarget "CyxbsWidgetExtension" */;
 			buildPhases = (
 				BF95850F95C3649A0F1C132D /* [CP] Check Pods Manifest.lock */,
+				E7A200000000000000000004 /* Generate Versioned Info.plist */,
 				1476CA162AFCD1C000635848 /* Sources */,
 				1476CA172AFCD1C000635848 /* Frameworks */,
 				1476CA182AFCD1C000635848 /* Resources */,
@@ -5251,6 +5258,7 @@
 			buildConfigurationList = 1A9B7693235F50A900725937 /* Build configuration list for PBXNativeTarget "CyxbsMobile2019_iOS" */;
 			buildPhases = (
 				D20A96DC9B125C7C260E5CA0 /* [CP] Check Pods Manifest.lock */,
+				E7A200000000000000000005 /* Generate Versioned Info.plist */,
 				77621B9C2EAFAF15001AC358 /* Compile Compose Multiplatform */,
 				1A9B7663235F50A600725937 /* Sources */,
 				1A9B7664235F50A600725937 /* Frameworks */,
@@ -5543,6 +5551,42 @@
 			shellPath = /bin/sh;
 			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
+		};
+		E7A200000000000000000004 /* Generate Versioned Info.plist */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/../../../.github/scripts/release/version.py",
+				"$(SRCROOT)/../../../gradle.properties",
+				"$(SRCROOT)/CyxbsWidget/Info.plist",
+			);
+			name = "Generate Versioned Info.plist";
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/CyxbsInfo.plist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# 版本或模板变化后重新生成当前 target 的 plist，交给 Xcode 展开构建号并签名。\n/usr/bin/python3 -B \"$SCRIPT_INPUT_FILE_0\" ios --properties \"$SCRIPT_INPUT_FILE_1\" --plist \"$SCRIPT_INPUT_FILE_2\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+		E7A200000000000000000005 /* Generate Versioned Info.plist */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/../../../.github/scripts/release/version.py",
+				"$(SRCROOT)/../../../gradle.properties",
+				"$(SRCROOT)/CyxbsMobile2019_iOS/Info.plist",
+			);
+			name = "Generate Versioned Info.plist";
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/CyxbsInfo.plist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# 版本或模板变化后重新生成当前 target 的 plist，交给 Xcode 展开构建号并签名。\n/usr/bin/python3 -B \"$SCRIPT_INPUT_FILE_0\" ios --properties \"$SCRIPT_INPUT_FILE_1\" --plist \"$SCRIPT_INPUT_FILE_2\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -6044,6 +6088,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				1A9B768F235F50A900725937 /* CyxbsMobile2019_iOSUITests.m in Sources */,
+				AC100001235F50A900725937 /* CourseFlow.m in Sources */,
+				AC100002235F50A900725937 /* ScheduleFlow.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -6085,10 +6131,8 @@
 				DEVELOPMENT_TEAM = 3M9757C25S;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = CyxbsWidget/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = CyxbsWidget;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2023 Redrock. All rights reserved.";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/CyxbsInfo.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -6096,7 +6140,6 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 7.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mredrock.cyxbs.CyxbsWidget3M975;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -6125,10 +6168,8 @@
 				DEVELOPMENT_TEAM = 3M9757C25S;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = CyxbsWidget/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = CyxbsWidget;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2023 Redrock. All rights reserved.";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/CyxbsInfo.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -6136,7 +6177,6 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 7.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mredrock.cyxbs.CyxbsWidget3M975;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -6309,13 +6349,12 @@
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = "$(SRCROOT)/CyxbsMobile2019_iOS/PrefixHeader.pch";
 				HEADER_SEARCH_PATHS = "$(inherited)";
-				INFOPLIST_FILE = CyxbsMobile2019_iOS/Info.plist;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/CyxbsInfo.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 7.0.0;
 				OTHER_LDFLAGS = "$(inherited)";
 				OTHER_SWIFT_FLAGS = "$(inherited) -D DEBUG";
 				PRODUCT_BUNDLE_IDENTIFIER = com.mredrock.cyxbs;
@@ -6392,13 +6431,12 @@
 					"\"${PODS_ROOT}/Headers/Public/UMCShare\"",
 					"\"${PODS_ROOT}/Bugly\"",
 				);
-				INFOPLIST_FILE = CyxbsMobile2019_iOS/Info.plist;
+				INFOPLIST_FILE = "$(DERIVED_FILE_DIR)/CyxbsInfo.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 7.0.0;
 				OTHER_LDFLAGS = "$(inherited)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.mredrock.cyxbs;
 				PRODUCT_NAME = "掌上重邮";

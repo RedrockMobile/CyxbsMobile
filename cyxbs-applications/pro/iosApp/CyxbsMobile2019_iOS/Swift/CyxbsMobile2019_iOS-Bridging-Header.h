@@ -152,10 +152,10 @@ for(NSString *fontFamilyName in [UIFont familyNames]){
 #pragma mark - “我的”接口
 
 /// 登录接口
-#define Mine_POST_logIn_API @"https://be-prod.redrock.cqupt.edu.cn/magipoke/token"
+#define Mine_POST_logIn_API @"https://be-prod.redrock.team/magipoke/token"
 
 /// 刷新token
-#define Mine_POST_refreshToken_API @"https://be-prod.redrock.cqupt.edu.cn/magipoke/token/refresh"
+#define Mine_POST_refreshToken_API @"https://be-prod.redrock.team/magipoke/token/refresh"
 
 /// 上传头像
 #define Mine_GET_upLoadProfile_API @"https://cyxbsmobile.redrock.team/app/index.php/Home/Photo/uploadArticle"

@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
-"""按线上版本计算候选包版本，并在 release 上预备下一版。"""
+"""读取双端工程版本，按线上版本计算 Android 候选包版本并预备下一版。"""
 
 from __future__ import annotations
 
 import argparse
 import json
+import plistlib
 import re
 from pathlib import Path
 
 
-VERSION_PATTERN = re.compile(r"v(\d+)\.(\d+)\.(\d+)\Z")
+RELEASE_TITLE = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)-([1-9][0-9]*)(?:-(android|ios))?")
 PROPERTY_PATTERN = re.compile(r"^(cyxbs\.version(?:Code|Name))=(.*)$", re.MULTILINE)
 
 
 def read_versions(path: Path) -> tuple[int, str]:
-    """读取已提交的 Gradle 版本；两个受控键必须各出现一次。"""
-    matches = PROPERTY_PATTERN.findall(path.read_text(encoding="utf-8"))
+    """读取当前检出中 App、Widget 和 KMP 共用的版本。"""
+    content = path.read_text(encoding="utf-8")
+    matches = PROPERTY_PATTERN.findall(content)
     properties = dict(matches)
     if len(matches) != 2 or set(properties) != {"cyxbs.versionCode", "cyxbs.versionName"}:
         raise ValueError(f"{path} 的版本属性缺失或重复")
@@ -24,6 +26,29 @@ def read_versions(path: Path) -> tuple[int, str]:
     if code <= 0 or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?", name):
         raise ValueError(f"{path} 的版本值非法")
     return code, name
+
+
+def apply_ios_release(path: Path, tag: str) -> None:
+    """只在 CI 临时检出中按发版标签设置版本，App、Widget 和 KMP 读取同一份 Gradle 属性。"""
+    # 模拟器直接接收 PR 标签，Cloud 使用固定的归档标签，二者都只写入数字版本。
+    tag = tag.removesuffix("-ios")
+    match = re.fullmatch(r"(?:v|ios-(?:release|fix)-pr-[1-9][0-9]*-)([0-9]+\.[0-9]+\.[0-9]+)-([1-9][0-9]*)", tag)
+    if not match:
+        raise ValueError("iOS 归档标签缺少有效的 PR 号、版本号或构建号")
+    name, code = match.groups()
+    read_versions(path)
+    # 这里的 code 是项目共用构建号，Apple 的 CFBundleVersion 仍由 Cloud 分配。
+    content = path.read_text(encoding="utf-8")
+    content = re.sub(r"^cyxbs\.versionName=.*$", f"cyxbs.versionName={name}", content, flags=re.MULTILINE)
+    content = re.sub(r"^cyxbs\.versionCode=.*$", f"cyxbs.versionCode={code}", content, flags=re.MULTILINE)
+    path.write_text(content, encoding="utf-8")
+
+
+def write_ios_plist(template: Path, output: Path, version: str) -> None:
+    """为当前 target 生成待 Xcode 处理的 Info.plist，保留签名和构建号等占位符。"""
+    info = plistlib.loads(template.read_bytes())
+    info["CFBundleShortVersionString"] = version
+    output.write_bytes(plistlib.dumps(info, sort_keys=False))
 
 
 def parse_online_version_name(name: object) -> tuple[int, int, int] | None:
@@ -65,26 +90,28 @@ def fetch_online_version(output: Path) -> None:
 
 
 def validate_release_notes(body: str) -> str:
-    """校验发版 PR 正文并返回去掉首尾空白的文案，上限与 App Store 一致。"""
+    """校验单个平台最终使用的文案，去掉首尾空白后计数并返回。"""
     notes = body.strip()
     if not 30 <= len(notes) <= 4000:
-        raise ValueError("PR 正文必须填写 30 至 4000 字符的用户可见更新文案")
+        raise ValueError(f"实际发布的文案须为 30～4000 个字符，当前为 {len(notes)} 个字符")
     return notes
 
 
 def prepare(root: Path, online_code: int, online_name: object, title: str, body: str) -> dict:
     """按线上 code 加一及 PR 标题生成候选版本，写入当前 CI 工作区。"""
-    match = VERSION_PATTERN.fullmatch(title.strip())
-    if not match:
-        raise ValueError("PR 标题必须严格为 vX.Y.Z")
+    match = RELEASE_TITLE.fullmatch(title)
+    if not match or match[3] == "ios":
+        raise ValueError("Android 发版标题必须为 vX.Y.Z-N 或 vX.Y.Z-N-android")
     notes = validate_release_notes(body)
     if type(online_code) is not int or online_code <= 0:
         raise ValueError("线上 versionCode 非法")
-    new_name = title.strip()[1:]
+    new_name = match[1]
     base_parts = parse_online_version_name(online_name)
-    if base_parts is not None and tuple(int(part) for part in match.groups()) <= base_parts:
+    if base_parts is not None and tuple(map(int, new_name.split("."))) <= base_parts:
         raise ValueError("PR 版本号必须高于线上当前版本")
     new_code = online_code + 1
+    if match[2] != str(new_code):
+        raise ValueError(f"标题中的 Android 构建号须为官网当前 versionCode 加一，请填写 {new_code}")
     if new_code >= 2_100_000_000:
         raise ValueError("versionCode 即将超出 Android 可用范围")
 
@@ -97,7 +124,7 @@ def prepare(root: Path, online_code: int, online_name: object, title: str, body:
     content = re.sub(r"^cyxbs\.versionName=.*$", f"cyxbs.versionName={new_name}", content, flags=re.MULTILINE)
     properties_path.write_text(content, encoding="utf-8")
     (root / "build-logic/release-notes.txt").write_text(notes + "\n", encoding="utf-8")
-    return {"versionName": new_name, "versionCode": new_code, "tag": f"v{new_name}-{new_code}"}
+    return {"versionName": new_name, "versionCode": new_code, "tag": title}
 
 
 def bump(root: Path, metadata: dict) -> int:
@@ -120,6 +147,10 @@ def main() -> None:
     """用子命令区分线上读取、候选注入和 release 下一版回写。"""
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
+    ios = commands.add_parser("ios", help="输出 App 和 Widget 共用的版本号")
+    ios.add_argument("--properties", type=Path, default=Path("gradle.properties"))
+    ios.add_argument("--plist", type=Path, nargs=2, metavar=("TEMPLATE", "OUTPUT"))
+    ios.add_argument("--release-tag", help="仅在临时构建目录按指定 iOS 标签设置发版版本")
     online = commands.add_parser("online")
     online.add_argument("--output", type=Path, required=True)
     candidate = commands.add_parser("prepare")
@@ -132,7 +163,16 @@ def main() -> None:
     next_version.add_argument("--root", type=Path, default=Path.cwd())
     next_version.add_argument("--metadata", type=Path, required=True)
     args = parser.parse_args()
-    if args.command == "online":
+    if args.command == "ios":
+        if args.release_tag:
+            apply_ios_release(args.properties, args.release_tag)
+        # Apple 版本只取 X.Y.Z，保留 Gradle 开发后缀，构建号由 Cloud 分配。
+        _, name = read_versions(args.properties)
+        version = name.partition("-")[0]
+        if args.plist:
+            write_ios_plist(*args.plist, version)
+        print(version)
+    elif args.command == "online":
         fetch_online_version(args.output)
     elif args.command == "prepare":
         code, name = read_online_version(args.online_file)

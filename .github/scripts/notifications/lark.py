@@ -8,7 +8,12 @@ from urllib import request
 
 
 CHAT_ID = "oc_8648209479f03f44c878f642c73d64d1"
-CHECKS = {"build": "Android 下载包", "android_test": "Android 自动化", "ios_test": "iOS 自动化"}
+CHECKS = {
+    "build_android_download": "Android test 下载包",
+    "build_android_pro": "Android pro 自动化测试包",
+    "android_test": "Android 自动化",
+    "ios_test": "iOS 自动化",
+}
 STATUS = {"success": "通过", "failure": "失败", "cancelled": "已取消", "skipped": "已跳过"}
 
 
@@ -40,7 +45,7 @@ def build_message(pr, run_url, results):
         for key, name in CHECKS.items():
             state = results[key]["result"]
             lines.append([{"tag": "text", "text": f"{name}  {STATUS[state]}"}])
-        apk_url = results["build"]["outputs"].get("apk_url")
+        apk_url = results["build_android_download"]["outputs"].get("apk_url")
         if apk_url:
             lines.append([{"tag": "a", "text": "下载 Android 测试包（15 天内有效）", "href": apk_url}])
     return {"post": {"zh_cn": {"title": title, "content": lines}}}

@@ -1,8 +1,11 @@
+const { updateComment, artifactTable } = require('./pr_comment.cjs');
+
 /**
  * 更新发版 PR 的汇总评论，接收 GitHub API 客户端、运行上下文和日志工具。
  * 从本次 CI 的环境读取实际发版文案和检查结果，只更新当前 PR 中本机器人的评论。
  */
-module.exports = async function commentReleaseArtifacts({ github, context, core }) {
+module.exports = async function postReleaseSummary({ github, context, core }) {
+  // 沿用已有 PR 评论的隐藏标记，重跑时原地更新双端汇总。
   const marker = '<!-- cyxbs-android-release-artifacts -->';
   const repo = context.repo;
   const eventPr = context.payload.pull_request;
@@ -13,50 +16,58 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
     core.info('PR 已关闭或内容已变化，跳过旧运行的发版确认。');
     return;
   }
+  // 改为同步模式时覆盖原有发版评论，避免残留安装包链接造成误发。
+  if (process.env.SYNC_ONLY === 'true') {
+    const body = [marker, '## 仅同步代码 · sync-release', '',
+      '审批通过并合入后，仅同步 develop 与 release 的提交记录。',
+      '本次不打包、不发版、不提审，也不修改版本号。'].join('\n');
+    return updateComment({ github, context }, marker, body);
+  }
   const plan = JSON.parse(process.env.RELEASE_PLAN || 'null');
   const runUrl = `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${context.runId}`;
   const checks = [];
-  const downloads = [];
+  const entries = [];
+  let hasApkDownload = false;
   if (plan?.android) {
     checks.push(
-      ['Android 版本检查', process.env.VERSION_RESULT],
-      ['Android ARM64 候选包和 UI 测试 APK 构建', process.env.BUILD_RESULT],
-      ['Android ARM64 产物检查', process.env.ARTIFACT_RESULT],
-      ['Android 更新弹窗、下载与课表检测', process.env.UI_TEST_RESULT],
+      ['Android 版本检查', process.env.ANDROID_VERSION_RESULT],
+      ['Android ARM64 候选包和 UI 测试 APK 构建', process.env.ANDROID_BUILD_RESULT],
+      ['Android ARM64 产物检查', process.env.ANDROID_ARTIFACT_RESULT],
+      ['Android 更新、课表与日程测试', process.env.ANDROID_TEST_RESULT],
     );
     const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
       ...repo, run_id: context.runId, per_page: 100,
     });
-    const entries = [
-      ['**ARM64 正式 APK（内部群测试用）**', process.env.APK_ARTIFACT_NAME],
-      ['UI 测试 APK（仅自动化测试用，保留一天）', process.env.UI_TEST_ARTIFACT_NAME],
-      ['ARM64 mapping 混淆文件', process.env.MAPPING_ARTIFACT_NAME],
-    ];
-    downloads.push('', '### Android 产物', '', '| 产物 | 下载地址 |', '| --- | --- |');
+    // 构建失败时可能没有大小输出，仍要展示已完成的检查和下载入口。
+    const sizes = JSON.parse(process.env.ARTIFACT_SIZES || '{}');
     // 只展示本次运行仍可下载的附件，避免把上一次的结果当作当前候选。
-    for (const [label, name] of entries) {
+    for (const [label, size, name] of [
+      ['**Android ARM64 正式 APK（内部群测试用）**', sizes.apk, process.env.APK_ARTIFACT_NAME],
+      ['Android UI 测试 APK（仅自动化测试用，保留一天）', sizes.ui_test, process.env.UI_TEST_ARTIFACT_NAME],
+      ['Android ARM64 mapping 混淆文件', sizes.mapping, process.env.MAPPING_ARTIFACT_NAME],
+      ['Android 路由表', sizes.app_nav, process.env.APP_NAV_ARTIFACT_NAME],
+    ]) {
       const matches = artifacts.filter(item => name && item.name === name && !item.expired);
-      const download = matches.length === 1
-        ? `[下载 ${name}](${runUrl}/artifacts/${matches[0].id})`
-        : '未生成或已过期，请查看 CI 日志并重跑';
-      downloads.push(`| ${label} | ${download} |`);
+      const url = matches.length === 1 ? `${runUrl}/artifacts/${matches[0].id}` : null;
+      // mapping 和 UI 测试附件可能单独存在，只有正式安装包的链接可用时才引导下载。
+      if (name === process.env.APK_ARTIFACT_NAME && url) hasApkDownload = true;
+      entries.push([label, size, name, url]);
     }
-    downloads.push('', 'Actions 下载的是 ZIP，内部群安装请下载第一项并解压。');
   }
   if (plan?.ios) {
-    checks.push(
-      ['iOS GitHub 模拟器测试', process.env.IOS_TEST_RESULT],
-      ['iOS Xcode Cloud 正式归档', process.env.IOS_ARCHIVE_RESULT],
-      ['iOS TestFlight 分发', process.env.TESTFLIGHT_RESULT],
-    );
+    entries.push(['iOS Release 模拟器应用（含 Widget）', process.env.IOS_APP_SIZE]);
+    checks.push(['iOS 模拟器构建、课表与日程测试', process.env.IOS_TEST_RESULT]);
+    if (eventPr.head.ref === 'develop') {
+      checks.push(['iOS 构建包复用检查', process.env.IOS_BUILD_REUSE_RESULT]);
+    }
   }
   const statusLabels = {
     success: '✅ 通过', failure: '❌ 失败', cancelled: '⏹️ 已取消', skipped: '⏭️ 已跳过',
   };
   const lines = [marker, '## 发版候选确认', ''];
-  // 联调 PR 的测试结果用于确认候选包，正式合入仍由 check_source 拦截。
+  // 联调 PR 的测试结果用于确认候选包，Check Merge Eligibility 会阻止合入。
   if (eventPr.head.ref === 'release-test') {
-    lines.push('**此 PR 用于联调。iOS 流程到 TestFlight 为止，禁止合入 release。**', '');
+    lines.push('**此 PR 仅用于联调，禁止合入 release。**', '');
   }
   if (plan) {
     lines.push(checks.every(([, result]) => result === 'success')
@@ -77,26 +88,40 @@ module.exports = async function commentReleaseArtifacts({ github, context, core 
       // 原样复述文案。用 Markdown 缩进代码块避免其中的 @ 和 Markdown 改变评论显示。
       lines.push('', `### ${title}`, '', ...notes.split(/\r?\n/).map(line => `    ${line}`));
     }
+    // 归档成功只表示 Build 可供提审。外测可能还在申请、等待审核或已跳过。
+    if (plan.ios && eventPr.head.ref === 'develop') {
+      lines.push('', '### iOS 正式发版能否复用 TestFlight 包？', '');
+      if (process.env.IOS_BUILD_REUSE_RESULT === 'success' && process.env.IOS_REBUILD_FROM) {
+        const source = process.env.IOS_REBUILD_FROM;
+        const reason = source === plan.version ? '当前提交没有可复用的日常包' : `develop 版本 ${source} 与目标版本不同`;
+        lines.push(`${reason}。合入 release 后，Xcode Cloud 将按当前提交构建 **${plan.version}**，直接提交 App Store 审核，不申请外测。`);
+      } else if (process.env.IOS_BUILD_REUSE_RESULT === 'success') {
+        const dailyUrl = `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${process.env.IOS_DAILY_RUN_ID}`;
+        lines.push(`可以复用 **${iosVersion}**。外测开放后，在 **TestFlight → 掌上重邮** 安装，或在「之前的构建版本」中按编号选择。`,
+          `暂时找不到这个包时，请查看 [develop 的外测任务](${dailyUrl}) 和 Apple 审核状态。`);
+      } else {
+        lines.push('尚未确认能否复用 TestFlight 包，请查看 `iOS / Check Release Build Reuse` 日志。');
+      }
+    } else if (plan.ios && eventPr.head.ref.startsWith('ios-fix/')) {
+      lines.push('', '本次只补发被拒的 iOS 版本。合入后 Xcode Cloud 按修复提交归档并直接送审，GitHub 同时将修复同步到 develop。发生冲突时会在这里提醒开发手动同步。');
+    } else if (plan.ios) {
+      lines.push('', '联调分支只跑 iOS 模拟器测试，不上传 TestFlight。');
+    }
     lines.push('', '### 检查结果', '');
     for (const [label, result] of checks) {
       lines.push(`- ${label} ${statusLabels[result] || '状态未知'}`);
     }
-    lines.push(...downloads);
+    lines.push('', artifactTable(entries));
+    if (plan.android && eventPr.head.ref === 'develop') {
+      lines.push('', 'Android 正式版将在此 PR 合入 release 后上传。');
+    }
+    if (hasApkDownload) {
+      lines.push('', '⚠️ **安装包仅供内部群测试，请勿外传，以免影响数据统计。**',
+        '请直接下载表中的 ARM64 正式 APK（`.Apk`）。');
+    }
   } else {
     lines.push('**发版标题或文案检查未通过，请查看 CI 日志。**');
   }
   lines.push('', `[查看本次 CI 检查和日志](${runUrl}) · 提交 \`${eventPr.head.sha.slice(0, 12)}\` · 第 ${process.env.GITHUB_RUN_ATTEMPT} 次运行`);
-  const body = lines.join('\n');
-
-  const comments = await github.paginate(github.rest.issues.listComments, {
-    ...repo, issue_number: eventPr.number, per_page: 100,
-  });
-  // 沿用原评论标记，单端切换、失败和重跑都更新同一条评论。
-  const previous = comments.find(comment => comment.user?.login === 'github-actions[bot]'
-    && comment.body?.startsWith(marker));
-  if (previous) {
-    await github.rest.issues.updateComment({ ...repo, comment_id: previous.id, body });
-  } else {
-    await github.rest.issues.createComment({ ...repo, issue_number: eventPr.number, body });
-  }
+  await updateComment({ github, context }, marker, lines.join('\n'));
 };

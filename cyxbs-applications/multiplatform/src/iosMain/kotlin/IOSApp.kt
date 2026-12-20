@@ -16,6 +16,7 @@ import com.cyxbs.components.navigation.AppNavDisplay
 import com.cyxbs.components.navigation.AppSnackbarCompose
 import com.cyxbs.components.utils.extensions.IOSToast
 import com.cyxbs.components.utils.extensions.PlatformToastCompose
+import com.cyxbs.components.utils.network.plugin.nativeBackupUrl
 import com.cyxbs.pages.course.service.CourseIosPlatform
 import com.cyxbs.pages.discover.home.DiscoverIosPlatform
 import com.cyxbs.pages.discover.home.functions.DiscoverFunctionsIosPlatform
@@ -156,6 +157,9 @@ class IOSScene {
     }
   }
 }
+
+/** 供 Swift 和 Objective-C 发包前查询 Ktor 已启用的备用地址，返回 null 时沿用 [originalUrl]。 */
+fun iosBackupUrl(originalUrl: String): String? = nativeBackupUrl(originalUrl)
 
 fun onLogout() {
   IAccountEditService::class.impl().onLogout()

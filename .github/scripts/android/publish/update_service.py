@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""非交互地上传正式 APK，并同步掌邮服务端的版本信息。"""
+"""上传正式 APK，同步掌邮官网并生成 GitHub Release 更新附件。"""
 
 import argparse
 import hashlib
@@ -9,11 +9,31 @@ from pathlib import Path
 
 import requests
 
-from release.verify import sha256_file
+from release.verify import candidate_files, sha256_file
 from release.version import read_online_version
 
 
 BASE_URL = "https://app.redrock.team"
+
+
+def update_info(metadata: dict, notes: str, apk_url: str) -> dict:
+    """官网与 GitHub 共用同一份版本和文案，仅下载地址随发布渠道变化。"""
+    return {
+        "apk_url": apk_url,
+        "update_content": notes,
+        "version_code": metadata["versionCode"],
+        "version_name": metadata["versionName"],
+    }
+
+
+def write_release_json(apk: Path, metadata: dict, notes: str, repository: str) -> None:
+    """在 APK 旁生成固定名称的更新附件，供客户端通过 latest 查询。"""
+    # 下载地址锁定本次 tag，避免用户点击更新时 latest 已指向下一版。代理前缀由客户端按线路添加。
+    url = f"https://github.com/{repository}/releases/download/{metadata['tag']}/{apk.name}"
+    payload = update_info(metadata, notes, url)
+    apk.with_name("cyxbsAppUpdate.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 def verify_download(session: requests.Session, url: str, apk: Path) -> None:
@@ -47,9 +67,11 @@ def publish(apk: Path, metadata: dict, notes: str, token: str,
     new_code = metadata["versionCode"]
     new_name = metadata["versionName"]
     if current["version_code"] == new_code:
-        # 允许失败后的重跑，但不能拿同一 code 覆盖另一份更新内容。
-        if current["version_name"] != new_name or current["update_content"] != notes:
-            raise ValueError("线上 versionCode 已被其他版本占用")
+        # 官网没有占用状态。同一构建号可能来自上次部分成功的发布，逐项核对后才算官网已更新。
+        if current["version_name"] != new_name:
+            raise ValueError("官网与候选包的构建号相同，但版本名不同")
+        if current["update_content"] != notes:
+            raise ValueError("官网与候选包的构建号相同，但更新文案不同")
         verify_download(session, current["apk_url"], apk)
         return current["apk_url"]
     if (current["version_code"], current.get("version_name")) != checked_online:
@@ -71,12 +93,7 @@ def publish(apk: Path, metadata: dict, notes: str, token: str,
         raise ValueError("服务端没有返回有效 APK 下载地址")
     apk_url = uploaded["data"]
     verify_download(session, apk_url, apk)
-    payload = {
-        "apk_url": apk_url,
-        "update_content": notes,
-        "version_code": new_code,
-        "version_name": new_name,
-    }
+    payload = update_info(metadata, notes, apk_url)
     response = session.post(f"{BASE_URL}/cyxbsAppUpdate.json", json=payload, timeout=(30, 60))
     response.raise_for_status()
     result = response.json()
@@ -86,17 +103,21 @@ def publish(apk: Path, metadata: dict, notes: str, token: str,
 
 
 def main() -> None:
-    """从 CI 环境读取令牌，日志仅输出非敏感的下载链接。"""
+    """用同一候选包分别生成 GitHub 清单和更新官网，两次执行互不依赖。"""
     parser = argparse.ArgumentParser()
-    parser.add_argument("--apk", type=Path, required=True)
-    parser.add_argument("--metadata", type=Path, required=True)
-    parser.add_argument("--notes", type=Path, required=True)
-    parser.add_argument("--online-file", type=Path, required=True)
+    parser.add_argument("--artifacts", type=Path, required=True)
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--repository", help="仅生成 GitHub Release 更新清单")
+    target.add_argument("--online-file", type=Path, help="根据候选检查时的线上快照更新官网")
     args = parser.parse_args()
-    metadata = json.loads(args.metadata.read_text(encoding="utf-8"))
-    notes = args.notes.read_text(encoding="utf-8").strip()
-    checked_online = read_online_version(args.online_file)
-    print(publish(args.apk, metadata, notes, os.environ.get("RELEASE_TOKEN", ""), checked_online))
+    metadata = json.loads((args.artifacts / "release-metadata.json").read_text(encoding="utf-8"))
+    notes = (args.artifacts / "release-notes.txt").read_text(encoding="utf-8").strip()
+    apk, _, _ = candidate_files(args.artifacts / "SHA256SUMS", metadata["tag"])
+    if args.repository:
+        write_release_json(apk, metadata, notes, args.repository)
+    else:
+        checked_online = read_online_version(args.online_file)
+        print(publish(apk, metadata, notes, os.environ.get("RELEASE_TOKEN", ""), checked_online))
 
 
 if __name__ == "__main__":

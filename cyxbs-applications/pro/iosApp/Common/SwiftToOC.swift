@@ -11,6 +11,13 @@ import CyxbsApplicationsMultiplatform
 
 class SwiftToOC: NSObject {
 
+    /// 将旧页面保存的正式站完整 URL 交给 Ktor 解析，未切换时返回 nil。
+    @objc(backupURLForURL:)
+    class func backupURL(for url: String?) -> String? {
+        guard let url else { return nil }
+        return IOSAppKt.iosBackupUrl(originalUrl: url)
+    }
+
     // 退出登录
     @objc
     class func loginOut() {

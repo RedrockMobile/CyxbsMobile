@@ -1,5 +1,7 @@
 import com.cyxbs.components.base.crash.CrashDialog
 import com.cyxbs.components.base.crash.IOSCrashSourceLines
+import com.cyxbs.components.init.iosExceptionReporter
+import com.cyxbs.components.init.reportIOSException
 import com.cyxbs.components.utils.utils.get.getAppVersionCode
 import com.cyxbs.components.utils.utils.get.getAppVersionName
 import kotlin.experimental.ExperimentalNativeApi
@@ -22,14 +24,25 @@ private var iosCrashMonitorInstalled = false
 /**
  * 安装 Kotlin/Native 未处理异常记录入口，包括协程最终交给 Native runtime 的异常。
  *
- * [onUnhandledException] 在异常所在的线程同步收到格式化报告，原生侧在回调中保存报告。
- * 记录后继续调用旧 hook 并终止进程。
+ * [reportException] 同步接收来源、异常类型、原因与原始调用栈，覆盖致命异常和可恢复的协程异常。
+ * [onUnhandledException] 仅在进程将终止时保存本地报告；之后继续调用旧 hook 并终止进程。
  */
 @OptIn(ExperimentalNativeApi::class)
-fun installIOSCrashMonitor(onUnhandledException: (String) -> Unit) {
+fun installIOSCrashMonitor(
+  reportException: ((source: String, name: String, reason: String, stack: String) -> Unit)?,
+  onUnhandledException: (String) -> Unit,
+) {
   if (iosCrashMonitorInstalled) return
   iosCrashMonitorInstalled = true
   IOSCrashReport.prepare()
+  if (reportException != null) {
+    iosExceptionReporter = { source, error ->
+      val name = error::class.qualifiedName ?: error::class.simpleName ?: "Throwable"
+      // 首行的异常类型和原因单独传给 Bugly，其余栈帧和 cause 链保持原样。仅本地报告补充行号。
+      val stack = error.stackTraceToString().substringAfter('\n', "")
+      reportException(source, name, error.message ?: name, stack)
+    }
+  }
   var previous: ReportUnhandledExceptionHook? = null
   previous = setUnhandledExceptionHook { throwable ->
     try {
@@ -37,6 +50,7 @@ fun installIOSCrashMonitor(onUnhandledException: (String) -> Unit) {
       runCatching {
         onUnhandledException(formatIOSCrashReport("Kotlin/Native", throwable.stackTraceToString()))
       }
+      reportIOSException("Kotlin/Native", throwable)
       previous?.invoke(throwable)
     } finally {
       terminateWithUnhandledException(throwable)

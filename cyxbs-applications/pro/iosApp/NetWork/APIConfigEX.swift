@@ -16,9 +16,20 @@ extension APIConfig {
     // 用于控制对ipToHost字典的访问的信号量
     private static let ipToHostSemaphore = DispatchSemaphore(value: 1)
     
-    func api(_ api: String) -> String {
+    /// 地址与 HTTPDNS 所需的 Host 一起传递，避免构造请求期间切换地址导致两者不一致。
+    struct Endpoint {
+        let url: String
+        let hostHeader: String?
+    }
+
+    /// 按接口路径生成本次请求地址。备用站使用完整 HTTPS 地址，交给系统处理端口和证书。
+    func api(_ api: String) -> Endpoint {
         // 直接使用测试后端的地址，保留原 API 路径和参数。
-        if let mockTestBaseURL { return mockTestBaseURL + api }
+        if let mockTestBaseURL { return Endpoint(url: mockTestBaseURL + api, hostHeader: nil) }
+        let url = environment.url + api
+        if let backup = SwiftToOC.backupURL(for: url) {
+            return Endpoint(url: backup, hostHeader: nil)
+        }
 
         // IP 直连
         let host = environment.host
@@ -30,11 +41,10 @@ extension APIConfig {
                 // 在完成对ipToHost字典的访问后释放信号量
                 APIConfig.ipToHostSemaphore.signal()
             }
-            return "https://" + ip + api
+            return Endpoint(url: "https://" + ip + api, hostHeader: host)
         }
         
         // 原URL请求
-        let url = environment.url + api
-        return url
+        return Endpoint(url: url, hostHeader: nil)
     }
 }

@@ -7,10 +7,12 @@ import com.cyxbs.components.account.api.AccountToken
 import com.cyxbs.components.account.api.TokenState
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.cyxbs.components.utils.network.ApiStatus
+import com.cyxbs.components.utils.network.END_POINT_REDROCK_PROD
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.HttpClientEngineBase
 import io.ktor.client.engine.HttpClientEngineConfig
+import io.ktor.client.plugins.HttpTimeoutCapability
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.api.Send
 import io.ktor.client.plugins.api.createClientPlugin
@@ -19,10 +21,16 @@ import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.client.request.get
 import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.delete
+import io.ktor.client.request.post
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
+import io.ktor.http.encodedPath
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.util.date.GMTDate
@@ -34,6 +42,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.Json
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
@@ -338,6 +347,64 @@ class TokenPluginTest {
     } finally { client.close() }
   }
 
+  /** 登录时主站连接超时，登录后的设备上报、课表和日程读写都应复用备用地址并携带当前账户凭据。 */
+  @Test
+  fun loginFailoverCarriesOverToCourseAndSchedule() = runSuspendTest {
+    val primary = END_POINT_REDROCK_PROD
+    val backup = "https://backup.test:8443/api"
+    val scope = CoroutineScope(Dispatchers.Unconfined)
+    var lookups = 0
+    val state = BackupState(scope) { lookups++; backup }
+    val plugin = createBackupPlugin(state) { primary }
+    val service = RecordingTokenService()
+    val sends = mutableListOf<String>()
+    val login = HttpClient(RecordingHttpClientEngine { request ->
+      assertNull(request.headers[HttpHeaders.Authorization])
+      sends += "POST ${request.url}"
+      if (request.url.host != "backup.test") throw ConnectTimeoutException("主站未连接")
+      jsonResponse("{}")
+    }) { install(plugin) }
+    val client = HttpClient(RecordingHttpClientEngine { request ->
+      assertEquals("Bearer current-token", request.headers[HttpHeaders.Authorization])
+      sends += "${request.method.value} ${request.url}"
+      jsonResponse("{}")
+    }) {
+      install(createTokenPlugin { service.session })
+      install(plugin)
+    }
+    try {
+      // 原生只能在 Ktor 验证成功后使用备用地址，不能改写其他服务或重新编码请求参数。
+      val nativePath = "/magipoke/Person/Search?id=a%2Fb&name=foo+bar"
+      assertNull(state.nativeBackupUrl(primary + nativePath))
+      login.post("$primary/magipoke/token")
+      assertEquals(backup + nativePath, state.nativeBackupUrl(primary + nativePath))
+      assertNull(state.nativeBackupUrl("$primary.other.test$nativePath"))
+      assertNull(state.nativeBackupUrl("$primary:8443$nativePath"))
+      assertNull(state.nativeBackupUrl(backup + nativePath))
+      client.post("$primary/magipoke/token/record")
+      client.post("$primary/magipoke-jwzx/kebiao")
+      val schedule = "/magipoke-todo/schedule"
+      client.post("$primary$schedule/sync") { requireAccountSession(service.session) }
+      client.post("$primary$schedule") { requireAccountSession(service.session) }
+      client.put("$primary$schedule") { requireAccountSession(service.session) }
+      client.delete("$primary$schedule") {
+        requireAccountSession(service.session)
+        setBody("{}")
+      }
+      assertEquals(1, lookups)
+      assertEquals(listOf(
+        "POST $primary/magipoke/token", "POST $backup/magipoke/token",
+        "POST $backup/magipoke/token/record", "POST $backup/magipoke-jwzx/kebiao",
+        "POST $backup$schedule/sync", "POST $backup$schedule",
+        "PUT $backup$schedule", "DELETE $backup$schedule",
+      ), sends)
+    } finally {
+      login.close()
+      client.close()
+      scope.cancel()
+    }
+  }
+
   /** 首次容灾及已缓存的容灾都允许备用域内跳转刷新 token，之后跳到外域仍剥离认证。 */
   @Test
   fun backupRedirectKeepsAuthenticationOnlyWithinBackupOrigin() = runSuspendTest {
@@ -374,7 +441,7 @@ class TokenPluginTest {
             if (!cachedBackup) {
               try { return@on proceed(request) } catch (_: ConnectTimeoutException) { }
             }
-            request.switchToBackupHost("backup.test")
+            request.switchServiceAddress(Url("https://backup.test"), request.url.encodedPath)
             proceed(request)
           }
         })
@@ -466,9 +533,9 @@ private fun createTestClient(
   install(createTokenPlugin { tokenService.session })
 }
 
-/** 构造可被 ContentNegotiation 转换的 JSON 响应。 */
-private suspend fun jsonResponse(body: String): HttpResponseData = HttpResponseData(
-  statusCode = HttpStatusCode.OK,
+/** 构造可被 ContentNegotiation 转换的 JSON 响应，允许模拟服务端错误状态。 */
+internal suspend fun jsonResponse(body: String, status: HttpStatusCode = HttpStatusCode.OK): HttpResponseData = HttpResponseData(
+  statusCode = status,
   requestTime = GMTDate(),
   headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
   version = HttpProtocolVersion.HTTP_1_1,
@@ -482,9 +549,12 @@ private suspend fun jsonResponse(body: String): HttpResponseData = HttpResponseD
  *
  * [handler] 在真实 HttpClient engine 边界接收最终 [HttpRequestData]，因此可核验 wire header 与引擎调用次数。
  */
-private class RecordingHttpClientEngine(
+internal class RecordingHttpClientEngine(
   private val handler: suspend (HttpRequestData) -> HttpResponseData,
 ) : HttpClientEngineBase("TokenPluginTest") {
+  // 与正式引擎一致，接收业务请求的超时配置；测试通过 handler 模拟超时，无需实际等待。
+  override val supportedCapabilities = setOf(HttpTimeoutCapability)
+
   override val config = HttpClientEngineConfig().apply {
     dispatcher = Dispatchers.Unconfined
   }

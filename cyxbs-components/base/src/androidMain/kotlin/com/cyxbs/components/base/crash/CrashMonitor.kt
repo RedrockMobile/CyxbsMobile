@@ -35,7 +35,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 @ImplProvider // 提供给其他模块使用，比如 ApiGenerator 中的 OkHttp Dispatcher
 object CrashMonitor : UncaughtExceptionHandler {
 
-  // 提供给 application 模块向外暴露异常用于上报
+  // 主线程在隐私授权后安装上报回调，已启动的后台线程也需要读到最新值。
+  @Volatile
   var crashReport: ((Throwable) -> Unit)? = null
 
   private var lastThrowableTime = 0L
@@ -158,14 +159,13 @@ object CrashMonitor : UncaughtExceptionHandler {
   override fun uncaughtException(t: Thread, e: Throwable) {
     // 异常可能被当前处理器接住，系统的 crash 缓冲区不一定有记录。
     Log.e("crash", "线程 ${t.name} 未处理异常", e)
+    // 默认异常处理器也会收到后台线程异常。所有线程都上报，只有主线程需要恢复消息循环。
+    reportCrash(e)
     if (t === mainThread) {
       if (isDebug()) {
         toastLong("触发异常，日志筛选 tag:crash 查看")
       }
-      reportCrash(e)
       handleMainThread(e) // 内部可能会 tryLoop，需要保证在最后一步
-    } else {
-      // 其他线程不处理
     }
   }
 

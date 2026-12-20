@@ -1,4 +1,6 @@
-# Xcode Cloud 发布
+# Xcode Cloud 真机归档
+
+[GitHub Actions](../../../.github/CI.md) 执行模拟器测试。仅当本仓库 PR 在合入前勾选了外测、通过检查并合入 `develop` 后，GitHub 才为日常包调用 Cloud 归档、签名和上传，按 Cloud 运行 ID 核对 Build 并保留记录。外测任务只分发最新提交的包，失败时可单独重跑。
 
 ## 构建入口
 
@@ -35,15 +37,17 @@ CocoaPods 公共 Specs 使用 CDN，避免在每次全新 Cloud 环境克隆整�
 
 Xcode Cloud 的工作流保存在 Apple 服务端；仓库里的 shell 脚本不会自动创建、启用工作流，也不会自动上传构建。
 
-## 发版候选工作流
+## 由 GitHub 启动的统一工作流
 
-按 [iOS 发布配置](../../../.github/RELEASE.md#ios-发布配置) 配置由 GitHub 触发的独立 Cloud workflow。它使用现有 App 所属团队自动签名，归档选择 **TestFlight and App Store**。GitHub 先在所选平台完成测试，再启动 Cloud 归档并把生成的 Build 分发到内部测试组。
+日常外测和正式发版共用 `GitHub Actions - iOS Distribution` 工作流。日常包从 `develop` 归档，拒审修复包从包含补发 PR 号、版本号和 Gradle 构建号的标签归档，例如 `ios-fix-pr-43-7.0.0-94`。只添加一个 iOS **Archive** 动作，使用正式 Scheme 的 Release 配置。将「分发准备」设为 **App Store Connect**（`APP_STORE_ELIGIBLE`），把工作流 ID 填入 [GitHub 发布环境](../../../.github/CI.md#ios-发布配置) `github-ios-distribution` 的 `CYXBS_XCODE_CLOUD_WORKFLOW_ID`。
 
-Xcode Cloud 管理递增构建号。在产品 Settings 设置 **Next Build Number** 大于 App Store Connect 已使用的构建号，App 与 Widget 保持同一版本号。`MARKETING_VERSION` 由源码维护，新版本同时更新两个 target。
+所有归档都具备商店提审资格。正式发版复用同一提交、同一版本的日常包。没有可复用包时，按固定标签（如 `ios-release-pr-42-7.1.0-95`）归档，直接提交商店审核，联调 PR 只跑模拟器测试。拒审期间暂停日常归档和外测，[修复 PR](../../../.github/RELEASE_TROUBLESHOOTING.md#ios-拒审后补发) 合入后再触发 Cloud，核对修复提交后重新送审。
 
-不要将 `OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED` 设为 `YES`，否则会跳过 Kotlin 编译。此项目不需要在仓库中保存 `.p12`、描述文件或 App Store Connect API 私钥；使用 Cloud 自动签名。
-
-分发和提审步骤见[发版指南](../../../.github/RELEASE.md#ios-归档与-testflight-分发)。请保留该次构建的 archive 和 dSYM，供崩溃符号化和追踪版本使用。
+- 关闭分支推送、PR 和定时自动触发，检查已有工作流是否也会构建同一提交。不要添加自动分发到测试组的 Post-action，GitHub 会先核对 Build。
+- App 和 Widget 均启用自动签名，使用上面的 Team ID 和 App Group。将产品 Settings 的 **Next Build Number** 设置为高于已有构建号的值，后续由 Cloud 递增。
+- Xcode 构建时从当前提交的 [gradle.properties](../../../gradle.properties) 读取 `cyxbs.versionName`，将去掉后缀的版本号写入 App 和 Widget 的构建目录。正式重打或补发时，`ci_post_clone.sh` 从 `CI_GIT_REF` 读取标签中的版本和项目构建号，仅修改本次 Cloud 临时检出。
+- 不要设置 `OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED=YES`，否则会跳过 Kotlin 编译。请保留发布归档及 dSYM，供崩溃符号化使用。
+- GitHub 在每次新归档后按 Cloud 归档动作 ID 下载产物，向 Bugly 上传主应用 dSYM。App Key 只放在 [GitHub 发布环境](../../../.github/CI.md#ios-发布配置)，无需写入 Xcode Cloud 或客户端。
 
 ## 本地验证
 
@@ -55,7 +59,7 @@ Manual Start 的 Any Branches 仍允许手动误选 `master`。
 重新开始构建时明确选择含正式工程和 `ci_scripts` 的分支，不要对旧 `master`
 构建点击 Rebuild（它会继续使用错误的源码）。首次配置脚本也必须先提交并推送。
 
-在 Apple 后台检查候选工作流的 Manual Start 分支范围，确保能从 `develop` 和 `release-test` 启动。
+在 Apple 后台检查工作流的 Manual Start 分支范围，确保可从 `develop` 和修复标签启动。
 
 ### 验证编译与归档
 

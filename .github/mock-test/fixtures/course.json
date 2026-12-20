@@ -1,6 +1,9 @@
 {
   "studentNumber": "2099210001",
   "responses": {
+    "GET /magipoke/ping": {
+      "body": {"status": 10000, "info": "success"}
+    },
     "POST /magipoke/token": {
       "requestContains": [
         "2099210001",
@@ -382,6 +385,78 @@
             "week_begin": 11,
             "week_end": 13,
             "weekModel": "single"
+          },
+          {
+            "course": "样例课程 10",
+            "course_num": "MOCK010",
+            "classroom": "教学楼 110",
+            "teacher": "测试教师 30",
+            "type": "必修",
+            "week": [6],
+            "hash_day": 1,
+            "begin_lesson": 1,
+            "period": 2,
+            "rawWeek": "6周",
+            "day": "星期二",
+            "hash_lesson": 0,
+            "lesson": "一二节",
+            "week_begin": 6,
+            "week_end": 6,
+            "weekModel": "all"
+          },
+          {
+            "course": "样例课程 11",
+            "course_num": "MOCK011",
+            "classroom": "教学楼 111",
+            "teacher": "测试教师 31",
+            "type": "必修",
+            "week": [6],
+            "hash_day": 1,
+            "begin_lesson": 1,
+            "period": 2,
+            "rawWeek": "6周",
+            "day": "星期二",
+            "hash_lesson": 0,
+            "lesson": "一二节",
+            "week_begin": 6,
+            "week_end": 6,
+            "weekModel": "all"
+          },
+          {
+            "course": "样例课程 12",
+            "course_num": "MOCK012",
+            "classroom": "教学楼 112",
+            "teacher": "测试教师 32",
+            "type": "必修",
+            "week": [6],
+            "hash_day": 1,
+            "begin_lesson": 5,
+            "period": 2,
+            "rawWeek": "6周",
+            "day": "星期二",
+            "hash_lesson": 2,
+            "lesson": "五六节",
+            "week_begin": 6,
+            "week_end": 6,
+            "weekModel": "all"
+          },
+          {
+            "course": "样例课程 13",
+            "course_num": "MOCK013",
+            "classroom": "教学楼 113",
+            "teacher": "测试教师 33",
+            "type": "必修",
+            "week": [6],
+            "hash_day": 1,
+            "begin_lesson": 6,
+            "period": 2,
+            "rawWeek": "6周",
+            "day": "星期二",
+            "hash_lesson": 2,
+            "lesson": "六七节",
+            "week_begin": 6,
+            "week_end": 6,
+            "weekModel": "all"
           }
         ],
         "nowWeek": 6,

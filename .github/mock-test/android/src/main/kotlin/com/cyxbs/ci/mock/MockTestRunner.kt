@@ -4,13 +4,15 @@ import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.AndroidJUnitRunner
 
-/** 为被测 App 配置临时 HTTP 后端，普通 App 启动不会进入此 Runner。 */
+/** 只有更新检查使用线上服务，其余用例必须在 App 初始化前注入临时后端。 */
 class MockTestRunner : AndroidJUnitRunner() {
-  /** 在 [app] 初始化前设置临时后端地址，UI 用例通过已重置的模拟器完成首次登录。 */
+  /** 只允许单独选中 update 时省略 Mock 地址，避免配置缺失时把测试账号发到线上。 */
   override fun callApplicationOnCreate(app: Application) {
     val arguments = InstrumentationRegistry.getArguments()
-    val baseUrl = requireNotNull(arguments.getString("mockTestBaseUrl")) { "请通过 .github/mock-test/run.py 启动临时后端" }
-    System.setProperty("CYXBS_MOCK_TEST_BASE_URL", baseUrl)
+    if (arguments.getString("class") != "${AppFlowTest::class.java.name}#update") {
+      val baseUrl = requireNotNull(arguments.getString("mockTestBaseUrl")) { "请通过 .github/mock-test/run.py 启动临时后端" }
+      System.setProperty("CYXBS_MOCK_TEST_BASE_URL", baseUrl)
+    }
     super.callApplicationOnCreate(app)
   }
 }

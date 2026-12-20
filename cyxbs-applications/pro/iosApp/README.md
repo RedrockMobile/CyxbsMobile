@@ -20,9 +20,9 @@
 
 ## 环境配置 & pod install 说明
 
-### Xcode Cloud / TestFlight / App Store
+### GitHub Actions / TestFlight / App Store
 
-云端构建脚本、首次连接步骤及发布工作流见 [Xcode Cloud 发布配置](XCODE_CLOUD.md)。
+[GitHub Actions](../../../.github/CI.md#ios-发布配置) 负责模拟器测试、申请 TestFlight 外部测试和提审。[Xcode Cloud](XCODE_CLOUD.md) 负责真机归档、签名和上传。
 
 ### 模拟器开发（默认）
 
