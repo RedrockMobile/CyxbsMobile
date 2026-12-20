@@ -17,12 +17,12 @@
     [self button:[title stringByAppendingString:@"，Original"]];
 }
 
-/// 等编辑面板随键盘移动完毕，连续两次读到相同位置且可点击后才允许输入。
-- (BOOL)waitForField:(XCUIElement *)field timeout:(NSTimeInterval)timeout {
+/// 在指定秒数内连续两次读到相同位置且可点击，才允许操作转场中的控件。
+- (BOOL)waitForStableElement:(XCUIElement *)element timeout:(NSTimeInterval)timeout {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
     CGRect previous = CGRectNull;
     do {
-        CGRect frame = field.exists && field.hittable ? field.frame : CGRectNull;
+        CGRect frame = element.exists && element.hittable ? element.frame : CGRectNull;
         if (!CGRectIsEmpty(frame) && CGRectEqualToRect(frame, previous)) return YES;
         previous = frame;
         [NSThread sleepForTimeInterval:0.2];
@@ -33,12 +33,12 @@
 /// 点击标题或备注输入框，替换整段内容，并在保存前确认界面接收了输入。
 - (void)replaceField:(NSUInteger)index value:(NSString *)value {
     XCUIElement *field = [self.app.textViews elementBoundByIndex:index];
-    if (![self waitForField:field timeout:3]) {
+    if (![self waitForStableElement:field timeout:3]) {
         // 标题的输入法动作是“下一项”。让面板先把备注移到键盘上方，避免误滑下层课表。
         if (index == 1 && self.app.keyboards.firstMatch.exists) {
             [[self.app.textViews elementBoundByIndex:0] typeText:@"\n"];
         }
-        XCTAssertTrue([self waitForField:field timeout:7], @"%@输入框未停稳或不可点击：%@",
+        XCTAssertTrue([self waitForStableElement:field timeout:7], @"%@输入框未停稳或不可点击：%@",
                       index == 0 ? @"标题" : @"备注", field);
     }
     NSString *old = field.value;
@@ -135,7 +135,10 @@
 
 /// 清单退出动画中首页已可见，但上滑会落到清单上。先等旧页面退出再切换场景。
 - (void)closeList {
-    [[self button:@"返回"] tap];
+    // 后端已收到删除请求时，详情层可能仍在退出。等清单返回键可点击后只点一次。
+    XCUIElement *back = [self button:@"返回"];
+    XCTAssertTrue([self waitForStableElement:back timeout:10], @"清单返回按钮未停稳或不可点击");
+    [[back coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.5)] tap];
     [self gone:self.app.buttons[@"新建事项"]];
 }
 

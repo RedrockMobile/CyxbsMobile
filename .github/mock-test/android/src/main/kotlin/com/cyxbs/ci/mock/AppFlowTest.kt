@@ -83,9 +83,10 @@ class AppFlowTest {
     // 等「我的」页的设置行实际进入窗口，避免在转场中误点发现页的邮子清单。
     val settings = waitForTag("mine_settings")
     device.click(settings.centerX(), settings.centerY())
-    find(By.text("退出登录")).click()
+    // 设置页转场期间文字可能已经出现，等实际可点的按钮位置停稳再触发网络检查。
+    settledObject(By.clickable(true).hasDescendant(By.text("退出登录"))).click()
     find(By.text("是否退出登录？"))
-    find(By.text("确定")).click()
+    settledObject(By.text("确定")).click()
     login()
   }
 
