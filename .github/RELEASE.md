@@ -37,6 +37,20 @@ flowchart TD
 
 **按图中提示跳转**　[PR 检查失败](RELEASE_TROUBLESHOOTING.md#pr-检查失败) · [发布任务失败](RELEASE_TROUBLESHOOTING.md#发布任务失败) · [iOS 拒审后补发](RELEASE_TROUBLESHOOTING.md#ios-拒审后补发) · [同步到 develop 失败](RELEASE_TROUBLESHOOTING.md#同步到-develop-失败)
 
+## 只同步代码，不发版
+
+[创建同步 PR](https://github.com/RedrockMobile/CyxbsMobile/compare/release...develop?quick_pull=1&title=sync-release) 时标题固定为 `sync-release`，正文不用填发版文案。适用于首次部署或更新签名工作流。
+
+```mermaid
+flowchart LR
+    PR["develop → release<br/>sync-release"] --> CHECK["检查来源和审批"]
+    CHECK --> MERGE["Create a merge commit"]
+    MERGE --> SYNC["将合并记录同步回 develop"]
+    SYNC --> NEXT["等下一次正常开发提交后<br/>再开版本号 PR"]
+```
+
+本次跳过双端打包和测试，不签名、不提审、不创建 GitHub Release，也不预增版本。同步失败请看[同步到 develop 失败](RELEASE_TROUBLESHOOTING.md#同步到-develop-失败)。
+
 ## 填写发版 PR
 
 | 发布范围 | 标题示例 | [PR 模板](PULL_REQUEST_TEMPLATE/release.md)怎么填 |

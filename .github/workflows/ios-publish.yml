@@ -19,6 +19,7 @@ jobs:
     name: iOS / Pin Release Source
     if: >-
       ${{ github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.title != 'sync-release' &&
           ((github.event.pull_request.head.ref == 'develop' && !endsWith(github.event.pull_request.title, '-android')) ||
            (startsWith(github.event.pull_request.head.ref, 'ios-fix/') && endsWith(github.event.pull_request.title, '-ios'))) }}
     runs-on: ubuntu-latest
@@ -56,49 +57,21 @@ jobs:
               core.setOutput('archive', { sha: fix.sha, tag: fix.tag, version: fix.version, fix });
             }
 
-  # iOS 单端发版也要同步合并历史。双端发版由 Android 同步，避免与版本回写竞争。
+  # iOS 单端发版同步合并记录。双端发版由 Android 版本回写任务统一处理。
   sync_release:
-    name: iOS / Sync Release to Develop
+    name: iOS
     needs: pin_source
     if: >-
       ${{ !cancelled() && github.event.pull_request.merged &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           endsWith(github.event.pull_request.title, '-ios') &&
           (github.event.pull_request.head.ref == 'develop' || needs.pin_source.result == 'success') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
-          persist-credentials: false
-          sparse-checkout: .github/scripts/ios
-      - name: 复用已有 develop 写入权限的发布 App
-        id: app
-        uses: actions/create-github-app-token@v3
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          permission-contents: write
-      - name: 将 release 的合并提交同步到 develop
-        id: sync
-        uses: actions/github-script@v9
-        with:
-          github-token: ${{ steps.app.outputs.token }}
-          script: |
-            const { syncRelease } = require('./.github/scripts/ios/fix.cjs');
-            return await syncRelease({ github, context, core });
-      - name: 提醒修复 PR 作者和合并人处理冲突
-        if: steps.sync.outputs.result == 'false'
-        uses: actions/github-script@v9
-        with:
-          script: |
-            const { notifySyncConflict } = require('./.github/scripts/ios/fix.cjs');
-            await notifySyncConflict({ github, context });
-            core.setFailed('合并冲突，请按修复 PR 的评论手动同步到 develop。');
+    uses: ./.github/workflows/release-sync.yml
+    with:
+      ios: true
 
   archive:
     name: iOS / Archive for App Store

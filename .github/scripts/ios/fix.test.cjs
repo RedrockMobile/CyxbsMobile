@@ -153,9 +153,9 @@ test('同步冲突从 release 合并提交单独建分支，只提醒两人一�
   await assert.rejects(syncRelease(client), /无权限/);
 });
 
-test('常规 iOS 单端发版仅同步内容相同的合并提交，避免回写额外变更', async () => {
+test('只同步和 iOS 单端发版均只回写内容相同的合并提交', async () => {
   const context = { repo: { owner: 'owner', repo: 'project' }, payload: { pull_request: {
-    number: 42, head: { ref: 'develop', sha: 'daily' }, merge_commit_sha: 'release-merge',
+    number: 42, title: 'sync-release', head: { ref: 'develop', sha: 'daily' }, merge_commit_sha: 'release-merge',
   } } };
   const targets = [];
   let tree = 'tested';
@@ -164,10 +164,18 @@ test('常规 iOS 单端发版仅同步内容相同的合并提交，避免回写
       parents: [{ sha: 'previous' }, { sha: 'daily' }],
       commit: { tree: { sha: ref === 'daily' ? 'tested' : tree } },
     } }),
-    merge: async ({ head, base }) => targets.push({ head, base }),
+    merge: async ({ head, base, commit_message }) => targets.push({ head, base, commit_message }),
   } } };
-  assert.equal(await syncRelease({ github, context }), true);
-  tree = 'different';
-  await assert.rejects(syncRelease({ github, context }), /不一致/);
-  assert.deepEqual(targets, [{ head: 'release-merge', base: 'develop' }]);
+  for (const title of ['sync-release', 'v7.0.0-94-ios']) {
+    context.payload.pull_request.title = title;
+    tree = 'tested';
+    assert.equal(await syncRelease({ github, context }), true);
+    const target = targets.pop();
+    assert.equal(target.head, 'release-merge');
+    assert.equal(target.base, 'develop');
+    assert.match(target.commit_message, title === 'sync-release' ? /只同步代码/ : /iOS 发版/);
+    tree = 'different';
+    await assert.rejects(syncRelease({ github, context }), /不一致/);
+    assert.equal(targets.length, 0);
+  }
 });

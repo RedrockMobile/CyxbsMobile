@@ -1,0 +1,62 @@
+name: Sync Release to Develop
+
+on:
+  # 只同步 PR 合入时自动执行；iOS 单端发版由已核验来源的发布工作流调用。
+  pull_request:
+    branches: [release]
+    types: [closed]
+  workflow_call:
+    inputs:
+      ios:
+        description: iOS 发布流程已经检查来源，允许同步单端发版或修复 PR
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  sync:
+    name: Sync Release to Develop
+    if: >-
+      ${{ github.event.pull_request.merged && github.ref == 'refs/heads/release' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          ((github.event.pull_request.head.ref == 'develop' && github.event.pull_request.title == 'sync-release') ||
+           (inputs.ios && endsWith(github.event.pull_request.title, '-ios'))) }}
+    # 只同步合并历史，不向 PR 下发发布凭据。
+    environment: github-release-app
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 复用已有 develop 写入权限的发布 App
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_ENV_PRIVATE_KEY }}
+          permission-contents: write
+      - name: 将 release 的合并提交同步到 develop
+        id: sync
+        uses: actions/github-script@v9
+        with:
+          github-token: ${{ steps.app.outputs.token }}
+          script: |
+            const { syncRelease } = require('./.github/scripts/ios/fix.cjs');
+            return await syncRelease({ github, context, core });
+      - name: 提醒修复 PR 作者和合并人处理冲突
+        if: steps.sync.outputs.result == 'false'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { notifySyncConflict } = require('./.github/scripts/ios/fix.cjs');
+            await notifySyncConflict({ github, context });
+            core.setFailed('合并冲突，请按修复 PR 的评论手动同步到 develop。');

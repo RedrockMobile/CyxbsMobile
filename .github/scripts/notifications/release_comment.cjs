@@ -16,6 +16,13 @@ module.exports = async function postReleaseSummary({ github, context, core }) {
     core.info('PR 已关闭或内容已变化，跳过旧运行的发版确认。');
     return;
   }
+  // 改为同步模式时覆盖原有发版评论，避免残留安装包链接造成误发。
+  if (process.env.SYNC_ONLY === 'true') {
+    const body = [marker, '## 仅同步代码 · sync-release', '',
+      '审批通过并合入后，仅同步 develop 与 release 的提交记录。',
+      '本次不打包、不发版、不提审，也不修改版本号。'].join('\n');
+    return updateComment({ github, context }, marker, body);
+  }
   const plan = JSON.parse(process.env.RELEASE_PLAN || 'null');
   const runUrl = `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${context.runId}`;
   const checks = [];

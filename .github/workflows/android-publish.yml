@@ -42,7 +42,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > "$RUNNER_TEMP/pulls.json"
-          python - <<'PY'
+          python3 - <<'PY'
           import json
           import os
           from pathlib import Path
@@ -57,6 +57,10 @@ jobs:
           if len(matches) != 1:
               raise SystemExit('release push 必须对应唯一的发版合并 PR')
           pr = matches[0]
+          # 仅同步代码时不读取发版文案、不写版本、不发布任何产物。
+          if pr['head']['ref'] == 'develop' and pr['title'] == 'sync-release':
+              print('只同步 develop 到 release，跳过 Android 发布。')
+              raise SystemExit(0)
           plan = parse_release_pr(pr['title'], pr.get('body'))
           if pr['head']['ref'] != 'develop' and plan['android'] is not None:
               raise SystemExit('iOS 补发分支禁止发布 Android')
@@ -73,6 +77,8 @@ jobs:
     name: Android / Publish Release
     needs: select_release
     if: needs.select_release.outputs.android == 'true'
+    # 仅在 release 合入后使用发布凭据，不能给候选 PR 使用。
+    environment: github-release-app
     runs-on: ubuntu-latest
     timeout-minutes: 360
     outputs:
@@ -177,13 +183,15 @@ jobs:
         run: |
           python .github/scripts/release/verify.py merge \
             --pr "$RUNNER_TEMP/pr.json" --artifacts release-artifacts
+      - name: 确认发布的是线上证书签名的 APK
+        run: python3 .github/scripts/android/signing/apk.py --verify release-artifacts/*.Apk
       # 仅在 PR 经审批合并且候选产物已核对后，把构建时注入的内容写入 release。
       - name: Create GitHub App token for release commit
         id: commit_app_token
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          private-key: ${{ secrets.RELEASE_APP_ENV_PRIVATE_KEY }}
           permission-contents: write
       - name: Commit tested version metadata on release
         env:
@@ -243,7 +251,7 @@ jobs:
         # 官网失败不阻断 GitHub 发版，任务末尾再报告错误，保留原运行的重试入口。
         continue-on-error: true
         env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          RELEASE_TOKEN: ${{ secrets.ANDROID_RELEASE_TOKEN }}
         run: |
           python .github/scripts/android/publish/update_service.py \
             --artifacts release-artifacts --online-file release-artifacts/online-release.json
@@ -253,7 +261,7 @@ jobs:
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          private-key: ${{ secrets.RELEASE_APP_ENV_PRIVATE_KEY }}
           permission-contents: write
       - name: Publish GitHub Release from tested artifact
         id: github_release
@@ -393,7 +401,7 @@ jobs:
         timeout-minutes: 20
         env:
           BUGLY_APP_ID: ${{ secrets.BUGLY_APP_ID }}
-          BUGLY_APP_KEY: ${{ secrets.BUGLY_APP_KEY }}
+          BUGLY_APP_KEY: ${{ secrets.ANDROID_BUGLY_APP_KEY }}
         run: |
           python .github/scripts/android/publish/bugly_mapping.py \
             --artifacts release-artifacts --head "$(cat "$RUNNER_TEMP/head.sha")"
@@ -401,7 +409,7 @@ jobs:
         if: ${{ !cancelled() && (steps.bugly_java.outcome == 'failure' || steps.bugly_mapping.outcome == 'failure') }}
         continue-on-error: true
         run: |
-          echo '::warning::Bugly mapping 补传失败，GitHub Release 和 develop 同步已完成；请检查 BUGLY_APP_KEY、工具下载或上传日志，后续补传即可。'
+          echo '::warning::Bugly mapping 补传失败，GitHub Release 和 develop 同步已完成；请检查 ANDROID_BUGLY_APP_KEY、工具下载或上传日志，后续补传即可。'
           printf '\n### Bugly mapping\n\n⚠️ 补传失败，发版已完成；请检查密钥、下载及上传日志后补传。\n' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Report Android website failure

@@ -15,7 +15,7 @@ runs:
         # 日常 PR 复用构建结果，跳过包含测试签名配置的 Groovy 脚本缓存。
         cache-read-only: false
         gradle-home-cache-excludes: caches/*/groovy-dsl
-        # 正式签名构建关闭自动缓存，下方只保存下载的依赖和 Gradle 发行包。
+        # 发版候选构建会注入客户端 SDK 配置，只缓存下载的依赖和 Gradle 发行包。
         cache-disabled: ${{ github.base_ref == 'release' }}
     - name: 复用 Android 发版依赖和 Gradle 发行包
       if: github.base_ref == 'release'

@@ -103,7 +103,7 @@ jobs:
       - uses: ./.github/actions/setup-android
       - name: 构建测试签名的 pro ARM64 Release 和独立测试 APK
         run: |
-          python .github/scripts/android/signing.py test
+          python .github/scripts/android/signing/prepare.py test
           bash .github/scripts/android/build_test_apks.sh
       - name: 统计自动化测试使用的 pro 安装包大小
         id: size

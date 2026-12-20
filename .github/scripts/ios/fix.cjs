@@ -122,22 +122,23 @@ async function pinFix(client, cwd = process.cwd()) {
 async function syncRelease({ github, context, core }) {
   const { number, head, merge_commit_sha: merge } = context.payload.pull_request;
   const isFix = head.ref !== 'develop';
-  // 普通 iOS 单端发版只补齐合并历史，不允许顺带写入版本号或其他未测试的内容。
+  const syncOnly = context.payload.pull_request.title === 'sync-release';
+  // develop 合入只补齐合并历史，不允许顺带写入版本号或其他未审查的内容。
   if (!isFix) {
     const { data } = await github.rest.repos.getCommit({ ...context.repo, ref: merge });
     const { data: source } = await github.rest.repos.getCommit({ ...context.repo, ref: head.sha });
     if (data.parents[1]?.sha !== head.sha || data.commit.tree.sha !== source.commit.tree.sha) {
-      throw new Error('iOS 发版合入内容与 develop 不一致，停止同步。');
+      throw new Error('release 合入内容与 develop 不一致，停止同步。');
     }
   }
   try {
     await github.rest.repos.merge({
       ...context.repo, base: 'develop', head: merge,
       commit_message: [
-        `:twisted_rightwards_arrows: 同步 iOS 发版 #${number} 到 develop`, '',
+        `:twisted_rightwards_arrows: 同步 ${syncOnly ? 'release' : 'iOS 发版'} #${number} 到 develop`, '',
         `- 同步 release 合并提交 ${merge}，满足下一次发版的分支检查。`,
         '- 保留 develop 的开发版本配置，不重复预增构建号。',
-        '- 发版 PR 已通过模拟器检查，归档与提审独立执行。',
+        syncOnly ? '- 本次只同步代码，不触发移动端发版或提审。' : '- 发版 PR 已通过模拟器检查，归档与提审独立执行。',
       ].join('\n'),
     });
     return true;

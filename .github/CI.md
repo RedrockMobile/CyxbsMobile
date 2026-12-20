@@ -7,7 +7,8 @@
 ```mermaid
 flowchart LR
     PR["发起或更新 PR"] -->|目标为 develop 或 alpha/*| DAILY["生成下载包<br/>并行测试 Android 和 iOS"]
-    PR -->|目标为 release| RC["按标题选择平台<br/>生成候选包并测试"]
+    PR -->|develop → release 且标题为 sync-release| SYNC["审批后只同步合并记录"]
+    PR -->|目标为 release 且标题含版本号| RC["按标题选择平台<br/>生成候选包并测试"]
     DAILY -->|PR 已勾选外测并合入 develop 后| DT["Xcode Cloud 构建并上传外测包"]
     RC -->|develop 含 iOS| TF["检查能否复用 TestFlight 包"]
     PUSH["推送到 develop"] --> WEB["部署 GitHub Pages"]
@@ -24,6 +25,8 @@ flowchart LR
 | [android-test.yml](workflows/android-test.yml) | 由日常或发版工作流调用 | 在 Android 模拟器上检查线上更新并执行 UI 测试 |
 | [ios-test.yml](workflows/ios-test.yml) | 由日常或发版工作流调用 | 在 iPhone 模拟器上执行 UI 测试 |
 | [release-candidate.yml](workflows/release-candidate.yml) | 向 `release` 发起 PR、追加提交、重新打开、编辑 PR 或将草稿标为就绪 | 校验文案，按需生成 Android 包、核对 iOS 日常包 |
+| [android-sign.yml](workflows/android-sign.yml) | 候选工作流请求 `release` 分支签名 | 校验成员、提交和附件，在独立机器为双包签名 |
+| [release-sync.yml](workflows/release-sync.yml) | `sync-release` 合入，或 iOS 单端发布工作流调用 | 将合并提交同步回 `develop`，不改版本 |
 | [android-publish.yml](workflows/android-publish.yml) | 推送到 `release` | 核对合入的 PR，选中 Android 才发布 |
 | [ios-publish.yml](workflows/ios-publish.yml) | 关闭目标为 `release` 的 PR | 复用匹配的日常包，或按标题重新归档并提审。拒审补发与同步到 `develop` 并行 |
 | [ios-fix-branch.yml](workflows/ios-fix-branch.yml) | 在原 PR 勾选创建修复分支 | 验证操作者写权限和拒审记录，从原归档 SHA 创建修复分支，如 `ios-fix/pr42_7.0.0_94` |
@@ -75,12 +78,16 @@ GitHub 并行生成 Android 下载包、运行 Android 和 iOS 模拟器测试�
 ```mermaid
 flowchart TD
     PR["develop、release-test 或 ios-fix → release"] --> SOURCE["Check Release Eligibility<br/>检查来源分支和草稿状态"]
-    SOURCE --> TITLE["Check Release Title<br/>校验标题"]
-    SOURCE --> BODY["Check Release Notes<br/>校验所选平台的文案"]
+    SOURCE -->|仅 develop，标题 sync-release| SYNC["只同步代码，等待审批"]
+    SOURCE -->|发版| TITLE["Check Release Title<br/>校验标题"]
+    SOURCE -->|发版| BODY["Check Release Notes<br/>校验所选平台的文案"]
     TITLE --> NOTES["按标题选择平台"]
     BODY --> NOTES
     NOTES -->|含 Android| VERSION["Android / Check Release Version"]
-    VERSION --> ARM["Android / Build Release APK<br/>含同签名的 UI 测试 APK"]
+    VERSION --> COMPILE["Android / Compile Candidate<br/>Gradle 编译一次，使用测试证书"]
+    COMPILE --> REQUEST["Android / Request Signature"]
+    REQUEST --> SIGN["release 独立签名<br/>核对身份、提交和双包"]
+    SIGN --> ARM["Android / Build Release APK<br/>含同签名的 UI 测试 APK"]
     ARM --> FILES["Android / Check Release Artifacts<br/>校验正式 APK、mapping 和 AppNav.md"]
     ARM --> AT["Android 3 组并行测试"]
     NOTES -->|含 iOS| IT["iOS / Build Release Simulator App<br/>2 组并行测试"]
@@ -90,7 +97,9 @@ flowchart TD
     IT --> IOS_RESULT["iOS / Check Test Results"] --> CHECK
     TF --> CHECK
     CHECK --> REPORT["Post Release Summary<br/>更新发版确认评论"]
-    SOURCE & BODY & IOS_RESULT & TF --> GATE["Check Merge Eligibility<br/>核对来源与所需的 iOS 检查"]
+    SYNC --> GATE["Check Merge Eligibility<br/>核对来源及所选平台的结果"]
+    CHECK --> GATE
+    SYNC --> REPORT
 ```
 
 双端发版时，GitHub 并行运行 Android 检查和 iOS 模拟器测试。发版 PR 全程不使用 Apple 密钥。模拟器按发版标题测试。版本相同才等待当前提交的日常归档，无需等待外测审核。PR 评论会列出复用的 Build 或合入后重打的原因。归档记录与来源不符时，检查失败。
@@ -214,13 +223,13 @@ Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → andr
 | 构建任务 | 缓存范围 |
 | --- | --- |
 | Android 日常 PR 的 `test` 和 `pro` 构建 | Gradle 依赖和构建结果，跳过 Groovy 脚本缓存 |
-| 发版 PR 的 `Android / Build Release APK` | 仅下载的依赖和 Gradle 发行包，排除签名文件、编译脚本和任务输出 |
+| 发版 PR 的 `Android / Compile Candidate` | 仅下载的依赖和 Gradle 发行包，排除签名文件、编译脚本和任务输出 |
 | iOS 模拟器的 Kotlin 构建 | Gradle 依赖和可缓存的任务输出，以及 `~/.konan/dependencies` 下的 LLVM 和 libffi |
 | Kotlin/Native Release 依赖 | 仅 GitHub 模拟器构建启用。按架构、Xcode 构建版本和依赖版本表保存编译缓存。本地默认构建和 Cloud 真机归档保持原配置。 |
 | CocoaPods 下载 | 按 `Podfile.lock` 保存下载缓存。锁文件变化时复用已有依赖，每次仍执行 `pod install --deployment`，按目标平台切换依赖。 |
 | Swift 和 Clang 编译 | 只保存 `DerivedData/CompilationCache.noindex`。同一平台、架构和 Xcode 构建版本下，原生工程变化时从上次快照恢复，由编译器按输入决定哪些结果可复用。 |
 
-发版 PR 只构建一次 `pro`。模拟器、内部群测试和合入后发布共用同一份 ARM64 正式包。独立的 UI 测试 APK 只负责运行用例，与正式包使用同一签名。[校验脚本](scripts/android/verify_test_apks.py) 会先核对版本、来源提交、文案和两个 APK 的 SHA256。若测试附件已过期，请重跑 `Android / Build Release APK` 和下游检查。
+发版 PR 只构建一次 `pro`。模拟器、内部群测试和合入后发布共用同一份 ARM64 正式包。独立的 UI 测试 APK 只负责运行用例，与正式包使用同一签名。[校验脚本](scripts/android/verify_test_apks.py) 会先核对版本、来源提交、文案和两个 APK 的 SHA256。若双包临时附件已过期，请从 `Android / Compile Candidate` 重新运行。
 
 | 工作流 | 测试任务 | 发版 PR 对应的检查 |
 | --- | --- | --- |
@@ -279,8 +288,12 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 | `release` 分支规则 | 要求来源分支跟上最新 `release`，至少 1 人审批，仅允许 **Create a merge commit** |
 | 新工作流的必需检查 | `Check Merge Eligibility`、`Check Release Title`、`Check Release Notes`、`Android / Check Release Version`、`Android / Build Release APK`、`Android / Check Release Artifacts`、`Android / Check Test Results`。iOS 检查汇总到 `Check Merge Eligibility` |
 | GitHub App | 用于 Android 版本回写和双端同步。仅给专用 App 配置所需的 `release` 和 `develop` 写入权限 |
-| Actions 变量和密钥 | Variable `RELEASE_APP_CLIENT_ID` 和 Secret `RELEASE_APP_PRIVATE_KEY` 用于签发 App 短期令牌 |
-| Android 发布 | 沿用签名配置和 `KEY_CYXBS_URL`。Secret `RELEASE_TOKEN` 只用于官网写入。可选的 Bugly 补传需要 `BUGLY_APP_ID` 和 `BUGLY_APP_KEY` |
+| 发布 App 凭据 | 仓库变量 `RELEASE_APP_CLIENT_ID` 和 [github-release-app 环境](https://github.com/RedrockMobile/CyxbsMobile/settings/environments)的 Secret `RELEASE_APP_ENV_PRIVATE_KEY` 用于签发短期令牌。环境只放行 `release` 分支，用于核验签名请求、发布和同步。请勿将同名私钥存到仓库级 Secrets |
+| 仓库 Secrets | 发版编译只注入客户端使用的 `BUGLY_APP_ID`、`UM_APP_KEY`、`UM_PUSH_SECRET`、`AMAP_APIKEY`。日常编译留空。保留的 Sophix、友盟分享配置暂不注入 |
+| `github-android-signing` 环境 | 只放行 `release` 分支。Secrets 为签名文件的单行 Base64 `ANDROID_KEYSTORE_BASE64`、`ANDROID_RELEASE_KEY_ALIAS`、`ANDROID_RELEASE_KEY_PASSWORD`、`ANDROID_RELEASE_STORE_PASSWORD` |
+| `github-release-app` 环境 | 官网写入使用 `ANDROID_RELEASE_TOKEN`，可选的 Bugly mapping 上传使用 `ANDROID_BUGLY_APP_KEY` 和仓库的 `BUGLY_APP_ID` |
+
+**切换发布 App 私钥时**，等新工作流合入 `develop`，确认线上发布任务不再依赖旧钥，再撤销 [GitHub App](https://github.com/organizations/RedrockMobile/settings/apps/redrockmobile-android-release/key_pairs) 的旧私钥并删除仓库 Secret `RELEASE_APP_PRIVATE_KEY`。最后才开启组织成员只读权限，验证能否查询联调团队成员身份。联调 PR 不可直接读取发布 App 私钥。
 
 等新工作流合入 `develop` 后，再到 [release 规则集](https://github.com/RedrockMobile/CyxbsMobile/settings/rules/23976526) 替换以下必需检查，来源均选 GitHub Actions。提前切换会让旧工作流一直等待新检查。
 
@@ -293,6 +306,14 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 | `build_release` | `Android / Build Release APK` |
 | `check_artifact` | `Android / Check Release Artifacts` |
 | `check_update_dialog` | `Android / Check Test Results` |
+
+### Android 签名接入
+
+1. 新流程进入 `develop` 后，按上表切换必需检查和发布 App 权限。确认受保护环境的值可用，再移除仓库旧签名配置 `KEY_CYXBS_URL`、`RELEASE_KEY_*`、`RELEASE_STORE_PASSWORD`、`RELEASE_TOKEN`、`BUGLY_APP_KEY`。
+2. 按[只同步代码](RELEASE.md#只同步代码不发版)合入 `sync-release`，让 `release` 获得签名工作流。等同步回 `develop` 后再进行下一次开发。
+3. 含 Android 的发版或联调 PR 由 `release` 核对 PR 作者、首次触发人和重跑人是否都是 `multiplatform` 的有效成员。签名失败不会退回测试证书。
+
+签名机只运行 [release 上的签名代码](workflows/android-sign.yml)，不执行 PR 的 Gradle 脚本。更换工具时，保留线上证书、`official` 渠道和 `pro-release.apk`、`android-ui-test.apk` 两个文件名，再用 `sync-release` 部署。
 
 ### iOS 发布配置
 

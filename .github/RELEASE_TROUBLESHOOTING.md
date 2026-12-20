@@ -74,6 +74,7 @@ flowchart TD
 | --- | --- |
 | 来源、标题或文案 | 按[发版 PR 规则](RELEASE.md#填写发版-pr)核对来源和标题。若提示缺少某端文案，请填写「通用发版文案」或该端的单独发版文案。`release-test` 只允许联调 |
 | 补发 PR 未跟上 `release` | 完成修复后再执行 **Update branch**。最后一次提交只能合并最新 `release`，不能夹带修改 |
+| Android 签名 | 打开 `Android / Request Signature` 日志里的签名运行。确认 `release` 已有 [android-sign.yml](workflows/android-sign.yml)，核对 [App 权限、团队成员和签名配置](CI.md#android-签名接入)。修复后从原 PR 重跑请求，不要手动发起独立签名。临时附件过期时从编译开始重跑 |
 | Android 版本检查 | 确认版本高于线上，构建号为线上加 1 |
 | 模拟器测试 | 查看失败步骤和测试附件，按 [CI 测试说明](CI.md#双端自动化测试)复现 |
 | iOS 构建包复用（`iOS / Check Release Build Reuse`） | 没勾选日常外测、归档不可用或版本不同，合入后会按标题重新归档，无需先发外测。若候选记录与提交不符，请检查 [日常归档](workflows/ios-daily.yml) 和发版 PR。正式归档失败重跑 `iOS / Archive for App Store`，提审失败只重跑 `iOS / Submit for App Review` |
@@ -97,5 +98,6 @@ flowchart TD
 | 情况 | 如何处理 |
 | --- | --- |
 | 补发 PR 收到冲突提醒 | 按 [iOS 修复同步冲突](#ios-修复同步冲突)操作 |
+| `sync-release` 合入后同步失败 | 检查合并提交与 PR 源提交的内容是否相同，以及发布 App 对 `develop` 的写权限。修复后重跑 [Sync Release to Develop](workflows/release-sync.yml)，无需发版 |
 | iOS 同步权限或网络错误 | 检查[发布 App 配置](CI.md#发布配置)，修复后只重跑 `iOS / Sync Release to Develop` |
 | Android 版本回写或同步失败 | 已成功的发布结果保留。先检查两个分支的版本、提交和冲突，处理后重跑原合并提交的 Android 发布任务 |

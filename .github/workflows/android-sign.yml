@@ -1,0 +1,90 @@
+name: Android Candidate Signing
+run-name: Android signing · PR ${{ inputs.pr_number }} · run ${{ inputs.run_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 发版 PR 编号
+        required: true
+        type: string
+      run_id:
+        description: 生成 APK 的候选工作流运行编号
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+jobs:
+  authorize:
+    name: Check signing request
+    if: github.ref == 'refs/heads/release' && github.repository == 'RedrockMobile/CyxbsMobile'
+    runs-on: ubuntu-latest
+    environment: github-release-app
+    outputs:
+      artifact_id: ${{ steps.check.outputs.artifact_id }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/android/signing
+            .github/scripts/release
+      # 只读成员令牌仅在授权步骤中使用，不传给签名机。
+      - uses: actions/create-github-app-token@v3
+        id: team
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_ENV_PRIVATE_KEY }}
+          permission-members: read
+      - id: check
+        env:
+          PYTHONPATH: .github/scripts
+          GH_TOKEN: ${{ github.token }}
+          TEAM_TOKEN: ${{ steps.team.outputs.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          SOURCE_RUN: ${{ inputs.run_id }}
+        run: python3 .github/scripts/android/signing/authorize.py
+
+  sign:
+    name: Sign and verify APKs
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: github-android-signing
+    steps:
+      # 仅检出受保护分支的脚本。禁止在此任务中运行 Gradle、候选脚本或恢复 PR 缓存。
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/android/signing
+      - name: 按核验过的附件 ID 下载双包，校验固定版本的渠道工具
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.authorize.outputs.artifact_id }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > input.zip
+          curl -fsSL --retry 2 https://raw.githubusercontent.com/Tencent/VasDolly/V3.0.6/command/jar/VasDolly.jar -o VasDolly.jar
+          echo "15364fd2d3725bed78d5bb4b00ce63b18e3a018438faf8fe030049099aa4da27  VasDolly.jar" | sha256sum -c -
+      - name: 正式签名并恢复 official 渠道
+        env:
+          RELEASE_TAG: ${{ needs.authorize.outputs.tag }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+        run: python3 -I .github/scripts/android/signing/apk.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-signed
+          path: ${{ runner.temp }}/signed/
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
