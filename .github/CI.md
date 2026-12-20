@@ -296,7 +296,7 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 | `github-android-signing` 环境 | 只放行 `release` 分支。Secrets 为签名文件的单行 Base64 `ANDROID_KEYSTORE_BASE64`、`ANDROID_RELEASE_KEY_ALIAS`、`ANDROID_RELEASE_KEY_PASSWORD`、`ANDROID_RELEASE_STORE_PASSWORD` |
 | `github-release-app` 环境 | 官网写入使用 `ANDROID_RELEASE_TOKEN`，可选的 Bugly mapping 上传使用 `ANDROID_BUGLY_APP_KEY` 和仓库的 `BUGLY_APP_ID` |
 
-**切换发布 App 私钥时**，等新工作流合入 `develop`，确认线上发布任务不再依赖旧钥，再撤销 [GitHub App](https://github.com/organizations/RedrockMobile/settings/apps/redrockmobile-android-release/key_pairs) 的旧私钥并删除仓库 Secret `RELEASE_APP_PRIVATE_KEY`。最后才开启组织成员只读权限，验证能否查询联调团队成员身份。联调 PR 不可直接读取发布 App 私钥。
+**切换发布 App 私钥时**，先把新工作流合入 `develop`，再用 `sync-release` 部署并确认自动回写成功。随后到 [GitHub App 设置](https://github.com/organizations/RedrockMobile/settings/apps/redrockmobile-android-release/key_pairs)撤销旧私钥，再删除仓库 Secret `RELEASE_APP_PRIVATE_KEY`。最后开启 App 的组织成员 **Members / Read-only** 权限，请组织管理员批准安装权限变更。
 
 等新工作流合入 `develop` 后，再到 [release 规则集](https://github.com/RedrockMobile/CyxbsMobile/settings/rules/23976526) 替换以下必需检查，来源均选 GitHub Actions。提前切换会让旧工作流一直等待新检查。
 
@@ -312,9 +312,9 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 
 ### Android 签名接入
 
-1. 新流程进入 `develop` 后，按上表切换必需检查和发布 App 权限。确认受保护环境的值可用，再移除仓库旧签名配置 `KEY_CYXBS_URL`、`RELEASE_KEY_*`、`RELEASE_STORE_PASSWORD`、`RELEASE_TOKEN`、`BUGLY_APP_KEY`。
-2. 按[只同步代码](RELEASE.md#只同步代码不发版)合入 `sync-release`，让 `release` 获得签名工作流。等同步回 `develop` 后再进行下一次开发。
-3. 含 Android 的发版或联调 PR 由 `release` 核对 PR 作者、首次触发人和重跑人是否都是 `multiplatform` 的有效成员。签名失败不会退回测试证书。
+1. 按上面的私钥切换顺序完成回写验证和成员权限配置。
+2. 用含 Android 的 `release-test` PR 验证团队核验、正式签名和模拟器测试。签名工作流会核对 PR 作者、首次触发人和重跑人是否都是 `multiplatform` 的有效成员。
+3. 签名验证通过后，删除仓库旧签名配置 `KEY_CYXBS_URL`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`、`RELEASE_STORE_PASSWORD`。官网发布和 Bugly 补传分别验证通过后，删除仓库旧配置 `RELEASE_TOKEN` 和 `BUGLY_APP_KEY`。确认旧任务已退役后，可删除未引用的 `RELEASE_BASE_URL`。
 
 签名机只运行 [release 上的签名代码](workflows/android-sign.yml)，不执行 PR 的 Gradle 脚本。更换工具时，保留线上证书、`official` 渠道和 `pro-release.apk`、`android-ui-test.apk` 两个文件名，再用 `sync-release` 部署。
 

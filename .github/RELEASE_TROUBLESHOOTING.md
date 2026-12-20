@@ -75,7 +75,7 @@ flowchart TD
 | 来源、标题或文案 | 按[发版 PR 规则](RELEASE.md#填写发版-pr)核对来源和标题。若提示缺少某端文案，请填写「通用发版文案」或该端的单独发版文案。`release-test` 只允许联调 |
 | 补发 PR 未跟上 `release` | 完成修复后再执行 **Update branch**。最后一次提交只能合并最新 `release`，不能夹带修改 |
 | Android 签名 | 打开 `Android / Request Signature` 日志里的签名运行。确认 `release` 已有 [android-sign.yml](workflows/android-sign.yml)，核对 [App 权限、团队成员和签名配置](CI.md#android-签名接入)。修复后从原 PR 重跑请求，不要手动发起独立签名。临时附件过期时从编译开始重跑 |
-| Android 版本检查 | 确认版本高于线上，构建号为线上加 1 |
+| Android 版本检查 | PR 汇总会显示官网与 GitHub Release 的构建号差异。先按评论恢复落后的一边，再重跑本 PR 的 **Android / Check Release Version** |
 | 模拟器测试 | 查看失败步骤和测试附件，按 [CI 测试说明](CI.md#双端自动化测试)复现 |
 | iOS 构建包复用（`iOS / Check Release Build Reuse`） | 没勾选日常外测、归档不可用或版本不同，合入后会按标题重新归档，无需先发外测。若候选记录与提交不符，请检查 [日常归档](workflows/ios-daily.yml) 和发版 PR。正式归档失败重跑 `iOS / Archive for App Store`，提审失败只重跑 `iOS / Submit for App Review` |
 
@@ -87,11 +87,27 @@ flowchart TD
 | Apple 未接受提审 | 按日志补齐资料、协议或[密钥配置](CI.md#ios-发布配置)，重跑失败任务。若 Apple 已完成审核并拒绝，按[拒审流程](#ios-拒审后补发)处理 |
 | 审核通知 | 启用失败时核对默认分支和 `actions: write` 权限，单独重跑 `iOS / Track App Store Review`。每个 Build 最多查询 168 次。超限后在 App Store Connect 跟进，Apple 的审核继续进行 |
 | Android 候选产物缺失或不匹配 | 比对原 PR、合并提交、候选工作流与附件保留状态。禁止换用其他 APK |
-| Android 官网更新失败 | GitHub Release 会继续发布，CI 最后标记失败并在原 PR 提醒作者和合并人。官网若仍返回旧清单，客户端就会采用旧版本。核对上传日志和更新清单，修复后在原工作流选择 `Re-run failed jobs`。原评论更新为「官网更新已恢复」后再发布下一版 Android |
-| GitHub Release 发布失败 | 核对原提交、版本、文案、标签和文件校验值。修复后重跑原合并提交的 [Release Publish](workflows/release-publish.yml)。不要覆盖同名 Release 或用同一构建号另开 PR |
+| Android 官网更新失败 | GitHub Release 会继续发布，CI 最后标记失败并在原 PR 提醒作者和合并人。修复后在原工作流选择 **Re-run failed jobs**，原评论会更新为「官网更新已恢复」。原任务无法继续时，按[手动补传流程](#android-官网手动补传)处理，再跑下一版的版本检查 |
+| GitHub Release 发布失败 | 按 [GitHub Release 发布中断](#github-release-发布中断)恢复原版本 |
 | Bugly mapping 补传失败 | 已发布的版本不受影响。核对密钥和日志，必要时从 GitHub Release 下载对应 mapping 手动补传 |
 | iOS 符号补传失败 | 先看原归档任务的 `ios-dsym-构建ID-版本-Apple构建号` 附件。双端若缺少目标 Release，先恢复 Android 发布任务。CI 在同一次任务内每隔 10 秒重试，最多重试 3 次。仍失败时按原 PR 链接下载对应 ZIP，按[附件示例](RELEASE.md#核对合入和发布)命名并上传。仅 iOS 若需手动建 Release，请使用原 `-ios` 标题和归档提交 |
 | iOS Bugly 符号上传失败 | 外测和提审不受影响。核对 [GitHub 环境配置](CI.md#ios-发布配置)，单独重跑 `iOS / Save dSYM and Upload to Bugly`。手动补传时取同一次 Xcode Cloud 归档的 `dSYMs/*.app.dSYM`，相同版本重新打包的符号不能混用 |
+
+### GitHub Release 发布中断
+
+在对应版本的发版 PR 打开原 **Release Publish** 运行，重跑 **Android / Publish Release**。任务会核对草稿的标签、目标提交、文案和已有附件的摘要，只补传缺失文件。五份文件齐全后，草稿才会公开。
+
+如果日志提示已有文件或标签与候选不符，先核对草稿和原 CI 产物。原任务仍无法恢复时，用原候选 APK、mapping、AppNav、发版元数据和 GitHub 更新清单补齐同一草稿，核对后再公开。官网和 GitHub 的构建号一致后，重跑下一版 PR 的版本检查。
+
+### Android 官网手动补传
+
+如果原 CI 无法重跑或候选附件已过期，由持有官网发布 Token 的 Android 负责人复用 GitHub Release 上的正式签名 APK。
+
+1. 在临时检出切到原 GitHub Release 标签，确认 `gradle.properties` 和 `build-logic/release-notes.txt` 与该版一致。
+2. 下载该版的 APK、mapping 和 `release-metadata.zip`。按其中的 `SHA256SUMS` 核对下载的 APK 和 mapping。把 APK 放到 `cyxbs-applications/pro/build/channel/`，命名为 `掌上重邮-X.Y.Z-official-release-YYYYMMDD-HHmm.apk`，仅保留一个匹配该版本的包。把 mapping 放到 `build-logic/manager/proguardMapping.txt`。
+3. 用本地的 `build-logic/secret/secret.gradle` 启用 pro 的发版任务，把运维提供的官网发布 Token 放到本地 `build-logic/secret/release-token.txt`。
+4. 连接 Android 真机，执行 `./gradlew :cyxbs-applications:pro:cyxbsReleaseExistApk --no-configuration-cache`，按提示装机检查并上传。该任务直接使用已签名的 APK，所需的发布凭据是官网发布 Token。
+5. 核对[官网更新清单](https://app.redrock.team/cyxbsAppUpdate.json)中的版本、构建号和下载链接，再重跑新 PR 的版本检查。
 
 ## 同步到 develop 失败
 

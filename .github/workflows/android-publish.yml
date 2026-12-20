@@ -8,15 +8,15 @@ on:
         type: string
         required: true
     secrets:
-      BUGLY_APP_ID:
-        required: false
-      # 下列值只在 publish 任务进入 github-release-app 环境后读取，入口不转发这些凭据。
+      # required 检查调用方是否传参。Bugly 未配置或上传失败仍只影响可选的补传步骤。
       RELEASE_APP_ENV_PRIVATE_KEY:
-        required: false
+        required: true
       ANDROID_RELEASE_TOKEN:
-        required: false
+        required: true
       ANDROID_BUGLY_APP_KEY:
-        required: false
+        required: true
+      BUGLY_APP_ID:
+        required: true
 
 permissions:
   actions: read
@@ -62,31 +62,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ fromJSON(inputs.pr).title }}
-          # 允许读取改名前已生成的候选产物，两种路径按同一提交取最新运行。
-          CANDIDATE_WORKFLOW_PATHS: >-
-            .github/workflows/release-candidate.yml
-            .github/workflows/android-release.yml
         run: |
           HEAD_SHA=$(cat "$RUNNER_TEMP/head.sha")
-          # 产物改用版本名展示，先按 PR 来源 SHA 找到对应工作流，再在该运行内定位正式包。
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" > "$RUNNER_TEMP/candidate-runs.json"
-          python - <<'PY'
+          # 同一提交可能参加多个 PR。只从已合入的发版 PR 取包，重跑也不能切换来源。
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-candidate.yml/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" > "$RUNNER_TEMP/candidate-runs.json"
+          RUN_ID=$(python - <<'PY'
           import json
           import os
           from pathlib import Path
+          from release.verify import candidate_run_id
+
           temp = Path(os.environ['RUNNER_TEMP'])
-          head = (temp / 'head.sha').read_text()
-          workflow_paths = os.environ['CANDIDATE_WORKFLOW_PATHS'].split()
+          pr = json.loads((temp / 'pr.json').read_text())
           runs = json.loads((temp / 'candidate-runs.json').read_text())['workflow_runs']
-          candidates = [run for run in runs if run['head_sha'] == head
-                        and run['event'] == 'pull_request'
-                        and run['path'].split('@', 1)[0] in workflow_paths]
-          if not candidates:
-              raise SystemExit('找不到与合并 PR 来源提交一致的发版检查运行')
-          run = max(candidates, key=lambda item: item['created_at'])
-          (temp / 'candidate-run.id').write_text(str(run['id']))
+          print(candidate_run_id(runs, pr, os.environ['GITHUB_REPOSITORY']))
           PY
-          RUN_ID=$(cat "$RUNNER_TEMP/candidate-run.id")
+          )
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/candidate-run.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/candidate-jobs.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/artifacts.json"
@@ -94,16 +85,13 @@ jobs:
           import json
           import os
           from pathlib import Path
-          from release.verify import candidate_names
+          from release.verify import candidate_names, candidate_run_id
 
           temp = Path(os.environ['RUNNER_TEMP'])
           run = json.loads((temp / 'candidate-run.json').read_text())
-          workflow_paths = os.environ['CANDIDATE_WORKFLOW_PATHS'].split()
-          # API 返回仓库相对路径；去掉可选的 @ref 后必须精确匹配候选工作流。
-          if (run['head_sha'] != (temp / 'head.sha').read_text()
-                  or run['event'] != 'pull_request'
-                  or run['path'].split('@', 1)[0] not in workflow_paths):
-              raise SystemExit('候选产物不是发版 PR 工作流生成的')
+          # 用运行详情复核来源和最终状态，不能因列表中的旧结果误发包。
+          pr = json.loads((temp / 'pr.json').read_text())
+          candidate_run_id([run], pr, os.environ['GITHUB_REPOSITORY'])
           if run['status'] != 'completed' or run['conclusion'] != 'success':
               raise SystemExit('对应 PR 的最新发版检查尚未全部成功，不能发布候选产物')
           # GitHub Jobs API 返回显示名称，与发版 PR 的必需检查保持一致。
@@ -225,21 +213,7 @@ jobs:
         id: github_release
         env:
           GH_TOKEN: ${{ steps.finalize_app_token.outputs.token }}
-        run: |
-          TAG=$(python -c 'import json; print(json.load(open("release-artifacts/release-metadata.json"))["tag"])')
-          RELEASE_COMMIT=$(cat release-artifacts/release-commit.sha)
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/existing-release.json"
-            python .github/scripts/release/verify.py github-release \
-              --release "$RUNNER_TEMP/existing-release.json" --artifacts release-artifacts \
-              --target "$RELEASE_COMMIT"
-          else
-            # 发布时将当前 Android 包设为 Latest。之后即使 iOS 占用 Latest，客户端仍可翻页查询。
-            gh release create "$TAG" release-artifacts/*.Apk release-artifacts/proguardMapping-*.txt \
-              release-artifacts/AppNav-*.md release-artifacts/release-metadata.zip release-artifacts/cyxbsAppUpdate.json \
-              --repo "$GITHUB_REPOSITORY" --latest --title "$TAG" \
-              --notes-file release-artifacts/release-notes.txt --target "$RELEASE_COMMIT"
-          fi
+        run: python -m android.publish.github_release --artifacts release-artifacts
       # GitHub Release 始终指向正式版本提交；随后在 release 单独提交下一版开发版本。
       - name: Commit next version on release
         env:
@@ -416,7 +390,9 @@ jobs:
               ? '[GitHub Release](' + root + '/releases/tag/' + tag + ') 已发布，官网可能仍返回旧版。'
               : 'GitHub Release 未确认发布成功，请核对工作流。';
             const next = '请查看 `Upload APK and update Cyxbs service`，核对版本、文案和 APK。修复后在原工作流选择 `Re-run failed jobs`，确认官网恢复后再发布下一版 Android。';
+            const fallback = '[原任务无法重跑时，使用 Gradle 补传官网]('
+              + root + '/blob/' + context.sha + '/.github/RELEASE_TROUBLESHOOTING.md#android-官网手动补传)';
             const body = [marker, '### ⚠️ Android 官网更新失败 · ' + tag,
-              mentions, status, next, logs].join('\n\n');
+              mentions, status, next, logs, fallback].join('\n\n');
             if (previous) await github.rest.issues.updateComment({ ...context.repo, comment_id: previous.id, body });
             else await github.rest.issues.createComment({ ...params, body });

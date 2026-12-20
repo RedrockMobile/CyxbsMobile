@@ -74,6 +74,23 @@ module.exports = async function postReleaseSummary({ github, context, core }) {
       ? '**所选平台的自动检查已通过。**'
       : '**所选平台的自动检查尚未全部通过，请查看 CI 日志。**');
     lines.push('', `**发版 PR 标题** \`${eventPr.title}\``);
+    // 重跑版本检查成功后没有冲突输出，原汇总评论会自动撤下这段提示。
+    if (plan.android && process.env.ANDROID_VERSION_CONFLICT) {
+      const { website, github: build, tag } = JSON.parse(process.env.ANDROID_VERSION_CONFLICT);
+      const root = `${context.serverUrl}/${repo.owner}/${repo.repo}`;
+      lines.push('', '### Android 构建号不一致', '',
+        `官网当前为 **${website}**，[GitHub Release ${tag}](${root}/releases/tag/${tag}) 的构建号为 **${build}**。本次 Android 打包已停止。`);
+      // 先恢复落后的一边。官网领先时，手动补传官网只会重复上传已经上线的包。
+      const guide = `${root}/blob/${eventPr.head.sha}/.github/RELEASE_TROUBLESHOOTING.md`;
+      if (website < build) {
+        lines.push('请在上一版发版 PR 打开原运行并选择 **Re-run failed jobs**，恢复官网更新。',
+          `[查看官网手动补传步骤](${guide}#android-官网手动补传)`);
+      } else {
+        lines.push('请打开对应官网版本的原发版运行，重跑 **Android / Publish Release**，补齐 GitHub Release。',
+          `[查看 GitHub Release 恢复步骤](${guide}#github-release-发布中断)`);
+      }
+      lines.push('两边构建号一致后，重跑本 PR 的 **Android / Check Release Version**。');
+    }
 
     // Android 标题与发布 tag 共用候选元数据，iOS 构建号取自实际分发的 Build。
     const androidTitle = process.env.ANDROID_RELEASE_TITLE

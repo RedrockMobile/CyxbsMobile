@@ -64,7 +64,7 @@ flowchart LR
 | 核对项 | 填写规则 |
 | --- | --- |
 | 版本号 `X.Y.Z` | 大版本升 X，常规功能升 Y，修复或小改动升 Z |
-| Android | 版本号高于线上版本。标题中的构建号等于[线上 version_code](https://app.redrock.team/cyxbsAppUpdate.json) 加 1 |
+| Android | 版本号高于线上版本。先核对官网与 GitHub Release 的 Android 构建号一致，再按[官网 version_code](https://app.redrock.team/cyxbsAppUpdate.json) 加 1 填写标题 |
 | iOS | 以标题中的 `X.Y.Z` 发版。日常包去掉开发后缀后版本相同且提交匹配，才可复用。否则合入后重打，Apple 构建号由 Cloud 分配 |
 
 ## 核对、合入和发布
