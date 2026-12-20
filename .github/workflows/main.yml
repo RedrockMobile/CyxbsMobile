@@ -1,4 +1,4 @@
-name: CI
+name: Development PR CI
 # PR 合入后 GitHub 可能清空运行记录的 pull_requests，保留分支和编号供日常分发准确查找。
 run-name: >-
   ${{ github.event.pull_request && format('{0} #{1} · {2}', github.base_ref, github.event.pull_request.number, github.event.pull_request.title) || github.ref_name }}

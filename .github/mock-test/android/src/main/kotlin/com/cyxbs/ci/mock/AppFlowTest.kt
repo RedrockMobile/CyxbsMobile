@@ -80,13 +80,9 @@ class AppFlowTest {
   private fun relogin() = with(phone) {
     val mine = waitForTag("home_nav_mine")
     device.click(mine.centerX(), mine.centerY())
-    // 当前首页课表浮层覆盖设置节点，等换页动画结束再点设置行。
-    waitForHomeNav()
-    homeEntry("设置", 1.33)
-    if (!device.wait(Until.hasObject(By.text("退出登录")), 2000)) {
-      waitForHomeNav()
-      homeEntry("设置", 1.33)
-    }
+    // 等「我的」页的设置行实际进入窗口，避免在转场中误点发现页的邮子清单。
+    val settings = waitForTag("mine_settings")
+    device.click(settings.centerX(), settings.centerY())
     find(By.text("退出登录")).click()
     find(By.text("是否退出登录？"))
     find(By.text("确定")).click()

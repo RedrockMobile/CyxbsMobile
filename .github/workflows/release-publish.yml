@@ -12,8 +12,11 @@ permissions:
 jobs:
   select_release:
     name: Check Release Target
-    # Android 发布和预增版本会再次写入 release，不能重复触发发版。
-    if: "${{ github.actor != 'redrockmobile-android-release[bot]' || (!startsWith(github.event.head_commit.message, ':bookmark: 发布') && !startsWith(github.event.head_commit.message, ':bookmark: 预备')) }}"
+    # Android 版本回写使用机器人的账号 ID，避免 App 改名后重复触发发布。
+    if: >-
+      ${{ github.actor_id != '333589067' ||
+          (!startsWith(github.event.head_commit.message, ':bookmark: 发布') &&
+           !startsWith(github.event.head_commit.message, ':bookmark: 预备')) }}
     runs-on: ubuntu-latest
     outputs:
       pr: ${{ steps.target.outputs.pr }}
@@ -32,6 +35,7 @@ jobs:
         run: python3 -m release.merged
 
   sync:
+    name: Release History
     needs: select_release
     if: needs.select_release.outputs.sync_only == 'true'
     permissions:
