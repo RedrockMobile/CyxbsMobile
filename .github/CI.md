@@ -72,7 +72,7 @@ GitHub 并行生成 Android 下载包、运行 Android 和 iOS 模拟器测试�
 
 成员可以从 PR 评论、飞书消息或 Actions 运行页的 **Artifacts** 直接下载真机包。文件名末尾是打包完成时的北京时间，例如 `CyxbsMobile-test-20261219-1550.apk`。日常 CI 用同一份测试证书签名 `pro` ARM64 包和独立测试 APK。这两个包通过临时附件 `android-ui` 传给模拟器，保留 1 天。
 
-下载包构建或双端自动化测试失败、意外跳过时，`Check PR Results` 会失败。飞书通知和 TestFlight 勾选评论不计入汇总。`develop` 要求该检查通过后才能合入，仓库管理员可绕过。发布 App 也保留绕过权限，用于自动回写。
+下载包构建或双端自动化测试失败、跳过或取消时，`Check PR Results` 会失败。飞书通知和 TestFlight 勾选评论不计入汇总。`develop` 要求该检查通过后才能合入，仓库管理员可绕过。发布 App 也保留绕过权限，用于自动回写。
 
 ## 发版 PR
 

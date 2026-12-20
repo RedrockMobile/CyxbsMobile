@@ -67,7 +67,8 @@
     XCUIElement *consent = self.app.buttons[@"同意并继续"];
     XCUIElement *checkbox = self.app.buttons[@"同意用户协议和隐私政策"];
     NSPredicate *ready = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
-        return (consent.exists && consent.hittable) || (checkbox.exists && checkbox.hittable);
+        if (consent.exists) return consent.hittable;
+        return checkbox.exists && checkbox.hittable;
     }];
     XCTestExpectation *agreement = [self expectationForPredicate:ready evaluatedWithObject:self.app handler:nil];
     [self waitForExpectations:@[agreement] timeout:20];
