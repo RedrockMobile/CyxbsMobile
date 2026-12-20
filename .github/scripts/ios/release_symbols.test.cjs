@@ -7,13 +7,13 @@ const { publishSymbols } = require('./release_symbols.cjs');
 function fixture(iosOnly = false) {
   const repo = { owner: 'owner', repo: 'app' };
   const review = {
-    symbolsRunId: '123', sourceSha: 'a'.repeat(40), headSha: 'b'.repeat(40),
+    symbolsRunId: '123', sourceSha: 'a'.repeat(40), mergeSha: 'b'.repeat(40),
     title: 'v7.0.1-95-ios', releaseTag: iosOnly ? 'v7.0.1-95-ios' : 'v7.0.1-95',
     number: 42, buildId: 'apple-1', buildNumber: '76',
   };
   const run = {
-    path: '.github/workflows/ios-publish.yml', event: 'pull_request',
-    head_repository: { full_name: 'owner/app' }, head_sha: review.headSha,
+    path: '.github/workflows/release-publish.yml', event: 'push', head_branch: 'release',
+    head_repository: { full_name: 'owner/app' }, head_sha: review.mergeSha,
   };
   const data = Buffer.from('symbols');
   const artifact = {
@@ -81,7 +81,8 @@ test('双端拒审修复沿用原 Release，等待 Android 创建，再次执行
 test('仅 iOS 复用当次 develop 构建并独立发版，不限制 Latest', async () => {
   const { client, review, run, releases } = fixture(true);
   run.path = '.github/workflows/ios-daily.yml';
-  run.display_title = 'develop ' + review.sourceSha;
+  run.head_branch = 'develop';
+  run.head_sha = review.sourceSha;
   await publishSymbols(client, review);
   assert.equal(releases.get('v7.0.1-95-ios').assets.length, 1);
 });
@@ -98,9 +99,15 @@ test('仅 iOS 发版时已有同名标签必须指向送审源码', async () => 
 
 test('拒绝来源错误、已过期或下载摘要不符的符号', async () => {
   const { client, review, run, releases, artifact } = fixture(true);
+  run.event = 'pull_request';
+  await assert.rejects(publishSymbols(client, review), /来源/);
+  run.event = 'push';
+  run.head_branch = 'develop';
+  await assert.rejects(publishSymbols(client, review), /来源/);
+  run.head_branch = 'release';
   run.head_sha = 'wrong';
   await assert.rejects(publishSymbols(client, review), /来源/);
-  run.head_sha = review.headSha;
+  run.head_sha = review.mergeSha;
   artifact.expired = true;
   await assert.rejects(publishSymbols(client, review), /唯一/);
   assert.equal(releases.size, 0);

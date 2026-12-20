@@ -281,7 +281,7 @@ async function notifyReview(client, target, readApple = request, upload = publis
     for (let attempt = 0; attempt <= symbolRetries; attempt++) {
       if (attempt) await wait(10_000);
       try {
-        url = await upload(client, { ...review, headSha: pr.head.sha, mergeSha: pr.merge_commit_sha });
+        url = await upload(client, { ...review, mergeSha: pr.merge_commit_sha });
         break;
       } catch (error) {
         console.warn(`dSYM 第 ${attempt + 1} 次上传失败，${error.message}`);

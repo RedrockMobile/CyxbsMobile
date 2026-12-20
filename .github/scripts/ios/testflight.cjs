@@ -1,4 +1,4 @@
-const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
+const { appendFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { bundleId, request, required } = require('./app_store_connect.cjs');
 const { startExternalTesting } = require('./external_testing.cjs');
@@ -63,7 +63,8 @@ async function archive(plan) {
 
 /** 两个任务各自检查合入提交。外测重跑只使用归档任务传来的 Build，不再触发 Cloud。 */
 async function main(command) {
-  const { pull_request: pr } = JSON.parse(readFileSync(required('GITHUB_EVENT_PATH'), 'utf8'));
+  const pr = JSON.parse(required('MERGED_PR'));
+  if (pr.merge_commit_sha !== required('GITHUB_SHA')) throw new Error('TestFlight 提交与本次 develop 推送不符。');
   const plan = uploadPlan(pr, required('GITHUB_REPOSITORY'));
   const isCurrent = () => isCurrentDevelop(plan.sha);
   if (!await isCurrent()) {
