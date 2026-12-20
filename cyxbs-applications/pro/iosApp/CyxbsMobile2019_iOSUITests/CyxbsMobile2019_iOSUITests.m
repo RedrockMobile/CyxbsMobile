@@ -118,7 +118,9 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
     [self tapWhenReady:[self button:@"登 录"]];
     [self gone:self.app.buttons[@"登 录"]];
     NSPredicate *loaded = [NSPredicate predicateWithFormat:@"label MATCHES %@ OR label == %@", @"样例课程 [0-9]{2}", @"今天和明天都没课咯～"];
-    XCTAssertTrue([[[self.app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:loaded].firstMatch waitForExistenceWithTimeout:AppFlowTimeout]);
+    // 模拟器首次加载首页时，单次无障碍查询就可能耗尽 30 秒。只延长数据等待，不重复提交登录。
+    XCUIElement *summary = [[self.app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:loaded].firstMatch;
+    XCTAssertTrue([summary waitForExistenceWithTimeout:120], @"登录后未出现样例课程或无课提示");
 }
 
 /// Runner 从临时后端查询或改变服务端状态，不通过应用内部接口更改测试数据。
