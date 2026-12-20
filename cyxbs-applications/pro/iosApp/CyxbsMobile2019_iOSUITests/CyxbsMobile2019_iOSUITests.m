@@ -1,5 +1,12 @@
 #import "AppFlow.h"
 
+static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时";
+
+@interface CyxbsMobile2019_iOSUITests ()
+/// 仅覆盖冷启动到首次看到隐私确认按钮，退出重登不会重新开启。
+@property(nonatomic) BOOL waitingForFirstLaunch;
+@end
+
 @implementation CyxbsMobile2019_iOSUITests
 
 /// 在 XCTest 结束测试并关闭应用前，把失败时的屏幕和应用无障碍树附到原始错误上。
@@ -7,6 +14,14 @@
 #if TARGET_OS_SIMULATOR
     if (issue.isFailure && self.app) {
         XCTMutableIssue *failure = [issue mutableCopy];
+        NSString *description = issue.compactDescription;
+        if (self.waitingForFirstLaunch && ([description containsString:LoginAgreementTimeout] ||
+            [description localizedCaseInsensitiveContainsString:@"timed out"])) {
+            // 通过失败附件标记可恢复的超时，让 CI 无需根据日志猜测用例执行到了哪里。
+            XCTAttachment *timeout = [XCTAttachment attachmentWithString:description];
+            timeout.name = @"first-launch-timeout";
+            [failure addAttachment:timeout];
+        }
         XCTAttachment *screen = [XCTAttachment attachmentWithScreenshot:XCUIScreen.mainScreen.screenshot];
         screen.name = @"failure-screen";
         [failure addAttachment:screen];
@@ -37,6 +52,7 @@
                   @"无有效 UI 测试场景");
     self.app = [[XCUIApplication alloc] init];
     self.app.launchEnvironment = @{@"CYXBS_MOCK_TEST_BASE_URL": url};
+    self.waitingForFirstLaunch = YES;
     [self.app launch];
     [self login];
     for (NSString *name in self.plan[@"cases"]) {
@@ -75,7 +91,8 @@
     NSPredicate *agreementQuery = [NSPredicate predicateWithFormat:@"label IN %@ OR identifier IN %@",
                                     agreementNames, agreementNames];
     XCUIElement *agreement = [self.app.buttons matchingPredicate:agreementQuery].firstMatch;
-    XCTAssertTrue([agreement waitForExistenceWithTimeout:45], @"未找到隐私协议确认按钮");
+    XCTAssertTrue([agreement waitForExistenceWithTimeout:45], @"%@", LoginAgreementTimeout);
+    self.waitingForFirstLaunch = NO;
     BOOL showsDialog = [agreement.label isEqualToString:consentTitle];
     [agreement tap];
     if (showsDialog) [self gone:self.app.buttons[consentTitle]];

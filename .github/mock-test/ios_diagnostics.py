@@ -1,10 +1,58 @@
-"""在 GitHub 的 macOS 测试机上采集卡顿现场，不依赖被测应用的主线程响应。"""
+"""在 GitHub 的 macOS 测试机上采集卡顿现场，并恢复一次首次启动超时。"""
 
 from contextlib import contextmanager
+import json
 from pathlib import Path
 import subprocess
 from threading import Event, Thread
 import time
+
+
+def export_failure_attachments(bundle, directory):
+    """导出截图等失败附件，仅在结果明确标记首次启动超时时返回 True。"""
+    if not bundle.is_dir():
+        return False
+    try:
+        subprocess.run(
+            ["xcrun", "xcresulttool", "export", "attachments", "--only-failures",
+             "--path", str(bundle), "--output-path", str(directory)],
+            check=True,
+        )
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
+        print(f"无法导出 iOS 失败附件：{error}", flush=True)
+        return False
+    return any(
+        attachment["suggestedHumanReadableName"].startswith("first-launch-timeout_")
+        for test in manifest for attachment in test["attachments"]
+    )
+
+
+def run_ios_test(command, workdir, env, derived_data):
+    """执行一组 iOS CI 测试。保存首次启动超时的附件后复跑一次，最终失败时抛出测试错误。"""
+    root = Path(env["RUNNER_TEMP"])
+    failure = root / "ios-failure"
+
+    def attempt(name):
+        """每轮使用独立结果包，失败时先导出附件，再决定是否重试。"""
+        bundle = derived_data / f"{name}.xcresult"
+        with watch_stalls(env["DEVICE_ID"], root):
+            result = subprocess.run(
+                [*command, "-resultBundlePath", str(bundle), "test-without-building"],
+                cwd=workdir, env=env,
+            )
+        return result, result.returncode != 0 and export_failure_attachments(bundle, failure)
+
+    result, startup_timeout = attempt("ios-test")
+    if startup_timeout:
+        startup_failure = failure.rename(root / "ios-startup-failure")
+        hang = root / "ios-hang"
+        if hang.is_dir():
+            hang.rename(startup_failure / hang.name)
+        # 首轮日志仍在 tee 的原始日志中，第二轮的 XCUIApplication.launch 会重启同一个 App。
+        print("::warning::iOS 首次启动超时，已保存现场，将重启 App 后复跑本组一次。", flush=True)
+        result, _ = attempt("ios-retry")
+    result.check_returncode()
 
 
 def app_pid(device):
@@ -56,6 +104,9 @@ def watch_stalls(device, runner_temp):
                 if pid and log.stat().st_mtime == modified:
                     captured = modified
                     capture(device, pid, root / "ios-hang" / f"{int(time.time())}-{pid}")
+            except subprocess.TimeoutExpired:
+                # runner 繁忙时 ps 可能先超时，继续监控，避免应用真正卡住时采样已退出。
+                continue
             except (OSError, subprocess.SubprocessError) as error:
                 print(f"iOS 卡顿采集异常：{error}", flush=True)
                 return
