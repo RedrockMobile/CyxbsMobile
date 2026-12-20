@@ -8,15 +8,15 @@ on:
         type: string
         required: true
     secrets:
-      BUGLY_APP_ID:
-        required: false
-      # 下列值只在 publish 任务进入 github-release-app 环境后读取，入口不转发这些凭据。
+      # required 检查调用方是否传参。Bugly 未配置或上传失败仍只影响可选的补传步骤。
       RELEASE_APP_ENV_PRIVATE_KEY:
-        required: false
+        required: true
       ANDROID_RELEASE_TOKEN:
-        required: false
+        required: true
       ANDROID_BUGLY_APP_KEY:
-        required: false
+        required: true
+      BUGLY_APP_ID:
+        required: true
 
 permissions:
   actions: read

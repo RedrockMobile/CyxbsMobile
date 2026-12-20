@@ -11,6 +11,13 @@ on:
         description: 已通过核验的 Xcode Cloud Archive 动作 ID
         type: string
         required: true
+    secrets:
+      ASC_KEY_ID:
+        required: true
+      ASC_PRIVATE_KEY:
+        required: true
+      BUGLY_IOS_APP_KEY:
+        required: true
 
 permissions:
   contents: read
