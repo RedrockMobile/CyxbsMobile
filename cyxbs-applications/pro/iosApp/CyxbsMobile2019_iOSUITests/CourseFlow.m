@@ -17,14 +17,15 @@
         [self checkRows:weeks[@(i).stringValue] week:i];
         if (i == current) [self checkOverlap];
         if (i == 7) {
-            [[self button:@"样例课程 01，教学楼 101"] tap];
+            [self tapWhenReady:[self button:@"样例课程 01，教学楼 101"]];
             [self element:@"教学楼 101" type:XCUIElementTypeAny];
             [self text:@"测试教师 03"];
             [self closeCourse];
         }
     }
-    [[self button:@"回到本周"] tap];
+    [self tapWhenReady:[self button:@"回到本周"]];
     [self text:titles[current]];
+    [self waitForLayout:[self text:@"周三"]];
     [self closeWeek];
 }
 
@@ -87,34 +88,35 @@
 /// 完全重叠卡片只能看到上层，滑动底部详情检查另一堂课。
 - (void)checkOverlap {
     XCUIElement *upper = self.app.buttons[@"样例课程 10，教学楼 110"];
-    [(upper.exists ? upper : [self button:@"样例课程 11，教学楼 111"]) tap];
+    [self tapWhenReady:(upper.exists ? upper : [self button:@"样例课程 11，教学楼 111"])];
     [self text:@"课程类型"];
     NSString *first = self.app.staticTexts[@"测试教师 30"].exists ? @"测试教师 30" : @"测试教师 31";
-    [self text:first];
-    [self swipeLeftAt:0.86];
-    [self text:[first isEqual:@"测试教师 30"] ? @"测试教师 31" : @"测试教师 30"];
+    [self waitForLayout:[self text:first]];
+    // 与 Android 共用的两门重叠样例都是必修课，跨整行拖动切换详情。
+    XCUIElement *value = [self text:@"必修"];
+    XCUIElement *label = [self text:@"课程类型"];
+    [value pressForDuration:0.05 thenDragToElement:label];
+    [self waitForLayout:[self text:[first isEqual:@"测试教师 30"] ? @"测试教师 31" : @"测试教师 30"]];
     [self closeCourse];
 }
 
-/// 点弹层外的课表空白处收起详情。
+/// 按课程类型所在面板的实际边界关闭详情。
 - (void)closeCourse {
-    [self tapX:0.82 y:0.35];
+    [self dismissSheetContaining:@"课程类型" type:XCUIElementTypeStaticText];
     [self gone:self.app.staticTexts[@"课程类型"]];
 }
 
-/// 按指定高度横滑，分别作用于网格和详情分页。
-- (void)swipeLeftAt:(CGFloat)y {
-    [[self.app coordinateWithNormalizedOffset:CGVectorMake(0.8, y)] pressForDuration:0.05
-        thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.2, y)]];
-}
-
-/// 等待标题变化后再读取网格，禁止跳过中间周次。
+/// 在课表分页器上逐页滑动，等标题变化后再读取网格。
 - (void)swipeTo:(NSString *)title earlier:(BOOL)earlier {
-    if (earlier) {
-        [[self.app coordinateWithNormalizedOffset:CGVectorMake(0.2, 0.5)] pressForDuration:0.05
-            thenDragToCoordinate:[self.app coordinateWithNormalizedOffset:CGVectorMake(0.8, 0.5)]];
-    } else [self swipeLeftAt:0.5];
+    XCUIElement *pager = [self readyToTap:[self element:@"course_week_pager" type:XCUIElementTypeAny]];
+    // 系统短滑依赖松手时的速度。和 Android 一样拖过分页器宽度的六成，慢帧下也能越过半页。
+    XCUICoordinate *left = [pager coordinateWithNormalizedOffset:CGVectorMake(0.2, 0.5)];
+    XCUICoordinate *right = [pager coordinateWithNormalizedOffset:CGVectorMake(0.8, 0.5)];
+    XCUICoordinate *start = earlier ? left : right;
+    XCUICoordinate *end = earlier ? right : left;
+    [start pressForDuration:0.05 thenDragToCoordinate:end];
     // 翻页动画时相邻两周会同时在无障碍树中，等目标周落位后再取快照。
-    XCTAssertTrue([self.app.staticTexts[title] waitForExistenceWithTimeout:8], @"未到达 %@", title);
+    XCTAssertTrue([self.app.staticTexts[title] waitForExistenceWithTimeout:AppFlowTimeout], @"未到达 %@", title);
+    [self waitForLayout:[self text:@"周三"]];
 }
 @end

@@ -43,7 +43,11 @@ dependencyResolutionManagement {
   repositoriesMode.set(RepositoriesMode.PREFER_PROJECT) // wasmJs 会单独声明仓库，这里需要放开限制
   repositories {
     google()
-    mavenCentral() // 优先 MavenCentral，一是：github CI 下不了 aliyun 依赖；二是：开 VPN 访问 aliyun 反而变慢了
+    // GitHub CI 访问阿里云镜像不稳定，优先从 Maven Central 解析。
+    mavenCentral {
+      // Pandora 由 JitPack 发布，跳过 Central 的无效查询，避免限流时连带中断其他依赖解析。
+      content { excludeModule("com.github.whataa", "pandora") }
+    }
     maven("https://central.sonatype.com/repository/maven-snapshots/") // mavenCentral 快照仓库
     maven("https://jitpack.io")
     maven("https://maven.aliyun.com/repository/public")

@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.cyxbs.components.config.compose.theme.LocalAppColors
@@ -55,6 +56,8 @@ fun MobileHomeBottomSheet(
       Column(modifier = Modifier.fillMaxSize()) {
         Box(
           modifier = Modifier.fillMaxWidth().height(frame.peekHeightState.value)
+            // 摘要内容会随课程变化，定位抽屉本身即可展开或拖动。
+            .testTag("home_course_header")
             .then(bottomSheetDraggable()).clickableNoIndicator {
               if (frame.bottomSheetState.isSettledAt(BottomSheetAnchor.Collapsed)) {
                 frame.bottomSheetState.expandAsync()

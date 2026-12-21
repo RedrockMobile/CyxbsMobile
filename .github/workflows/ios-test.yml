@@ -182,13 +182,6 @@ jobs:
           python3 mock-test/run.py ios --action test-without-building --suite ${{ matrix.suite }} \
             --destination "id=$DEVICE_ID" --derived-data "$RUNNER_TEMP/DerivedData" 2>&1 \
             | tee "$RUNNER_TEMP/ios-test.log" | xcbeautify --quiet --is-ci
-      - name: 导出失败截图和 UI 层级
-        if: failure() && steps.ui_test.outcome == 'failure'
-        # 只导出失败附件，不上传完整结果包。诊断失败时仍保留原测试错误和日志。
-        continue-on-error: true
-        run: |
-          xcrun xcresulttool export attachments --only-failures \
-            --path "$RUNNER_TEMP/DerivedData/ios-test.xcresult" --output-path "$RUNNER_TEMP/ios-failure"
       - name: 保存本组测试日志和失败现场
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -197,6 +190,7 @@ jobs:
           path: |
             ${{ runner.temp }}/ios-test.log
             ${{ runner.temp }}/ios-failure/
+            ${{ runner.temp }}/ios-startup-failure/
             ${{ steps.ui_test.outcome == 'failure' && format('{0}/ios-hang/', runner.temp) || '' }}
           if-no-files-found: ignore
           retention-days: 7

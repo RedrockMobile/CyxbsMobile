@@ -9,6 +9,10 @@ import java.util.regex.Pattern
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.abs
+
+/** UI 和同步条件满足即继续，只给繁忙的模拟器放宽等待上限。 */
+internal const val UI_TIMEOUT_MS = 30_000L
 
 /** 共用模拟器操作。仅在测试进程内访问本次运行的临时后端。 */
 internal class Phone(val device: UiDevice) {
@@ -18,8 +22,8 @@ internal class Phone(val device: UiDevice) {
   fun control(action: String): JSONObject {
     val base = InstrumentationRegistry.getArguments().getString("mockTestBaseUrl")
     val connection = URL("$base/__test/$action").openConnection() as HttpURLConnection
-    connection.connectTimeout = 3000
-    connection.readTimeout = 3000
+    connection.connectTimeout = 10_000
+    connection.readTimeout = 10_000
     connection.requestMethod = if (action == "plan") "GET" else "POST"
     return try {
       JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
@@ -44,65 +48,113 @@ internal class Phone(val device: UiDevice) {
             (note == null || row.getJSONObject("description").getString("data") == note)
         }
       }
-    }, 15_000)) { "同步结果异常，预期 $title / $note，实际 $state" }
+    }, UI_TIMEOUT_MS)) { "同步结果异常，预期 $title / $note，实际 $state" }
   }
 
-  /** 课表浮层会遮挡其下方的无障碍树，优先按文字定位，仅首页入口使用相对坐标。 */
-  fun homeEntry(label: String, heightInWidths: Double) {
-    val target = device.findObject(By.text(label))
-    if (target != null) target.click()
-    else device.click(device.displayWidth / 5, (device.displayWidth * heightInWidths).toInt())
-  }
-
-  /** 从当前窗口读取 Compose 的 testTag，无需在正式包里映射 Android 资源 ID。 */
-  private fun AccessibilityNodeInfo.findTag(tag: String): Rect? {
-    // Compose 只提前声明可用的扩展字段，必须显式请求才会把 testTag 写入 extras。
+  /** Compose 按需提供 testTag，不需要把它映射成 Android 资源 ID。 */
+  private fun AccessibilityNodeInfo.hasTag(tag: String): Boolean {
     val key = "androidx.compose.ui.semantics.testTag"
-    if (isVisibleToUser && key in availableExtraData && refreshWithExtraData(key, Bundle()) &&
-      extras.getCharSequence(key) == tag) {
-      return Rect().also { getBoundsInScreen(it) }.takeUnless { it.isEmpty }
-    }
-    // 底栏绘制在课表上方，从最后一个子节点开始找，避免每次都遍历课表网格。
-    for (i in childCount - 1 downTo 0) getChild(i)?.findTag(tag)?.let { return it }
+    return key in availableExtraData && refreshWithExtraData(key, Bundle()) && extras.getCharSequence(key) == tag
+  }
+
+  /** 每轮从当前窗口找目标，优先检查绘制在上层的节点，避免沿用转场前的旧节点。 */
+  private fun AccessibilityNodeInfo.findNode(matches: AccessibilityNodeInfo.() -> Boolean): AccessibilityNodeInfo? {
+    if (isVisibleToUser && matches()) return this
+    for (i in childCount - 1 downTo 0) getChild(i)?.findNode(matches)?.let { return it }
     return null
   }
 
-  /** 每次轮询重读窗口，连续两次位置一致才使用坐标，避免在转场中点击。 */
-  fun waitForTag(tag: String): Rect {
+  /** 允许布局取整带来的少量像素偏差，不放宽业务用例对课表坐标的断言。 */
+  private fun Rect.isStableAfter(previous: Rect?): Boolean = previous != null &&
+    abs(left - previous.left) <= 2 && abs(right - previous.right) <= 2 &&
+    abs(top - previous.top) <= 2 && abs(bottom - previous.bottom) <= 2
+
+  /** 等目标停稳。文字和操作分属不同节点时，点击由最近的可点击父节点处理。 */
+  private fun awaitNode(
+    label: String,
+    clickable: Boolean,
+    matches: AccessibilityNodeInfo.() -> Boolean,
+  ): AccessibilityNodeInfo {
     val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
     var previous: Rect? = null
-    return checkNotNull(device.wait(Condition<UiDevice, Rect?> {
-      val bounds = automation.rootInActiveWindow?.findTag(tag)
-      val settled = bounds != null && bounds == previous
+    return checkNotNull(device.wait(Condition<UiDevice, AccessibilityNodeInfo?> {
+      val match = automation.rootInActiveWindow?.findNode(matches)
+      val target = if (clickable) {
+        generateSequence(match) { it.parent }.firstOrNull { it.isClickable }
+          ?.takeIf { it.isEnabled && it.isVisibleToUser }
+      } else match
+      val bounds = target?.let { Rect().also(it::getBoundsInScreen) }?.takeUnless { it.isEmpty }
+      val settled = bounds != null && bounds.isStableAfter(previous)
       previous = bounds
-      bounds.takeIf { settled }
-    }, 20_000L)) { "控件未停稳：$tag" }
+      target.takeIf { settled }
+    }, UI_TIMEOUT_MS)) { "控件未就绪：$label" }
+  }
+
+  /** 直接触发控件的无障碍动作，避免键盘和转场截走触摸。业务提交只执行一次。 */
+  private fun activate(label: String, matches: AccessibilityNodeInfo.() -> Boolean) {
+    val target = awaitNode(label, clickable = true, matches)
+    check(target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "控件未接受点击：$label" }
+  }
+
+  fun tapTag(tag: String) = activate(tag) { hasTag(tag) }
+  fun tapText(label: String) = activate(label) { text?.toString() == label }
+  fun tapDesc(label: String) = activate(label) { contentDescription?.toString() == label }
+
+  /** 弹窗和底页提供同一操作时，每轮只查当前活动窗口，避免等待已被弹窗遮住的底页控件。 */
+  fun tapTextOrDesc(buttonText: String, description: String) = activate("$buttonText 或 $description") {
+    text?.toString() == buttonText || contentDescription?.toString() == description
+  }
+
+  /** 只向指定标识的可编辑控件写入，避免输入框换行或键盘弹出后把值写到其他字段。 */
+  fun fillField(tag: String, value: String) {
+    val field = awaitNode(tag, clickable = false) { isEditable && isEnabled && hasTag(tag) }
+    val args = Bundle().apply {
+      putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
+    }
+    check(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) { "输入框未接收文本：$tag" }
+  }
+
+  /** 读取停稳后的实际控件区域，供布局检查和拖动使用。 */
+  fun boundsOf(tag: String): Rect {
+    val node = awaitNode(tag, clickable = false) { hasTag(tag) }
+    return Rect().also { node.getBoundsInScreen(it) }
+  }
+
+  /** 等标识对应的面板控件退出，不能把窗口暂时不可用当成退出成功。 */
+  fun goneTag(tag: String) {
+    val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    check(device.wait(Condition<UiDevice, Boolean> {
+      val root = automation.rootInActiveWindow ?: return@Condition false
+      root.findNode { hasTag(tag) } == null
+    }, UI_TIMEOUT_MS)) { "仍显示 $tag" }
   }
 
   /** 课表抽屉收起后，等整条底栏回到原位再操作首页。 */
-  fun waitForHomeNav(): Rect = waitForTag("home_bottom_nav")
+  fun waitForHomeNav() {
+    boundsOf("home_bottom_nav")
+  }
 
-  /** 上拉固定在底栏上方的摘要，兼容摘要被事务占用。 */
+  /** 抽屉标题栏自带展开动作，摘要显示事务或课程均可打开。 */
   fun openWeek() {
-    val bar = waitForHomeNav()
-    val x = device.displayWidth / 2
-    device.swipe(x, bar.centerY() - device.displayWidth / 6, x, device.displayHeight / 3, 32)
+    waitForHomeNav()
+    tapTag("home_course_header")
     val title = find(By.text(Pattern.compile("整学期|第.+周")))
-    if (title.text != "第六周") find(By.text("回到本周")).click()
+    if (title.text != "第六周") tapText("回到本周")
     waitForWeek("第六周")
   }
 
   /** 等待旧弹层退出后再操作下一层。 */
   fun gone(selector: BySelector) {
-    check(device.wait(Until.gone(selector), 10000)) { "仍显示 $selector" }
+    check(device.wait(Until.gone(selector), UI_TIMEOUT_MS)) { "仍显示 $selector" }
   }
 
   /** 手势只切换一页，等目标周次停稳后再执行下一次操作。 */
   fun swipeCoursePage(expectedTitle: String, earlier: Boolean) {
-    val left = device.displayWidth / 5
-    val right = device.displayWidth * 4 / 5
-    val middle = device.displayHeight / 2
-    device.swipe(if (earlier) left else right, middle, if (earlier) right else left, middle, 36)
+    val pager = boundsOf("course_week_pager")
+    val left = pager.left + pager.width() / 5
+    val right = pager.right - pager.width() / 5
+    val middle = pager.centerY()
+    check(device.swipe(if (earlier) left else right, middle, if (earlier) right else left, middle, 36))
     waitForWeek(expectedTitle)
   }
 
@@ -112,21 +164,29 @@ internal class Phone(val device: UiDevice) {
     settledObject(By.text("周三"))
   }
 
-  /** 连续两次看到同一位置的控件后返回，避免使用滑动途中的旧坐标。 */
+  /** 富文本链接和组合条件用 UI Automator 操作匹配到的控件，不再手动换算触摸点。 */
+  fun tap(selector: BySelector) = settledObject(selector).click()
+
+  /** 连续两次看到控件可用且可见区域稳定后返回，重组时丢弃已失效的采样。 */
   fun settledObject(selector: BySelector): UiObject2 {
     var previous: Rect? = null
     return checkNotNull(device.wait(Condition<UiDevice, UiObject2?> {
-      val target = it.findObject(selector)
-      val bounds = target?.visibleBounds
-      val settled = bounds != null && bounds == previous
-      previous = bounds
-      target.takeIf { settled }
-    }, 20_000L)) { "控件未停稳：$selector" }
+      try {
+        val target = it.findObject(selector)
+        val bounds = target?.takeIf { it.isEnabled }?.visibleBounds?.takeUnless { it.isEmpty }
+        val result = if (target != null && bounds != null && bounds.isStableAfter(previous)) target else null
+        previous = bounds
+        result
+      } catch (_: StaleObjectException) {
+        previous = null
+        null
+      }
+    }, UI_TIMEOUT_MS)) { "控件未停稳：$selector" }
   }
 
   /** 控件超时只输出选择器，完整层级由失败附件提供。 */
   fun find(selector: BySelector): UiObject2 =
-    checkNotNull(device.wait(Until.findObject(selector), 20_000L)) {
+    checkNotNull(device.wait(Until.findObject(selector), UI_TIMEOUT_MS)) {
       "等待控件超时：$selector"
     }
 }

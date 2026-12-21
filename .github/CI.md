@@ -180,9 +180,9 @@ flowchart LR
 | Android | Ubuntu，Medium Phone（1080×2400，420 dpi），Google APIs 16 KB x86_64 镜像 | 每组下载同一份 ARM64 包，[UI Automator](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/AppFlowTest.kt) 使用配套测试 APK |
 | iOS | GitHub macOS，正式工程的 `CyxbsMockTests` Scheme | [XCUITest](../cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOSUITests/) 通过 `ios-ui` 附件复用应用、测试程序和 `xctestrun`，保留 1 天。启动模拟器的同时下载并解包 |
 
-CI 将每组临时模拟器的系统语言设为简体中文，地区设为中国。Android 的 16 KB 兼容提示同时支持中英文。双端通过底栏标识判断课表是否收起，不依赖导航文案。
+CI 将每组临时模拟器的系统语言设为简体中文，地区设为中国。Android 的 16 KB 兼容提示同时支持中英文。收起课表时，Android 使用系统返回并等待底栏停稳，iOS 从标题栏下拉并确认首页清单标题重新出现。
 
-仅 Android 更新组访问线上接口。其他组从首次登录开始，各自启动[临时 HTTP 后端](mock-test/run.py)，共用[课表数据](mock-test/fixtures/course.json)。关联操作在同一设备上按顺序执行。
+仅 Android 更新组访问线上更新接口。其他组从首次登录开始，各自启动[临时 HTTP 后端](mock-test/run.py)，共用[课表数据](mock-test/fixtures/course.json)。iOS 模拟器注入本地后端地址时跳过阿里云 HTTPDNS，真机和普通模拟器构建保留线上解析。关联操作在同一设备上按顺序执行。
 
 | 场景 | 检查内容 |
 | --- | --- |
@@ -190,6 +190,8 @@ CI 将每组临时模拟器的系统语言设为简体中文，地区设为中�
 | 事务 | 在空闲日随机选取同一半天的起止节次，长按拖动、新建、编辑、关联清单，核对两处显示并删除 |
 | 清单 | 新增、编辑标题与备注、完成、恢复、删除 |
 | 离线与合并 | 最后单独运行。日程接口不可用时新增，恢复后检查补传。模拟远端改备注和本地改标题，重启后核对后端和页面是否同时保留两次修改 |
+
+新增用例时，按文字、无障碍描述或 Compose `testTag` 定位控件，找不到就让测试失败。滑动和长按以实际控件或课表的星期、节次为参照。只有点弹窗外部关闭时可以用坐标，点击前须确认落点在屏幕内、弹窗实际边界外。
 
 Android 首次离线新增会切换模拟器飞行模式，恢复网络后在原进程检查补传。iOS 通过临时后端返回 503 模拟服务中断，恢复后重启应用检查补传。
 
@@ -214,12 +216,15 @@ Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → andr
 | --- | --- |
 | `gradle-profile/profile-*.html` | 解压后打开 **Task Execution**，按任务查看耗时和复用状态。并行任务的耗时不能直接相加。 |
 | `ios-build.log` | 查看 Xcode 耗时和 Gradle 详细日志。搜索任务名，对比两次构建的 `Build cache key`，或查看 `Caching disabled for task` 后的原因。 |
-| `ios-test.log` | 查看 XCUITest 执行结果。 |
-| `ios-failure/` | 查看失败时的模拟器截图和应用 UI 层级。应用已退出时可能只有截图，测试进程未能写入结果时只保留日志。 |
+| `ios-test.log` | 查看 XCUITest 执行结果。发生恢复时包含两轮日志。 |
+| `ios-failure/` | 查看失败时的模拟器截图和应用 UI 层级。采集超时或应用已退出时，附件可能不完整，先在 `ios-test.log` 搜索「iOS UI 测试原始失败」。 |
+| `ios-startup-failure/` | 查看恢复前的截图、UI 层级和已采集的线程堆栈。恢复成功后仍会上传。 |
 | `ios-hang/<时间戳>-<进程号>/threads.txt` | 测试日志连续 30 秒没有新增内容时，对当前模拟器的掌上重邮进程采样 2 秒。搜索 `com.apple.main-thread` 查看主线程调用栈。 |
 | `ios-hang/<时间戳>-<进程号>/system.log` | 查看采样时近两分钟的应用和系统启动、退出日志，以及采集命令报错。 |
 
-每段停顿只采一次，只有本组测试失败才上传。日志停顿也可能由模拟器负载引起，不能单凭采样判断应用死锁。应用进程尚未启动或已经退出时无法采样。
+首次启动到显示隐私确认按钮之间超时，CI 会先保存现场，再重启 App 复跑本组一次。首次看到按钮后，包括登录、退出重登和业务用例，都按原结果判定。
+
+接入临时后端的 iOS 模拟器关闭 Bugly 卡顿监控，由宿主机采集线程堆栈，保留崩溃和 Kotlin 异常上报。每段停顿只采一次，测试通过时只保留恢复前的采样。日志停顿也可能由模拟器负载引起，不能单凭采样判断应用死锁。应用进程尚未启动或已经退出时无法采样。
 
 同一 PR 后续提交或重跑时可以复用 GitHub Actions 缓存。其他 PR 无法读取该 PR 写入的缓存。
 
