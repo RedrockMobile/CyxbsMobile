@@ -21,7 +21,7 @@ flowchart LR
 | --- | --- | --- |
 | [Development PR CI](workflows/main.yml) | 向 `develop` 或 `alpha/*` 发起 PR、追加提交、重新打开 PR，或手动运行 | 生成下载包，汇总双端测试结果 |
 | [ios-daily.yml](workflows/ios-daily.yml) | 推送到 `develop`，按合入提交查找本仓库日常 PR（跳过直接推送和 `sync/ios-fix/*` 同步） | 仅在合入前勾选外测时触发 Xcode Cloud 归档、上传并申请外测 |
-| [ios-symbols.yml](workflows/ios-symbols.yml) | 日常、正式或拒审修复归档成功后 | 核对主应用 UUID，暂存 dSYM 并独立上传到 Bugly |
+| [ios-symbols.yml](workflows/ios-symbols.yml) | 日常、正式或补发归档成功后 | 核对主应用 UUID，暂存 dSYM 并独立上传到 Bugly |
 | [android-test.yml](workflows/android-test.yml) | 由日常或发版工作流调用 | 在 Android 模拟器上检查线上更新并执行 UI 测试 |
 | [ios-test.yml](workflows/ios-test.yml) | 由日常或发版工作流调用 | 在 iPhone 模拟器上执行 UI 测试 |
 | [release-candidate.yml](workflows/release-candidate.yml) | 向 `release` 发起 PR、追加提交、重新打开、编辑 PR 或将草稿标为就绪 | 校验文案，按需生成 Android 包、核对 iOS 日常包 |
@@ -29,7 +29,7 @@ flowchart LR
 | [release-publish.yml](workflows/release-publish.yml) | 推送到 `release` | 按合入提交核对 PR，选择同步或发布平台 |
 | [release-sync.yml](workflows/release-sync.yml) | `sync-release` 合入，或 iOS 单端发布工作流调用 | 将合并提交同步回 `develop`，不改版本 |
 | [android-publish.yml](workflows/android-publish.yml) | 发布入口选中 Android | 复用正式 APK，发布并回写版本 |
-| [ios-publish.yml](workflows/ios-publish.yml) | 发布入口选中 iOS | 复用匹配的日常包，或按标题重新归档并提审。拒审补发与同步到 `develop` 并行 |
+| [ios-publish.yml](workflows/ios-publish.yml) | 发布入口选中 iOS | 复用匹配的日常包，或按标题重新归档并提审。Cloud 归档失败时自动建修复分支。补发与同步到 `develop` 并行 |
 | [ios-fix-branch.yml](workflows/ios-fix-branch.yml) | 在原 PR 勾选创建修复分支 | 验证操作者写权限和拒审记录，从原归档 SHA 创建修复分支，如 `ios-fix/pr42_7.0.0_94` |
 | [ios-review.yml](workflows/ios-review.yml) | 提审成功后启用，每小时第 17 分钟运行 | 逐个跟踪已提审的 Build，通过后补传 dSYM。无待办时停用 |
 | [deploy-compose-wasm.yml](workflows/deploy-compose-wasm.yml) | 推送到 `develop` 或手动运行 | 构建 Compose Wasm 并部署到 [GitHub Pages](https://redrockmobile.github.io/CyxbsMobile/) |
@@ -105,7 +105,7 @@ flowchart TD
 
 双端发版时，GitHub 并行运行 Android 检查和 iOS 模拟器测试。发版 PR 全程不使用 Apple 密钥。模拟器按发版标题测试。版本相同才等待当前提交的日常归档，无需等待外测审核。PR 评论会列出复用的 Build 或合入后重打的原因。归档记录与来源不符时，检查失败。
 
-只有 `develop → release` 且包含 iOS 的 PR 才会运行 `iOS / Check Release Build Reuse`。没有可复用的包时，CI 会记录合入后重新打包的计划，检查也能通过。拒审修复和 `release-test` 联调会跳过这项检查。如果发版范围包含 iOS，模拟器测试就会照常运行。`Check Merge Eligibility` 会阻止联调分支合入。
+只有 `develop → release` 且包含 iOS 的 PR 才会运行 `iOS / Check Release Build Reuse`。没有可复用的包时，CI 会记录合入后重新打包的计划，检查也能通过。iOS 补发和 `release-test` 联调会跳过这项检查。如果发版范围包含 iOS，模拟器测试就会照常运行。`Check Merge Eligibility` 会阻止联调分支合入。
 
 标题决定发版平台。`Check Release Notes` 分别校验所选平台的文案，缺少任一必填段就停止。填写示例见[填写发版 PR](RELEASE.md#填写发版-pr)。
 
@@ -128,8 +128,9 @@ flowchart TD
     MATCH -->|是| BUILD["核对并复用 TestFlight 的 Build ID"]
     MATCH -->|否| ARCHIVE["Cloud 按固定标签归档，不分发外测"]
     BUILD --> REVIEW["写入更新文案并提交 Apple 审核"]
-    A -->|ios-fix| FIX["核对拒审记录和修复提交"] --> ARCHIVE --> REVIEW
-    ARCHIVE --> DSYM["暂存新包 dSYM 并上传到 Bugly"]
+    A -->|ios-fix| FIX["核对归档失败或拒审记录和修复提交"] --> ARCHIVE --> REVIEW
+    ARCHIVE -->|Cloud 报告失败| BRANCH["保留或创建 ios-fix 分支，在原 PR 通知作者和合并人"]
+    ARCHIVE -->|成功| DSYM["暂存新包 dSYM 并上传到 Bugly"]
     FIX --> SYNC
     A -->|常规发版仅 iOS| SYNC
     SYNC -->|冲突| MANUAL["从 release 合并提交创建独立同步分支，提醒作者和合并人处理冲突"]
@@ -146,6 +147,7 @@ flowchart TD
 
 发布环境只允许指定的受保护分支。不要给 `refs/pull/*/merge` 开放密钥。
 
+- **Cloud 归档失败**时，按[归档失败流程图](RELEASE_TROUBLESHOOTING.md#ios-归档失败)选择重跑或修复。
 - **Apple 审核被拒**时，按[拒审处理流程图](RELEASE_TROUBLESHOOTING.md#ios-拒审后补发)判断是否需要换包。拒审期间暂停 `develop` 的 iOS 归档、外测和提审。
 - **补发后同步到 develop 冲突**时，按[同步冲突处理流程图](RELEASE_TROUBLESHOOTING.md#ios-修复同步冲突)解决冲突。Cloud 补发继续运行。
 
@@ -332,6 +334,8 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 | 位置 | 操作 |
 | --- | --- |
 | [Xcode Cloud](../cyxbs-applications/pro/iosApp/XCODE_CLOUD.md) | 使用手动工作流 `GitHub Actions - iOS Distribution`，分发准备选 App Store Connect，关闭重复触发和自动分发 |
+| 手动验证打包 | 在 Xcode Cloud 的 `Manual - iOS Build Check` 中选择任意仓库分支，手动启动 iOS 归档。分发准备选「无」，不发外测、不提审。验证构建也会占用一个 Cloud 构建号 |
+| Cloud 工作流环境变量（可选） | 两条工作流可分别在 Environment 设置 `IOS_CLOUD_MAVEN_DOWNLOAD_CONCURRENCY`。包含下载代理的提交默认逐个下载 Maven 依赖，不限制 Gradle 编译并发 |
 | [TestFlight](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/) | 先建内部组，再建外部组，补齐测试资料、审核联系方式和出口合规信息。关闭外部组自动接收全部构建 |
 | [个人 API 密钥](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) | 在「用户和访问」进入有权启动 Cloud、管理外测和提审的账号，生成个人密钥，妥善保存只能下载一次的 `.p8` |
 | GitHub 发布环境 | 在 **Settings → Environments → github-ios-distribution** 配置下表。只允许受保护的 `develop` 和 `release` 使用，禁止放行 PR 引用 |

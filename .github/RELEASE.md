@@ -23,6 +23,7 @@ flowchart TD
     MERGE -->|含 iOS| MATCH{"同一提交和版本有可复用包？"}
     MATCH -->|是| STORE["提交 App Store 审核"]
     MATCH -->|否| NEW["Cloud 按 PR 标题归档，不发外测"] --> STORE
+    NEW -->|归档失败| FIX["请查看《发版排障》<br/>iOS 归档失败"]
     STORE -->|通过| LIVE["自动上架"]
     STORE -->|通过| DSYM["补传 dSYM 到 GitHub Release"]
     DSYM -->|上传失败| FAIL["请查看《发版排障》<br/>发布任务失败"]
@@ -35,7 +36,7 @@ flowchart TD
     SYNC -->|同步失败| HELP["请查看《发版排障》<br/>同步到 develop 失败"]
 ```
 
-**按图中提示跳转**　[PR 检查失败](RELEASE_TROUBLESHOOTING.md#pr-检查失败) · [发布任务失败](RELEASE_TROUBLESHOOTING.md#发布任务失败) · [iOS 拒审后补发](RELEASE_TROUBLESHOOTING.md#ios-拒审后补发) · [同步到 develop 失败](RELEASE_TROUBLESHOOTING.md#同步到-develop-失败)
+**按图中提示跳转**　[PR 检查失败](RELEASE_TROUBLESHOOTING.md#pr-检查失败) · [发布任务失败](RELEASE_TROUBLESHOOTING.md#发布任务失败) · [iOS 归档失败](RELEASE_TROUBLESHOOTING.md#ios-归档失败) · [iOS 拒审后补发](RELEASE_TROUBLESHOOTING.md#ios-拒审后补发) · [同步到 develop 失败](RELEASE_TROUBLESHOOTING.md#同步到-develop-失败)
 
 ## 只同步代码，不发版
 
@@ -86,7 +87,7 @@ GitHub Release 的标题和标签与发版 PR 标题一致。Android 客户端�
 | 仅 Android | `v7.0.1-95-android` | 是 | 只发布 Android 段和 Android 附件 |
 | 仅 iOS | `v7.0.1-95-ios` | GitHub 默认规则 | 审核通过后创建独立 Release，发布 iOS 段和 dSYM |
 
-拒审修复沿用原发版的标签。补发通过后，CI 采用补发 PR 提审时的 iOS 文案，保留原 Android 文案和附件。Android 的 APK、mapping 和路由表文件名保留完整标签，应用内版本号不含平台后缀。下表以双端发版为例。
+归档失败或拒审后的补发沿用原发版的标签。补发通过后，CI 采用补发 PR 提审时的 iOS 文案，保留原 Android 文案和附件。Android 的 APK、mapping 和路由表文件名保留完整标签，应用内版本号不含平台后缀。下表以双端发版为例。
 
 | 文件名示例 | 用途 |
 | --- | --- |
