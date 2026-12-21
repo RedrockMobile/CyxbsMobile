@@ -35,11 +35,22 @@ internal class GithubReleaseApiSource : UpdateSource {
     if (draft || prerelease) return null
     val (versionName, versionCode) = releaseTagPattern.matchEntire(tag)?.destructured ?: return null
     val apk = assets.firstOrNull { it.downloadUrl.endsWith(".apk", ignoreCase = true) } ?: return null
+    // GitHub 正文可能同时包含 iOS 文案。缺少 Android 段时继续查找可用的发布记录。
+    val notes = body?.androidNotes() ?: return null
     return UpdateInfo(
       apkUrl = apk.downloadUrl,
-      updateContent = body.orEmpty(),
+      updateContent = notes,
       versionCode = versionCode.toLongOrNull() ?: return null,
       versionName = versionName,
     )
   }
+
+  /** 只读取独占一行的 Android 二级标题下的正文，保留列表、空行和 Emoji。 */
+  private fun String.androidNotes(): String? = lineSequence()
+    .dropWhile { it.trim() != "## Android" }
+    .drop(1)
+    .takeWhile { !it.trimStart().startsWith("## ") }
+    .joinToString("\n")
+    .trim()
+    .ifEmpty { null }
 }

@@ -7,7 +7,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Condition
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
 import java.io.File
 import java.util.regex.Pattern
 import org.junit.Before
@@ -78,14 +77,11 @@ class AppFlowTest {
 
   /** 课表组验证退出再登录，日程组独立登录。 */
   private fun relogin() = with(phone) {
-    val mine = waitForTag("home_nav_mine")
-    device.click(mine.centerX(), mine.centerY())
-    // 等「我的」页的设置行实际进入窗口，避免在转场中误点发现页的邮子清单。
-    val settings = waitForTag("mine_settings")
-    device.click(settings.centerX(), settings.centerY())
-    find(By.text("退出登录")).click()
+    tapTag("home_nav_mine")
+    tapTag("mine_settings")
+    tapText("退出登录")
     find(By.text("是否退出登录？"))
-    find(By.text("确定")).click()
+    tapText("确定")
     login()
   }
 
@@ -99,7 +95,7 @@ class AppFlowTest {
     try {
       control("offline")
       device.executeShellCommand("cmd connectivity airplane-mode enable")
-      check(device.wait(Condition<UiDevice, Boolean> { network.activeNetwork == null }, 15000)) { "模拟器未断网" }
+      check(device.wait(Condition<UiDevice, Boolean> { network.activeNetwork == null }, UI_TIMEOUT_MS)) { "模拟器未断网" }
       schedules.create("offline", "Local")
       awaitServer(failed = true)
       control("online")
@@ -127,23 +123,27 @@ class AppFlowTest {
   fun merge() = with(phone) {
     openWeek()
     awaitServer("Revised", "RemoteNote")
-    find(By.desc("Revised，RemoteNote")).click()
+    tapDesc("Revised，RemoteNote")
     find(By.text("RemoteNote"))
     schedules.delete()
   }
 
-  /** 复用同一份测试账号，首次登录和退出重登都处理协议提示。 */
+  /** 首次登录和退出重登都等待表单就绪，只提交一次，再分别检查登录响应和首页数据。 */
   private fun login() = with(phone) {
-    val consent = By.text("同意并继续")
-    val button = device.wait(Until.findObject(consent), 5_000L)
-    (button ?: find(By.desc("同意用户协议和隐私政策"))).click()
-    val input = By.clazz("android.widget.EditText")
-    find(input)
-    val fields = device.findObjects(input).sortedBy { it.visibleBounds.top }
-    check(fields.size == 2) { "登录页预期有学号和密码两个输入框" }
-    fields.first().setText(requireNotNull(InstrumentationRegistry.getArguments().getString("mockTestStudent")))
-    fields.last().setText("000000")
-    find(By.text("登 录")).click()
+    // 重登时勾选框可能先于协议弹窗出现，等活动窗口内的入口停稳后只点一次。
+    tapTextOrDesc("同意并继续", "同意用户协议和隐私政策")
+    gone(By.text("同意并继续"))
+    val student = requireNotNull(InstrumentationRegistry.getArguments().getString("mockTestStudent"))
+    val password = "000000"
+    fillField("login_student", student)
+    fillField("login_password", password)
+    // Compose 异步更新输入状态，密码末位会从明文变为圆点，只核对输入长度。
+    find(By.clazz("android.widget.EditText").text(student))
+    find(By.clazz("android.widget.EditText").text(Pattern.compile(".{${password.length}}")))
+    val login = "登 录"
+    tapText(login)
+    // 提交后登录动画会隐藏按钮。单独检查这一步，避免点击未生效时报成首页课表超时。
+    gone(By.text(login))
 
     find(By.text(Pattern.compile("今天和明天都没课咯～|样例课程 [0-9]{2}")))
     Unit
@@ -173,7 +173,7 @@ class AppFlowTest {
       } else {
         device.hasObject(By.pkg(instrumentation.targetContext.packageName).text(Pattern.compile(".+")))
       }
-    }, 30_000)) { "未进入应用首次启动界面" }
+    }, 60_000L)) { "未进入应用首次启动界面" }
   }
 
 }

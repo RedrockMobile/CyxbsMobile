@@ -31,6 +31,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.times
@@ -267,20 +269,28 @@ private fun HomeNavItemCompose(item: BottomNavViewModel.BottomNavItem, modifier:
   val selected by bottomNavViewModel.selectedItem.map { it === item }.collectAsState(false)
   val hasRedDot by item.observerRedDot().collectAsState()
   val scale = remember { Animatable(initialValue = 1F) }
+  // 自定义按压手势不会自动提供无障碍点击，两个入口共用同一次选中操作。
+  val selectItem = {
+    coroutineScope.launch { scale.animateTo(1.1F) }
+    bottomNavViewModel.select(item)
+  }
   Column(
     modifier = modifier
       .testTag(item.testTag)
-      .pointerInput(Unit) {
+      .semantics {
+        onClick {
+          selectItem()
+          true
+        }
+      }
+      .pointerInput(item) {
         detectTapGestures(
           onPress = {
             scale.animateTo(0.9F)
             tryAwaitRelease()
             scale.animateTo(1F)
           },
-          onTap = {
-            coroutineScope.launch { scale.animateTo(1.1F) }
-            bottomNavViewModel.select(item)
-          },
+          onTap = { selectItem() },
         )
       }
       .padding(horizontal = 8.dp, vertical = 4.dp)

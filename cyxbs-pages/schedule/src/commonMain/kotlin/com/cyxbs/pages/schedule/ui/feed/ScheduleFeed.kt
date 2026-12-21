@@ -32,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -119,7 +120,8 @@ fun ScheduleFeed(
       color = colors.tvLv2,
       fontSize = 18.sp,
       fontWeight = FontWeight.Bold,
-      modifier = Modifier.padding(start = 14.dp, top = 15.dp),
+      // 卡片内还有可独立打开的事项，标题始终指向清单首页。
+      modifier = Modifier.padding(start = 14.dp, top = 15.dp).testTag("schedule_feed_title"),
     )
     Spacer(modifier = Modifier.height(11.dp))
     when (state) {

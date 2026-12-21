@@ -12,6 +12,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -172,7 +173,7 @@ private fun MobileHomeCourseFrameContent(
       header = { MobileHomeCourseHeader(modifier = Modifier, frame = frame) },
     ) {
       HorizontalPager(
-        modifier = Modifier.navigationBarsPadding().fillMaxSize().graphicsLayer {
+        modifier = Modifier.navigationBarsPadding().fillMaxSize().testTag("course_week_pager").graphicsLayer {
           alpha = frame.bottomSheetState.expansionFraction
         },
         state = frame.pagerState,

@@ -18,7 +18,7 @@ class SigningRequestTest(unittest.TestCase):
         repo = {"full_name": self.repo}
         self.pr = {
             "number": 42, "state": "open", "draft": False, "user": {"login": "author"},
-            "title": "v7.0.1-95", "body": "发版内容" * 10,
+            "title": "v7.0.1-95", "body": "## Android\n" + "安卓文案" * 10 + "\n## iOS\n" + "苹果文案" * 10,
             "base": {"repo": repo, "ref": "release", "sha": "base"},
             "head": {"repo": repo, "ref": "develop", "sha": "head"},
         }

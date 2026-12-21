@@ -5,7 +5,6 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Condition
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
 import java.util.regex.Pattern
 import kotlin.math.abs
 
@@ -33,7 +32,7 @@ internal class CourseFlow(private val phone: Phone) {
         closeDetail()
       }
     }
-    find(By.text("回到本周")).click()
+    tapText("回到本周")
     waitForWeek(titles[current])
     device.pressBack()
     waitForHomeNav()
@@ -50,7 +49,7 @@ internal class CourseFlow(private val phone: Phone) {
       } catch (_: StaleObjectException) {
         null // 只在读取中途发生重组时重新取整页，仍由下方逐项检查内容。
       }
-    }, 5000)) { "课表未稳定显示 $count 张卡片" }
+    }, UI_TIMEOUT_MS)) { "课表未稳定显示 $count 张卡片" }
   }
 
   /** 用星期和首尾节次的中心点校验卡片位置，完全重叠的一组只占一个格子。 */
@@ -86,18 +85,18 @@ internal class CourseFlow(private val phone: Phone) {
     val choices = listOf("样例课程 10，教学楼 110", "样例课程 11，教学楼 111")
     openDetail(choices.first { device.hasObject(By.desc(it)) })
     val teachers = By.text(Pattern.compile("测试教师 3[01]"))
-    val first = find(teachers).text
-    val y = find(By.text("课程类型")).visibleCenter.y
-    device.swipe(device.displayWidth * 4 / 5, y, device.displayWidth / 5, y, 36)
-    find(By.text(if (first == "测试教师 30") "测试教师 31" else "测试教师 30"))
+    val first = settledObject(teachers).text
+    // 两门重叠样例都是必修课，沿同一行从课程类型值滑向标签。
+    val start = settledObject(By.text("必修")).visibleCenter
+    val end = settledObject(By.text("课程类型")).visibleCenter
+    check(device.swipe(start.x, start.y, end.x, end.y, 36))
+    settledObject(By.text(if (first == "测试教师 30") "测试教师 31" else "测试教师 30"))
     closeDetail()
   }
 
-  /** 翻页收尾可能消耗第一次点击，仅在详情未打开时重试。 */
+  /** 等课程卡片停稳后只触发一次，须实际打开详情才继续。 */
   private fun openDetail(label: String) = with(phone) {
-    val card = By.desc(label).clickable(true)
-    settledObject(card).click(100)
-    if (!device.wait(Until.hasObject(By.text("课程类型")), 3000)) settledObject(card).click(100)
+    tapDesc(label)
     find(By.text("课程类型"))
     Unit
   }
