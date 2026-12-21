@@ -20,6 +20,7 @@ flowchart LR
 | 工作流 | 触发条件 | 用途 |
 | --- | --- | --- |
 | [Development PR CI](workflows/main.yml) | 向 `develop` 或 `alpha/*` 发起 PR、追加提交、重新打开 PR，或手动运行 | 生成下载包，汇总双端测试结果 |
+| [retry-unassigned.yml](workflows/retry-unassigned.yml) | 日常或发版 PR 首次检查失败 | GitHub 明确报告未分配托管机器时，自动重跑一次受影响的任务和下游检查 |
 | [ios-daily.yml](workflows/ios-daily.yml) | 推送到 `develop`，按合入提交查找本仓库日常 PR（跳过直接推送和 `sync/ios-fix/*` 同步） | 仅在合入前勾选外测时触发 Xcode Cloud 归档、上传并申请外测 |
 | [ios-symbols.yml](workflows/ios-symbols.yml) | 日常、正式或补发归档成功后 | 核对主应用 UUID，暂存 dSYM 并独立上传到 Bugly |
 | [android-test.yml](workflows/android-test.yml) | 由日常或发版工作流调用 | 在 Android 模拟器上检查线上更新并执行 UI 测试 |
@@ -32,9 +33,11 @@ flowchart LR
 | [ios-publish.yml](workflows/ios-publish.yml) | 发布入口选中 iOS | 复用匹配的日常包，或按标题重新归档并提审。Cloud 归档失败时自动建修复分支。补发与同步到 `develop` 并行 |
 | [ios-fix-branch.yml](workflows/ios-fix-branch.yml) | 在原 PR 勾选创建修复分支 | 验证操作者写权限和拒审记录，从原归档 SHA 创建修复分支，如 `ios-fix/pr42_7.0.0_94` |
 | [ios-review.yml](workflows/ios-review.yml) | 提审成功后启用，每小时第 17 分钟运行 | 逐个跟踪已提审的 Build，通过后补传 dSYM。无待办时停用 |
-| [deploy-compose-wasm.yml](workflows/deploy-compose-wasm.yml) | 推送到 `develop` 或手动运行 | 构建 Compose Wasm 并部署到 [GitHub Pages](https://redrockmobile.github.io/CyxbsMobile/) |
+| [deploy-compose-wasm.yml](workflows/deploy-compose-wasm.yml) | 推送到 `develop` 或手动运行 | 每次独立构建 Compose Wasm 并部署到 [GitHub Pages](https://redrockmobile.github.io/CyxbsMobile/)，不读写 Actions 的 Gradle 缓存 |
 
 日常和发版 PR 都没有按文件路径过滤。同一个 PR 触发新一轮检查时，GitHub 会取消上一轮尚未完成的检查。修改发版 PR 的标题或正文也会触发重跑。
+
+托管机器分配失败时，只有从未执行过步骤且带有 GitHub 分配失败注释的任务才会自动重试。手动取消、编译错误和业务用例失败不会触发重试。多项未分配且另有业务失败时，请在 Actions 中单独重跑对应任务。
 
 ## 日常 PR
 
@@ -360,6 +363,7 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 │   │   └── publish/             # 官网发布、Bugly 上传
 │   ├── ios/                     # 编译统计、触发和核对 Xcode Cloud 归档、TestFlight、App Store 提审
 │   ├── release/                 # 标题、文案、版本及产物校验
+│   ├── runner/                  # 托管机器分配失败后的重跑
 │   └── notifications/           # 飞书通知和 PR 评论
 ├── mock-test/
 │   ├── run.py                   # 临时后端和双端测试入口
