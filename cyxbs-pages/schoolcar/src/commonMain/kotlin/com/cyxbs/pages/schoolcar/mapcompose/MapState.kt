@@ -3,7 +3,7 @@ package com.cyxbs.pages.schoolcar.mapcompose
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
-import com.cyxbs.components.view.subsampling.gesture.SubsamplingTransformState
+import io.github.tilestream.subsampling.gesture.SubsamplingTransformState
 
 /**
  * description ： 地图的状态

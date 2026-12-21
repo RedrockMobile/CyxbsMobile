@@ -22,10 +22,13 @@ import com.cyxbs.pages.schoolcar.model.SchoolCarRepository
 import com.cyxbs.pages.schoolcar.ui.CarMarkerState
 import com.cyxbs.pages.schoolcar.ui.StationMarkerState
 import com.cyxbs.pages.schoolcar.ui.UserPositionMarkerState
-import com.cyxbs.pages.schoolcar.utils.downloadMapImage
-import com.cyxbs.pages.schoolcar.utils.isFileExist
+import com.cyxbs.pages.schoolcar.utils.createSchoolCarTileImageStore
 import com.cyxbs.pages.schoolcar.widget.CarInfoBtsState
 import com.cyxbs.pages.schoolcar.widget.LineSelectorItem
+import io.github.tilestream.loader.TileImageLoadRequest
+import io.github.tilestream.loader.TileImageLoadResult
+import io.github.tilestream.loader.TileImageLoader
+import io.github.tilestream.subsampling.SubsamplingImageSource
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -68,9 +71,12 @@ abstract class CommonSchoolCarViewModel : BaseViewModel() {
 
 	// map的state
 	val mapState = MapState()
+	val mapImageSource = mutableStateOf<SubsamplingImageSource?>(null)
+	private val mapImageStore = createSchoolCarTileImageStore()
+	private val mapImageLoader = TileImageLoader(mapImageStore)
 
 	// downloadingDialog
-	val downProgressDialogState = mutableStateOf(!isFileExist())
+	val downProgressDialogState = mutableStateOf(false)
 	val downProgress = mutableStateOf(0f)
 	val downErrorDialogState = mutableStateOf(false)
 
@@ -172,25 +178,40 @@ abstract class CommonSchoolCarViewModel : BaseViewModel() {
 	}
 
 	private fun checkAndDownloadMap() {
-		if (isFileExist()) {
-			closeDownLoadProgressDialog()
-			return
-		}
 		launchByViewModelScope {
+			mapImageStore.readCached()?.let { cached ->
+				mapImageSource.value = cached.source
+				closeDownLoadProgressDialog()
+			}
 			model.getMapConfig().onSuccess { mapStatic ->
-				openDownLoadProgressDialog()
-				try {
-					downloadMapImage(mapStatic.mapUrl) { current, total ->
-						downProgress.value = if (total > 0) current.toFloat() / total.toFloat() else 0f
+				when (val result = mapImageLoader.load(
+					request = TileImageLoadRequest(url = mapStatic.mapUrl),
+					onDownloadStart = {
+						downProgress.value = 0f
+						openDownLoadProgressDialog()
+					},
+					onProgress = { progress ->
+						downProgress.value = progress
+					},
+				)) {
+					is TileImageLoadResult.Success -> {
+						mapImageSource.value = result.source
+						closeDownLoadProgressDialog()
 					}
-					closeDownLoadProgressDialog()
-				} catch (_: Exception) {
-					closeDownLoadProgressDialog()
-					downErrorDialogState.value = true
+					is TileImageLoadResult.Failure -> {
+						closeDownLoadProgressDialog()
+						if (result.fallbackSource != null) {
+							mapImageSource.value = result.fallbackSource
+						} else if (mapImageSource.value == null) {
+							downErrorDialogState.value = true
+						}
+					}
 				}
 			}.onFailure {
 				closeDownLoadProgressDialog()
-				downErrorDialogState.value = true
+				if (mapImageSource.value == null) {
+					downErrorDialogState.value = true
+				}
 			}
 		}
 	}
