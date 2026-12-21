@@ -15,7 +15,7 @@ function verifyCommit(attributes, expectedSha, requiredOnCompletion = false) {
   }
 }
 
-/** 日常归档用分支，正式重打与拒审修复用固定标签。新标签可能稍后才同步到 Cloud。 */
+/** 日常归档用分支，正式重打与补发用固定标签。新标签可能稍后才同步到 Cloud。 */
 async function findRef(repositoryId, ref) {
   let page = `/v1/scmRepositories/${encodeURIComponent(repositoryId)}/gitReferences?limit=200`;
   while (page) {
@@ -100,6 +100,10 @@ async function waitForBuild(runId, expectedSha) {
     verifyCommit(attributes, expectedSha, attributes.executionProgress === 'COMPLETE');
     if (attributes.executionProgress === 'COMPLETE') {
       if (attributes.completionStatus !== 'SUCCEEDED') {
+        // 只在 Cloud 明确报告构建失败时建修复分支。查询超时、取消、签名配置预检失败不触发。
+        if (['FAILED', 'ERRORED'].includes(attributes.completionStatus)) {
+          appendFileSync(required('GITHUB_OUTPUT'), 'cloud_failed=true\n');
+        }
         throw new Error(`${label} 未成功，状态为 ${attributes.completionStatus}。`);
       }
       const { data: actions } = await request(`${path}/actions?limit=200`);

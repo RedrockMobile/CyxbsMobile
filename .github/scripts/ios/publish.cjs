@@ -23,7 +23,7 @@ function readMergedRelease() {
       || (fix ? !fixSourceNumber(pr) : pr.head.ref !== 'develop')
       || pr.head.repo?.full_name !== required('GITHUB_REPOSITORY')
       || !/^[0-9a-f]{40}$/.test(source) || !/^[0-9a-f]{40}$/.test(merge)) {
-    throw new Error('iOS 提审要求本仓库正式发版或拒审修复 PR 已合入 release。');
+    throw new Error('iOS 提审要求本仓库正式发版或补发 PR 已合入 release。');
   }
   // 在脚本根目录加载双端共用的 PR 解析器，主进程仍在仓库根目录核对提交。
   const plan = JSON.parse(execFileSync('python3', ['-m', 'release.pr'], {
@@ -72,8 +72,8 @@ function readCandidate(pr, plan, fix) {
     const candidate = JSON.parse(required('IOS_ARCHIVE_CANDIDATE'));
     if (plan.android !== null || candidate.sourceSha !== fix.sha
         || candidate.version !== plan.version || fix.version !== plan.version
-        || !candidate.buildId || candidate.buildId === fix.buildId) {
-      throw new Error('拒审修复必须使用当前提交为原 iOS 版本重新归档的新构建。');
+        || !candidate.buildId || candidate.buildId === fix.rejected?.buildId) {
+      throw new Error('补发必须使用当前提交为原 iOS 版本重新归档的新构建。');
     }
     return candidate;
   }
@@ -315,8 +315,10 @@ async function main() {
   }
   const candidate = resolveBuild(readCandidate(pr, plan, fix));
   const app = await readVerifiedApp(candidate);
-  if (!fix) await checkDistribution(app.id);
-  const version = await getAppStoreVersion(app, candidate.version, fix);
+  // 仅 Apple 拒审允许替换已绑定的 Build。归档失败后的补发属于首次送审。
+  const rejected = fix?.rejected;
+  if (!rejected) await checkDistribution(app.id);
+  const version = await getAppStoreVersion(app, candidate.version, rejected);
   const buildId = version.relationships?.build?.data?.id;
   const state = version.attributes.appVersionState || version.attributes.appStoreState;
   const editable = ['PREPARE_FOR_SUBMISSION', 'READY_FOR_REVIEW'].includes(state);
@@ -325,11 +327,11 @@ async function main() {
     'PROCESSING_FOR_DISTRIBUTION', 'PROCESSING_FOR_APP_STORE', 'READY_FOR_DISTRIBUTION',
     'READY_FOR_SALE', 'REPLACED_WITH_NEW_VERSION',
   ].includes(state);
-  if (fix && (version.id !== fix.versionId || app.id !== fix.appId)) {
+  if (rejected && (version.id !== rejected.versionId || app.id !== rejected.appId)) {
     throw new Error('修复包对应的 Apple 应用或版本已变化，停止提审。');
   }
-  if (fix && !submitted) {
-    await resubmitFix(version, app, plan.ios, candidate, fix);
+  if (rejected && !submitted) {
+    await resubmitFix(version, app, plan.ios, candidate, rejected);
   } else if (buildId && buildId !== candidate.buildId) {
     throw new Error(`App Store ${candidate.version} 已选用了其他 Build，请核对版本。`);
   } else if (editable) {
@@ -346,7 +348,7 @@ async function main() {
   const review = {
     versionId: version.id, buildId: candidate.buildId, appId: app.id,
     version: candidate.version, buildNumber: candidate.buildNumber, sourceSha: candidate.sourceSha,
-    // 复用外测包时符号保存在原日常运行中。拒审修复沿用首次发版的 Release，不能另发一份。
+    // 复用外测包时符号保存在原日常运行中。补发沿用首次发版的 Release，不能另发一份。
     symbolsRunId: candidate.dailyRunId || required('GITHUB_RUN_ID'),
     releaseTag: fix?.releaseTag || pr.title,
     // 固定本次送审的文案，审核期间即使有人编辑 PR 也不会改变 GitHub 发布内容。

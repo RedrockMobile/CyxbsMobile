@@ -120,7 +120,7 @@ module.exports = async function postReleaseSummary({ github, context, core }) {
         lines.push('尚未确认能否复用 TestFlight 包，请查看 `iOS / Check Release Build Reuse` 日志。');
       }
     } else if (plan.ios && eventPr.head.ref.startsWith('ios-fix/')) {
-      lines.push('', '本次只补发被拒的 iOS 版本。合入后 Xcode Cloud 按修复提交归档并直接送审，GitHub 同时将修复同步到 develop。发生冲突时会在这里提醒开发手动同步。');
+      lines.push('', '本次只补发 iOS。合入后 Xcode Cloud 按修复提交归档并直接送审，GitHub 同时将修复同步到 develop。审核通过后把 iOS 文案和 dSYM 补到原版本的 GitHub Release。');
     } else if (plan.ios) {
       lines.push('', '联调分支只跑 iOS 模拟器测试，不上传 TestFlight。');
     }
