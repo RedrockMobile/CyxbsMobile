@@ -55,11 +55,11 @@ flowchart LR
 
 | 发布范围 | 标题示例 | [PR 模板](PULL_REQUEST_TEMPLATE/release.md)怎么填 |
 | --- | --- | --- |
-| 双端 | `v7.0.0-94` | 填「通用发版文案」即可。通用文案留空时，必须分别填写两端的文案 |
-| 仅 Android | `v7.0.0-94-android` | 填「通用发版文案」或「Android 单独发版文案」，忽略 iOS 文案 |
-| 仅 iOS | `v7.0.0-94-ios` | 填「通用发版文案」或「iOS 单独发版文案」，忽略 Android 文案 |
+| 双端 | `v7.0.0-94` | 分别在 `## Android` 和 `## iOS` 下填写文案 |
+| 仅 Android | `v7.0.0-94-android` | 填 `## Android`，忽略 iOS 段 |
+| 仅 iOS | `v7.0.0-94-ios` | 填 `## iOS`，忽略 Android 段 |
 
-**单独发版文案只覆盖对应平台的通用文案。** 例如双端发版时，如果填写了通用文案和 iOS 单独发版文案，Android 就使用通用文案，iOS 只使用自己的文案。每端最终使用的文案须为 **30～4000 个字符**。
+保留所发平台的二级标题，每段正文写 **30～4000 个字符**。GitHub Release 只展示本次发布的平台，单端也保留标题。Android 更新弹窗和 App Store 只展示各自的正文。
 
 | 核对项 | 填写规则 |
 | --- | --- |
@@ -80,13 +80,13 @@ flowchart LR
 
 GitHub Release 的标题和标签与发版 PR 标题一致。Android 客户端会跳过仅含 iOS 的 Release。
 
-| 发布范围 | Release 标签示例 | 更新 `latest` | dSYM |
+| 发布范围 | Release 标签示例 | 更新 `latest` | GitHub Release 正文和附件 |
 | --- | --- | --- | --- |
-| 双端 | `v7.0.1-95` | 是 | Apple 审核通过后追加到 Android 创建的同一条 Release |
-| 仅 Android | `v7.0.1-95-android` | 是 | 无 |
-| 仅 iOS | `v7.0.1-95-ios` | GitHub 默认规则 | Apple 审核通过后创建独立 Release 并上传 |
+| 双端 | `v7.0.1-95` | 是 | 先发布 Android 段和 APK。Apple 审核通过后，向同一条 Release 追加 iOS 段和 dSYM |
+| 仅 Android | `v7.0.1-95-android` | 是 | 只发布 Android 段和 Android 附件 |
+| 仅 iOS | `v7.0.1-95-ios` | GitHub 默认规则 | 审核通过后创建独立 Release，发布 iOS 段和 dSYM |
 
-拒审修复沿用原发版的标签。Android 的 APK、mapping 和路由表文件名保留完整标签，应用内版本号不含平台后缀。下表以双端发版为例。
+拒审修复沿用原发版的标签。补发通过后，CI 采用补发 PR 提审时的 iOS 文案，保留原 Android 文案和附件。Android 的 APK、mapping 和路由表文件名保留完整标签，应用内版本号不含平台后缀。下表以双端发版为例。
 
 | 文件名示例 | 用途 |
 | --- | --- |

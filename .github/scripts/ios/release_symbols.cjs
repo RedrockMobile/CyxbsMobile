@@ -54,12 +54,23 @@ async function releaseForBuild({ github, context }, review) {
   return release;
 }
 
-/** 审核通过后原样发布 Actions ZIP。已上传但通知失败时只核对摘要，禁止覆盖已有同名文件。 */
+/** 审核通过才发布当前 Build 的文案和符号。重试时复用已校验的附件，保留 Android 原文。 */
 async function publishSymbols(client, review) {
   const { github, context } = client;
+  const { releaseTag: tag, sourceSha, githubNotes } = review;
+  if (!githubNotes) throw new Error('提审记录缺少 iOS 发版文案。');
   const artifact = await findSymbols(client, review);
   const name = symbolName(review.releaseTag, review.buildNumber, artifact.created_at);
   let release = await releaseForBuild(client, review);
+  // 双端只追加一次。若有人手动编辑过 iOS 段，停止并提示核对，不覆盖已有内容。
+  const body = release?.body?.replaceAll('\r\n', '\n').trim() || '';
+  const dual = !tag.endsWith('-ios');
+  if (dual && !body.startsWith('## Android\n')) throw new Error('目标 Release 缺少 Android 文案。');
+  const currentNotes = body.match(/^## iOS(?:\n[\s\S]*)?$/m)?.[0];
+  const append = dual && !currentNotes;
+  if (release && !append && currentNotes !== githubNotes) {
+    throw new Error('已有 iOS 文案与本次提审记录不一致。');
+  }
   // 重跑归档附件步骤可能改变时间戳。按完整 Build 前缀查重，避免上传第二份同构建附件。
   const prefix = name.replace(/\d{8}-\d{4}\.zip$/, '');
   let asset = release?.assets.find(item => item.name.startsWith(prefix) && item.name.endsWith('.zip'));
@@ -73,10 +84,9 @@ async function publishSymbols(client, review) {
     }
     // 独立发版先验证 ZIP 再创建标签，避免错误的下载留下空 Release。
     if (!release) {
-      const { releaseTag: tag, sourceSha, number, buildNumber } = review;
       ({ data: release } = await github.rest.repos.createRelease({
         ...context.repo, tag_name: tag, name: tag, target_commitish: sourceSha,
-        body: `iOS Build ${buildNumber} · 发版 PR #${number}`,
+        body: githubNotes,
       }));
     }
     ({ data: asset } = await github.rest.repos.uploadReleaseAsset({
@@ -85,6 +95,12 @@ async function publishSymbols(client, review) {
     }));
   }
   if (asset.state !== 'uploaded' || asset.digest !== artifact.digest) throw new Error(`${name} 的上传结果不匹配。`);
+  // 先核验 dSYM 再更新正文。若正文更新失败，下次只需补写文案。
+  if (append) {
+    await github.rest.repos.updateRelease({
+      ...context.repo, release_id: release.id, body: `${body}\n\n${githubNotes}`,
+    });
+  }
   return asset.browser_download_url;
 }
 

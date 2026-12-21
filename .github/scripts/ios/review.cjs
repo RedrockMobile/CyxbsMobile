@@ -54,6 +54,8 @@ function submissionBody(review) {
     `<!-- cyxbs-ios-review ${versionId} ${buildId} ${appId} ${title} ${sourceSha} -->`,
     `<!-- cyxbs-ios-progress ${buildNumber} ${releaseTag} ${symbolsRunId} ${checks} ${outcome} -->`,
     `**iOS ${title.slice(1).split('-')[0]} (${buildNumber})** ${status}`,
+    // 将文案与具体的 Apple Build 一起保存，每轮更新审核状态时原样带回。
+    ...(review.githubNotes ? ['', review.githubNotes] : []),
   ].join('\n');
 }
 
@@ -74,6 +76,7 @@ async function reviewRecords(client, pr) {
       const [, buildNumber, releaseTag, symbolsRunId, checks, outcome] = progress;
       if (releaseTag !== title && releaseTag !== title.replace(/-ios$/, '')) continue;
       Object.assign(review, { buildNumber, releaseTag, symbolsRunId, checks: Number(checks), outcome });
+      review.githubNotes = comment.body.replaceAll('\r\n', '\n').match(/^## iOS\n[\s\S]+/m)?.[0].trim();
     }
     const result = comments.find(c => c.body.startsWith(resultMarker(review)))?.body;
     records.push({ review, result, commentId: comment.id, createdAt: comment.created_at });
@@ -174,7 +177,7 @@ function rejectionGuide({ repo, serverUrl }, { number, title, sourceSha }, state
   if (state !== 'INVALID_BINARY') {
     lines.push(
       '', '**只需补材料**',
-      '按留言补齐资料，可沿用原构建重新提交。请在 Apple 后台跟进结果。',
+      '按留言补齐资料，可沿用原构建重新提交。请在 Apple 后台跟进结果，通过后手动补齐 GitHub Release 的 iOS 文案和 dSYM。',
     );
   }
   return [
@@ -246,8 +249,8 @@ async function notifyReview(client, target, readApple = request, upload = publis
   });
   const root = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}`;
   const symbols = `[归档任务](${root}/actions/runs/${review.symbolsRunId})`;
-  const expired = () => finish(`已达到 ${maxChecks} 次审核查询上限，未撤回提审。请在 App Store Connect 跟进，通过后从${symbols}手动补传 dSYM。`);
-  const manual = () => finish(`✅ App Store 审核已通过。dSYM 上传失败，请从${symbols}手动补传到 \`${review.releaseTag}\`。`);
+  const expired = () => finish(`已达到 ${maxChecks} 次审核查询上限，未撤回提审。请在 App Store Connect 跟进，通过后补齐 GitHub Release 的 iOS 文案，并从${symbols}手动补传 dSYM。`);
+  const manual = () => finish(`✅ App Store 审核已通过。GitHub Release 更新失败，请核对 \`${review.releaseTag}\` 的 iOS 文案和 dSYM，按需从${symbols}补传附件，并按提审评论补齐 iOS 段。`);
   if (!review.symbolsRunId) return finish('缺少原归档记录，已停止自动跟踪，请手动核对审核结果和符号。');
   // 只有最终通知写入失败时才会再次读到已处理的状态，此时只补发通知。
   if (review.outcome === 'manual') return manual();
@@ -284,7 +287,7 @@ async function notifyReview(client, target, readApple = request, upload = publis
         url = await upload(client, { ...review, mergeSha: pr.merge_commit_sha });
         break;
       } catch (error) {
-        console.warn(`dSYM 第 ${attempt + 1} 次上传失败，${error.message}`);
+        console.warn(`iOS 文案和 dSYM 第 ${attempt + 1} 次发布失败，${error.message}`);
       }
     }
   } else {

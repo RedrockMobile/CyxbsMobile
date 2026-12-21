@@ -349,6 +349,8 @@ async function main() {
     // 复用外测包时符号保存在原日常运行中。拒审修复沿用首次发版的 Release，不能另发一份。
     symbolsRunId: candidate.dailyRunId || required('GITHUB_RUN_ID'),
     releaseTag: fix?.releaseTag || pr.title,
+    // 固定本次送审的文案，审核期间即使有人编辑 PR 也不会改变 GitHub 发布内容。
+    githubNotes: `## iOS\n\n${plan.ios.replaceAll('\r\n', '\n')}`,
   };
   appendFileSync(required('GITHUB_OUTPUT'), `review=${JSON.stringify(review)}\n`);
 }

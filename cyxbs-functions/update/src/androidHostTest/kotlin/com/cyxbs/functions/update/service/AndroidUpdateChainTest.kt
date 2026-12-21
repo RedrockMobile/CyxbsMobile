@@ -27,8 +27,9 @@ class AndroidUpdateChainTest {
   private val apk = "$releases/download/v7.0.1-95/CyxbsMobile-v7.0.1-95.Apk"
   private val cdn = "https://cdn.redrock.team/app/掌上重邮.apk"
   private val manifest = """{"version_name":"7.0.1","version_code":95,"apk_url":"$apk","update_content":"更新"}"""
+  private val notes = """## Android\n\n更新\n\n## iOS\n\n苹果更新"""
   private val release = """
-    {"tag_name":"v7.0.1-95","body":"更新","assets":[
+    {"tag_name":"v7.0.1-95","body":"$notes","assets":[
       {"browser_download_url":"$releases/download/v7.0.1-95/cyxbsAppUpdate.json"},
       {"browser_download_url":"$apk"}
     ]}
@@ -64,12 +65,34 @@ class AndroidUpdateChainTest {
       when (url) {
         in proxyApi -> release.replace("v7.0.1-95", "v7.0.1-95-ios")
         api -> release.replace("v7.0.1-95", "v7.0.1-95-android")
+          .replace(notes, """## Android\r\n\r\n第一行\r\n\r\n📅 第二行""")
         else -> throw IOException("清单不可用")
       }
     }
     assertEquals("7.0.1", info.versionName)
     assertEquals(95L, info.versionCode)
     assertEquals(apk.replace("v7.0.1-95", "v7.0.1-95-android"), info.apkUrl)
+    assertEquals("第一行\n\n📅 第二行", info.updateContent)
+  }
+
+  /** 无分段、空段和只含 iOS 文案的记录不能作为更新内容，继续从历史记录读取 Android 段。 */
+  @Test
+  fun skipsMissingAndroidNotes() = runTest {
+    val proxy = proxies.first()
+    val valid = release.replace(notes, """## iOS\n苹果更新\n## Android\n安卓更新\n## 其他\n附注""")
+    val info = chain.request { url ->
+      when (url) {
+        proxy + api -> release.replace(notes, "旧版更新")
+        proxy + history + 1 -> listOf(
+          release.replace("\"$notes\"", "null"),
+          release.replace(notes, """## iOS\n苹果更新"""),
+          release.replace(notes, """## Android\n\n## iOS\n苹果更新"""),
+          valid,
+        ).joinToString(",", "[", "]")
+        else -> throw IOException("清单不可用")
+      }
+    }
+    assertEquals("安卓更新", info.updateContent)
   }
 
   /** iOS 占用 Latest 时沿同一代理翻页，跳过非正式版本和无 APK 的记录，找到正式包立即停止。 */
@@ -81,7 +104,7 @@ class AndroidUpdateChainTest {
     val draft = release.replaceFirst("{", """{"draft":true,""")
     val beta = release.replaceFirst("{", """{"prerelease":true,""")
     val missingApk = release.replace(apk, "$apk.zip")
-    val android = release.replace("v7.0.1-95", "v7.0.2-96-android").replace("\"更新\"", "null")
+    val android = release.replace("v7.0.1-95", "v7.0.2-96-android")
     val calls = mutableListOf<String>()
     val info = chain.request { url ->
       calls += url
@@ -95,7 +118,7 @@ class AndroidUpdateChainTest {
     assertEquals(listOf(website) + proxyJson + listOf(proxy + api, proxy + history + 1, proxy + history + 2), calls)
     assertEquals(96L, info.versionCode)
     assertEquals("7.0.2", info.versionName)
-    assertEquals("", info.updateContent)
+    assertEquals("更新", info.updateContent)
     assertEquals(proxy + apk.replace("v7.0.1-95", "v7.0.2-96-android"), info.apkUrl)
   }
 

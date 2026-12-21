@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import Mock
 
 from release.merged import find_merged_pr, release_targets
+from release.pr import parse_release_pr
 
 
 class MergedReleaseTest(unittest.TestCase):
@@ -39,7 +40,7 @@ class MergedReleaseTest(unittest.TestCase):
 
     def test_platforms(self):
         """平台后缀决定哪些任务能读发布凭据，联调和补发不能越权。"""
-        self.pr["body"] = "本次更新说明" * 8
+        self.pr["body"] = "## Android\n" + "安卓文案" * 8 + "\n## iOS\n" + "苹果文案" * 8
         for suffix, android, ios in [("", True, True), ("-android", True, False), ("-ios", False, True)]:
             self.pr["title"] = "v7.0.1-95" + suffix
             self.assertEqual(release_targets(self.pr), {"android": android, "ios": ios})
@@ -51,3 +52,19 @@ class MergedReleaseTest(unittest.TestCase):
         for title in ("v7.0.1-95", "sync-release"):
             self.pr["title"] = title
             self.assertRaises(ValueError, release_targets, self.pr)
+
+    def test_platform_notes(self):
+        """双端不能共用未分段的正文，单端忽略未选中的文案，已打开的 PR 可沿用原平台标题。"""
+        android, ios = "安卓文案" * 8, "苹果文案" * 8
+        title = "v7.1.0-95"
+        body = f"## Android\n{android}\n## iOS\n{ios}"
+        plan = parse_release_pr(title, body)
+        self.assertEqual((plan["android"], plan["ios"]), (android, ios))
+        old = body.replace("Android", "Android 单独发版文案（可选）").replace("iOS", "iOS 单独发版文案（可选）")
+        self.assertEqual(parse_release_pr(title, old), plan)
+        self.assertEqual(parse_release_pr(title + "-android", body.replace(ios, "短"))["ios"], None)
+        self.assertEqual(parse_release_pr(title + "-ios", f"## iOS\n{ios}")["ios"], ios)
+        for invalid in (android, f"## 通用发版文案\n{android}", f"## iOS\n{ios}",
+                        f"## Android\n{android}\n## iOS\n<!-- 提示 -->", body + f"\n## iOS\n{ios}"):
+            with self.subTest(body=invalid):
+                self.assertRaises(ValueError, parse_release_pr, title, invalid)
