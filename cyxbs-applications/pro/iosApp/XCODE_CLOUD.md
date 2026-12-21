@@ -24,6 +24,8 @@
 3. 保留现有的 `embedAndSignAppleFrameworkForXcode` 与 `syncComposeResourcesForIos`，不跳过 Kotlin 编译。
 4. 提交 `Podfile.lock`，升级依赖时在本地执行 `IS_SIMULATOR=0 pod install` 并一起提交锁文件；云端不运行 `pod update`。安装失败最多重试 3 次，每次间隔 10 秒，以处理 GitHub clone 的临时 502 等下载失败；持续失败仍会终止构建。
 
+仅 Xcode Cloud 通过本机临时代理下载 Maven 依赖。默认逐个下载，Gradle 编译仍可并行。在工作流 **GitHub Actions - iOS Distribution → Environment** 添加普通环境变量 `IOS_CLOUD_MAVEN_DOWNLOAD_CONCURRENCY`，填正整数即可调整下载上限。根工程和 `build-logic` 共用该上限。脚本从临时检出传递这个数字，编译结束就关闭代理。
+
 CocoaPods 公共 Specs 使用 CDN，避免在每次全新 Cloud 环境克隆整个 Specs 仓库。保留阿里云 Specs 源以解析 HTTPDNS 依赖。
 
 ## 首次连接
@@ -39,11 +41,12 @@ Xcode Cloud 的工作流保存在 Apple 服务端；仓库里的 shell 脚本不
 
 ## 由 GitHub 启动的统一工作流
 
-日常外测和正式发版共用 `GitHub Actions - iOS Distribution` 工作流。日常包从 `develop` 归档，拒审修复包从包含补发 PR 号、版本号和 Gradle 构建号的标签归档，例如 `ios-fix-pr-43-7.0.0-94`。只添加一个 iOS **Archive** 动作，使用正式 Scheme 的 Release 配置。将「分发准备」设为 **App Store Connect**（`APP_STORE_ELIGIBLE`），把工作流 ID 填入 [GitHub 发布环境](../../../.github/CI.md#ios-发布配置) `github-ios-distribution` 的 `CYXBS_XCODE_CLOUD_WORKFLOW_ID`。
+日常外测和正式发版共用 `GitHub Actions - iOS Distribution` 工作流。日常包从 `develop` 归档，归档失败或拒审后的修复包从包含补发 PR 号、版本号和 Gradle 构建号的标签归档，例如 `ios-fix-pr-43-7.0.0-94`。只添加一个 iOS **Archive** 动作，使用正式 Scheme 的 Release 配置。将「分发准备」设为 **App Store Connect**（`APP_STORE_ELIGIBLE`），把工作流 ID 填入 [GitHub 发布环境](../../../.github/CI.md#ios-发布配置) `github-ios-distribution` 的 `CYXBS_XCODE_CLOUD_WORKFLOW_ID`。
 
 所有归档都具备商店提审资格。正式发版复用同一提交、同一版本的日常包。没有可复用包时，按固定标签（如 `ios-release-pr-42-7.1.0-95`）归档，直接提交商店审核，联调 PR 只跑模拟器测试。拒审期间暂停日常归档和外测，[修复 PR](../../../.github/RELEASE_TROUBLESHOOTING.md#ios-拒审后补发) 合入后再触发 Cloud，核对修复提交后重新送审。
 
-- 关闭分支推送、PR 和定时自动触发，检查已有工作流是否也会构建同一提交。不要添加自动分发到测试组的 Post-action，GitHub 会先核对 Build。
+- 在「启动条件 → 手动启动」中保留 `develop` 分支，启用「标签 → 自定标签」，添加「开头为」`ios-release-pr-` 和 `ios-fix-pr-` 两条前缀规则。缺少对应规则时，GitHub 请求归档会收到 HTTP 409。
+- 关闭分支推送、标签变更、PR 和定时自动触发，检查已有工作流是否也会构建同一提交。不要添加自动分发到测试组的 Post-action，GitHub 会先核对 Build。
 - App 和 Widget 均启用自动签名，使用上面的 Team ID 和 App Group。将产品 Settings 的 **Next Build Number** 设置为高于已有构建号的值，后续由 Cloud 递增。
 - Xcode 构建时从当前提交的 [gradle.properties](../../../gradle.properties) 读取 `cyxbs.versionName`，将去掉后缀的版本号写入 App 和 Widget 的构建目录。正式重打或补发时，`ci_post_clone.sh` 从 `CI_GIT_REF` 读取标签中的版本和项目构建号，仅修改本次 Cloud 临时检出。
 - 不要设置 `OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED=YES`，否则会跳过 Kotlin 编译。请保留发布归档及 dSYM，供崩溃符号化使用。
