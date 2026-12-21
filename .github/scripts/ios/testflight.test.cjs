@@ -154,7 +154,7 @@ function fixture(t, pull, audience = 'APP_STORE_ELIGIBLE') {
         return Response.json({ data: { id: 'cloud', attributes: { number: 77 } } });
       case '/v1/ciBuildRuns/cloud':
         return Response.json({ data: { attributes: {
-          number: 77, sourceCommit: { commitSha: state.sha }, executionProgress: 'COMPLETE', completionStatus: 'SUCCEEDED',
+          number: 77, sourceCommit: { commitSha: state.sha }, executionProgress: 'COMPLETE', completionStatus: state.completion || 'SUCCEEDED',
         } } });
       case '/v1/ciBuildRuns/cloud/actions':
         return Response.json({ data: [{ id: 'archive-action', attributes: { actionType: 'ARCHIVE', completionStatus: 'SUCCEEDED' } }] });
@@ -426,6 +426,18 @@ test('Apple 已拒审时，develop 不启动 Cloud，已经上传的包也不分
   await assert.rejects(main('distribute'), /暂停 develop/);
   assert.deepEqual(state.writes, []);
   assert.equal(existsSync(state.daily), false);
+});
+
+test('Cloud 明确失败才通知建分支，取消构建不触发', async t => {
+  const state = fixture(t, pr('develop', 'release', true));
+  const target = { sha: state.sha, tag: `ios-release-pr-42-${version}-94`, version };
+  state.tag = `refs/tags/${target.tag}`;
+  state.completion = 'CANCELED';
+  await assert.rejects(archiveRelease(target), /CANCELED/);
+  assert.equal(existsSync(process.env.GITHUB_OUTPUT), false);
+  state.completion = 'FAILED';
+  await assert.rejects(archiveRelease(target), /FAILED/);
+  assert.equal(readFileSync(process.env.GITHUB_OUTPUT, 'utf8'), 'cloud_failed=true\n');
 });
 
 test('仅为原被拒版本从固定标签归档修复包，不写入 develop 记录', async t => {

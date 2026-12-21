@@ -28,6 +28,8 @@ jobs:
       fix_sha: ${{ steps.fix.outputs.result }}
     permissions:
       contents: read
+      # 补发时核对原 PR 的最后一次归档和提审任务。
+      actions: read
       pull-requests: read
     steps:
       - name: Check whether the PR can run candidate tests
@@ -42,9 +44,9 @@ jobs:
             echo '::error::发版候选 PR 必须来自本仓库。'
             exit 1
           fi
-          # 修复分支的完整名称和补发标题由后面的 verifyFix 对照原拒审记录核验。
+          # 修复分支的完整名称和补发标题由 verifyFix 对照原发版记录核验。
           if [ "$HEAD_REF" != develop ] && [ "$HEAD_REF" != release-test ] && [[ "$HEAD_REF" != ios-fix/* ]]; then
-            echo '::error::仅允许 develop、release-test 或已拒审的修复分支（如 ios-fix/pr42_7.0.0_94）。'
+            echo '::error::仅允许 develop、release-test 或归档失败、拒审后的修复分支（如 ios-fix/pr42_7.0.0_94）。'
             exit 1
           fi
           if [ "$IS_DRAFT" != false ]; then
@@ -69,7 +71,7 @@ jobs:
           sparse-checkout: |
             .github/scripts/ios
             .github/scripts/release
-      - name: 核对被拒的原 PR 和修复分支提交
+      - name: 核对原 PR 的归档失败或拒审记录及修复提交
         id: fix
         if: startsWith(github.head_ref, 'ios-fix/')
         uses: actions/github-script@v9

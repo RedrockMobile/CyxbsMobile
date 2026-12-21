@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 复用日常包时不创建标签。重新归档和拒审修复都固定通过测试的源提交。
+  # 复用日常包时不创建标签。重新归档和补发都固定通过测试的源提交。
   pin_source:
     name: Pin Release Source
     if: github.event_name == 'push' && github.ref == 'refs/heads/release' && fromJSON(inputs.pr).merge_commit_sha == github.sha
@@ -65,7 +65,8 @@ jobs:
               const { pinFix } = require('./.github/scripts/ios/fix.cjs');
               const fix = await pinFix({ github, context });
               core.setOutput('fix', fix);
-              core.setOutput('archive', { sha: fix.sha, tag: fix.tag, version: fix.version, fix });
+              // 归档失败时 Apple 没有被拒 Build，必须沿用首次提审的检查。
+              core.setOutput('archive', { sha: fix.sha, tag: fix.tag, version: fix.version, fix: fix.rejected });
             }
 
   # iOS 单端发版同步合并记录。双端发版由 Android 版本回写任务统一处理。
@@ -94,6 +95,7 @@ jobs:
     outputs:
       candidate: ${{ steps.archive.outputs.candidate }}
       archive_action_id: ${{ steps.archive.outputs.archive_action_id }}
+      cloud_failed: ${{ steps.archive.outputs.cloud_failed }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -107,6 +109,32 @@ jobs:
           XCODE_CLOUD_WORKFLOW_ID: ${{ vars.CYXBS_XCODE_CLOUD_WORKFLOW_ID }}
           IOS_ARCHIVE: ${{ needs.pin_source.outputs.archive }}
         run: node .github/scripts/ios/xcode_cloud_candidate.cjs
+
+  # 不给使用 Apple 密钥的归档任务写权限。只用已固定的标签提交建分支，不执行修复分支代码。
+  archive_fix:
+    name: Create Archive Fix Branch
+    needs: [pin_source, archive]
+    if: ${{ !cancelled() && needs.archive.result == 'failure' && needs.archive.outputs.cloud_failed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - uses: actions/github-script@v9
+        env:
+          MERGED_PR: ${{ inputs.pr }}
+          IOS_ARCHIVE: ${{ needs.pin_source.outputs.archive }}
+        with:
+          script: |
+            context.payload.pull_request = JSON.parse(process.env.MERGED_PR);
+            const { onArchiveFailure } = require('./.github/scripts/ios/fix.cjs');
+            await onArchiveFailure({ github, context }, JSON.parse(process.env.IOS_ARCHIVE));
 
   # 新归档的符号上传与提审并行，复用的日常包已经上传过符号。
   bugly:
