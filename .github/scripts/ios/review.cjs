@@ -10,14 +10,14 @@ const iosTitle = /^v(\d+\.\d+\.\d+)-([1-9]\d*)(?:-ios)?$/;
 const submitted = /^<!-- cyxbs-ios-review ([\w-]+) ([\w-]+) (\d+) (\S+) ([a-f0-9]{40}) -->/;
 const createFixLabel = '创建 iOS 修复分支';
 
-/** 分支沿用被拒 PR 的版本和 Gradle 构建号。Cloud 每次重新归档都会分配另一个构建号。 */
+/** 分支沿用原发版 PR 的版本和 Gradle 构建号。Cloud 每次重新归档都会分配另一个构建号。 */
 function fixBranchName(number, title) {
   const match = iosTitle.exec(title);
   if (!match) throw new Error('原发版标题缺少有效的 iOS 版本或构建号。');
   return `ios-fix/pr${number}_${match[1]}_${match[2]}`;
 }
 
-/** 仅接受分支名与补发标题一致的 iOS PR，返回用于查询拒审记录的原 PR 号。 */
+/** 仅接受分支名与补发标题一致的 iOS PR，返回用于核对发版记录的原 PR 号。 */
 function fixSourceNumber(pr) {
   const match = /^ios-fix\/pr([1-9]\d*)_/.exec(pr.head.ref);
   if (match && iosTitle.test(pr.title) && pr.title.endsWith('-ios')

@@ -4,7 +4,44 @@ const { execFileSync } = require('node:child_process');
 const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { verifyHistory, verifyFix, pinFix, syncRelease, notifySyncConflict } = require('./fix.cjs');
+const { verifyHistory, verifyFix, pinFix, syncRelease, notifySyncConflict, onArchiveFailure } = require('./fix.cjs');
+
+test('归档失败从固定 SHA 建分支，重跑保留修复提交，遇到错误基点只更新原通知', async () => {
+  const sha = 'a'.repeat(40);
+  const pr = { number: 42, title: 'v7.0.0-94', user: { login: 'author' }, merged_by: { login: 'merger' } };
+  const context = { payload: { pull_request: pr }, repo: { owner: 'owner', repo: 'project' }, runId: 5 };
+  const comments = [];
+  const refs = [];
+  let ancestor = sha;
+  const github = {
+    paginate: async () => comments,
+    rest: {
+      git: {
+        listMatchingRefs: async () => ({ data: refs }),
+        createRef: async ({ ref, sha }) => refs.push({ ref, object: { sha } }),
+      },
+      repos: { compareCommitsWithBasehead: async () => ({ data: { merge_base_commit: { sha: ancestor } } }) },
+      issues: {
+        listComments() {},
+        createComment: async ({ body }) => comments.push({ user: { login: 'github-actions[bot]' }, body }),
+        updateComment: async ({ body }) => { comments[0].body = body; },
+      },
+    },
+  };
+  const retry = () => onArchiveFailure({ github, context }, { sha });
+  await retry();
+  assert.deepEqual(refs, [{ ref: 'refs/heads/ios-fix/pr42_7.0.0_94', object: { sha } }]);
+  assert.match(comments[0].body, /@author @merger.*归档失败.*v7\.0\.0-94-ios/s);
+  refs[0].object.sha = 'b'.repeat(40);
+  await retry();
+  assert.match(comments[0].body, /保留现有/);
+  ancestor = 'c'.repeat(40);
+  await retry();
+  assert.match(comments[0].body, /人工核对/);
+  assert.equal(comments.length, 1);
+  assert.equal(refs.length, 1);
+  assert.equal(refs[0].object.sha, 'b'.repeat(40));
+});
 
 test('修复只接受原提交上的独立变更，禁止夹带 develop 新代码和版本预增', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'ios-fix-'));
@@ -69,8 +106,77 @@ test('修复只接受原提交上的独立变更，禁止夹带 develop 新代�
   pr.head.sha = fixed;
   await assert.rejects(verifyFix({ github, context }, cwd), /Update branch/);
   pr.head.sha = updated;
-  assert.equal((await verifyFix({ github, context }, cwd)).sha, fixed);
+  const rejected = await verifyFix({ github, context }, cwd);
+  assert.equal(rejected.sha, fixed);
+  assert.equal(rejected.rejected.buildId, 'old');
+  // 同一段 Git 历史模拟归档中断，未送审时没有被拒的旧 Build 可以替换。
+  const client = { github, context };
+  const review = github.paginate;
+  github.paginate = async () => [];
+  original.title = 'v7.0.0-94';
+  original.merge_commit_sha = previous;
+  const run = { id: 7, head_sha: previous, status: 'completed', conclusion: 'failure' };
+  const jobs = [
+    { name: 'iOS / Pin Release Source', conclusion: 'success' },
+    { name: 'iOS / Archive for App Store', conclusion: 'failure' },
+    { name: 'iOS / Submit for App Review', conclusion: 'skipped' },
+    { name: 'Android / Publish Release', conclusion: 'success' },
+  ];
+  github.rest.actions = {
+    listWorkflowRuns: async ({ head_sha }) => {
+      assert.equal(head_sha, previous);
+      return { data: { workflow_runs: [run] } };
+    },
+    listJobsForWorkflowRun: async ({ filter }) => {
+      assert.equal(filter, 'latest');
+      return { data: { jobs } };
+    },
+  };
+  await assert.rejects(verifyFix(client, cwd), /标签/);
+  refs.push({ ref: 'refs/tags/ios-release-pr-42-7.0.0-94', object: { sha: base } });
+  const archive = await verifyFix(client, cwd);
+  assert.equal(archive.rejected, undefined);
+  assert.equal(archive.releaseTag, 'v7.0.0-94');
+  assert.equal(archive.sha, fixed);
+  await t.test('补发本身归档失败，再次修复沿用双端 Release 和上次修复提交', async () => {
+    // #44 从 #43 合并 release 前的修复提交切出，避免带入开发版版本号。
+    const first = { ...pr, merged: true };
+    git('switch', '-q', '-c', 'second-fix', fixed);
+    const next = commit('fix', '再次修复归档');
+    git('merge', '-q', '--no-ff', '--no-edit', 'release');
+    const second = { ...pr, number: 44, base: { ref: 'release', sha: first.merge_commit_sha },
+      head: { repo, ref: 'ios-fix/pr43_7.0.0_94', sha: git('rev-parse', 'HEAD') } };
+    const rest = {
+      ...github.rest,
+      pulls: { get: async ({ pull_number }) => ({ data: pull_number === 43 ? first : original }) },
+      repos: { getCommit: async () => ({ data: { parents: [{ sha: fixed }, { sha: previous }] } }) },
+      git: { listMatchingRefs: async () => ({ data: [...refs, { ref: 'refs/tags/ios-fix-pr-43-7.0.0-94', object: { sha: fixed } }] }) },
+      actions: {
+        listWorkflowRuns: async ({ head_sha }) => ({ data: { workflow_runs: [
+          head_sha === previous ? run : { ...run, head_sha, id: 8 },
+        ] } }),
+        listJobsForWorkflowRun: async ({ run_id }) => ({ data: { jobs: run_id === 7 ? jobs : jobs.slice(0, 3) } }),
+      },
+    };
+    const retry = await verifyFix({ github: { ...github, rest }, context: { ...context, payload: { pull_request: second } } }, cwd);
+    assert.equal(retry.sha, next);
+    assert.equal(retry.releaseTag, 'v7.0.0-94');
+    assert.equal(retry.tag, 'ios-fix-pr-44-7.0.0-94');
+    git('switch', '-q', 'release');
+  });
+  original.title += '-ios';
+  await assert.rejects(verifyFix(client, cwd), /范围/);
+  jobs.pop();
+  assert.equal((await verifyFix(client, cwd)).releaseTag, 'v7.0.0-94-ios');
+  jobs[2].conclusion = 'failure';
+  await assert.rejects(verifyFix(client, cwd), /未提审/);
+  run.conclusion = 'success';
   pr.merged = true;
+  await assert.rejects(pinFix(client, cwd), /失败的发布运行/);
+  github.paginate = async () => (await review()).slice(0, 1);
+  await assert.rejects(verifyFix(client, cwd), /拒审记录/);
+  github.paginate = review;
+  refs.pop();
   const fix = await pinFix({ github, context }, cwd);
   assert.equal(fix.releaseTag, 'v7.0.0-94');
   assert.equal(fix.tag, 'ios-fix-pr-43-7.0.0-94');

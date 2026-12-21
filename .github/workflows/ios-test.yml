@@ -12,7 +12,7 @@ on:
         type: string
         required: false
       fix_sha:
-        description: 拒审补发时，指定合并 release 前的修复提交
+        description: iOS 补发时，指定合并 release 前的修复提交
         type: string
         required: false
 

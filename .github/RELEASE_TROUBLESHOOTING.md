@@ -1,6 +1,27 @@
 # 发版排障
 
-[返回正常发版流程](RELEASE.md) · [PR 检查失败](#pr-检查失败) · [发布任务失败](#发布任务失败) · [iOS 拒审后补发](#ios-拒审后补发) · [同步到 develop 失败](#同步到-develop-失败)
+[返回正常发版流程](RELEASE.md) · [PR 检查失败](#pr-检查失败) · [发布任务失败](#发布任务失败) · [iOS 归档失败](#ios-归档失败) · [iOS 拒审后补发](#ios-拒审后补发) · [同步到 develop 失败](#同步到-develop-失败)
+
+## iOS 归档失败
+
+```mermaid
+flowchart TD
+    FAIL["正式归档失败，尚未送审"] --> WHY{"Cloud 明确返回构建失败？"}
+    WHY -->|否| WAIT["先在 Cloud 确认构建状态<br/>排查超时、取消或配置问题"]
+    WHY -->|是| BRANCH["CI 从归档提交创建 ios-fix 分支<br/>同名分支保留原样，在原 PR 查看通知"]
+    BRANCH --> CHANGE{"需要改代码？"}
+    CHANGE -->|否| RETRY["只重跑原归档失败任务"]
+    CHANGE -->|是| FIX["在修复分支提交改动<br/>最后合并最新 release"]
+    FIX --> PR["向 release 发起仅 iOS 的补发 PR"]
+    PR --> TEST["模拟器通过并审批合入"]
+    TEST --> CLOUD["Cloud 归档修复提交并直接送审"]
+    CLOUD -->|通过| GH["补齐原版本的 iOS 文案和 dSYM"]
+    CLOUD -->|被拒| HELP["查看下方拒审流程"]
+```
+
+例如原 PR #42 发布 `v7.0.0-94`，在 `ios-fix/pr42_7.0.0_94` 修复后，补发标题写 `v7.0.0-94-ios`，正文填写 `## iOS`。保留原版本号，不要合入新版 `develop`。旧流程没建分支时，从标签 `ios-release-pr-42-7.0.0-94` 手动创建。
+
+只选重跑或补发其中一种。若补发 PR 本身归档失败，按该 PR 号和本次修复提交创建新分支。若需要改 GitHub 发布脚本，先走 [sync-release](RELEASE.md#只同步代码不发版) 同步规则，再走补发。
 
 ## iOS 拒审后补发
 
@@ -79,7 +100,7 @@ flowchart TD
 | Android 签名 | 打开 `Android / Request Signature` 日志里的签名运行。确认 `release` 已有 [android-sign.yml](workflows/android-sign.yml)，核对 [App 权限、团队成员和签名配置](CI.md#android-签名接入)。修复后从原 PR 重跑请求，不要手动发起独立签名。临时附件过期时从编译开始重跑 |
 | Android 版本检查 | PR 汇总会显示官网与 GitHub Release 的构建号差异。先按评论恢复落后的一边，再重跑本 PR 的 **Android / Check Release Version** |
 | 模拟器测试 | 查看失败步骤和测试附件，按 [CI 测试说明](CI.md#双端自动化测试)复现 |
-| iOS 构建包复用（`iOS / Check Release Build Reuse`） | 没勾选日常外测、归档不可用或版本不同，合入后会按标题重新归档，无需先发外测。若候选记录与提交不符，请检查 [日常归档](workflows/ios-daily.yml) 和发版 PR。正式归档失败重跑 `iOS / Archive for App Store`，提审失败只重跑 `iOS / Submit for App Review` |
+| iOS 构建包复用（`iOS / Check Release Build Reuse`） | 没勾选日常外测、归档不可用或版本不同，合入后会按标题重新归档，无需先发外测。若候选记录与提交不符，请检查 [日常归档](workflows/ios-daily.yml) 和发版 PR。正式归档失败见[归档排障](#ios-归档失败)，提审失败只重跑 `iOS / Submit for App Review` |
 
 ## 发布任务失败
 
