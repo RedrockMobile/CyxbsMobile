@@ -5,7 +5,6 @@ import android.net.ConnectivityManager
 import android.os.Bundle
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
-import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Condition
 import androidx.test.uiautomator.UiDevice
 import java.io.File
@@ -131,20 +130,9 @@ class AppFlowTest {
 
   /** 首次登录和退出重登都等待表单就绪，只提交一次，再分别检查登录响应和首页数据。 */
   private fun login() = with(phone) {
-    val consent = By.text("同意并继续")
-    // 重登可能只有协议勾选框，任一入口出现就继续，避免每次等满弹窗超时。
-    val agreement = By.desc("同意用户协议和隐私政策")
-    val entry = checkNotNull(device.wait(Condition<UiDevice, BySelector?> {
-      when {
-        it.hasObject(consent) -> consent
-        it.hasObject(agreement) -> agreement
-        else -> null
-      }
-    }, UI_TIMEOUT_MS)) { "未显示登录协议入口" }
-    if (entry === consent) {
-      tapText("同意并继续")
-      gone(consent)
-    } else tapDesc("同意用户协议和隐私政策")
+    // 重登时勾选框可能先于协议弹窗出现，等活动窗口内的入口停稳后只点一次。
+    tapTextOrDesc("同意并继续", "同意用户协议和隐私政策")
+    gone(By.text("同意并继续"))
     val student = requireNotNull(InstrumentationRegistry.getArguments().getString("mockTestStudent"))
     val password = "000000"
     fillField("login_student", student)

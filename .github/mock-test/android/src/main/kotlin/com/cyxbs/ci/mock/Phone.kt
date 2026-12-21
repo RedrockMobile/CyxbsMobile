@@ -100,6 +100,11 @@ internal class Phone(val device: UiDevice) {
   fun tapText(label: String) = activate(label) { text?.toString() == label }
   fun tapDesc(label: String) = activate(label) { contentDescription?.toString() == label }
 
+  /** 弹窗和底页提供同一操作时，每轮只查当前活动窗口，避免等待已被弹窗遮住的底页控件。 */
+  fun tapTextOrDesc(buttonText: String, description: String) = activate("$buttonText 或 $description") {
+    text?.toString() == buttonText || contentDescription?.toString() == description
+  }
+
   /** 只向指定标识的可编辑控件写入，避免输入框换行或键盘弹出后把值写到其他字段。 */
   fun fillField(tag: String, value: String) {
     val field = awaitNode(tag, clickable = false) { isEditable && isEnabled && hasTag(tag) }
