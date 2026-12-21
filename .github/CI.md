@@ -107,7 +107,9 @@ flowchart TD
 
 只有 `develop → release` 且包含 iOS 的 PR 才会运行 `iOS / Check Release Build Reuse`。没有可复用的包时，CI 会记录合入后重新打包的计划，检查也能通过。拒审修复和 `release-test` 联调会跳过这项检查。如果发版范围包含 iOS，模拟器测试就会照常运行。`Check Merge Eligibility` 会阻止联调分支合入。
 
-标题决定发版平台。`Check Release Notes` 对每个选中的平台优先校验单独发版文案，留空时才校验通用发版文案。填写示例见[填写发版 PR](RELEASE.md#填写发版-pr)。
+标题决定发版平台。`Check Release Notes` 分别校验所选平台的文案，缺少任一必填段就停止。填写示例见[填写发版 PR](RELEASE.md#填写发版-pr)。
+
+双端发版时，GitHub Release 先展示 Android 文案。iOS 通过审核后，CI 上传 dSYM，再将提审记录中的 iOS 文案追加到同一条 Release。仅发 iOS 时，审核通过后才创建 Release。官网和更新 JSON 只写 Android 正文，Android 通过 GitHub API 查更新时只读取 `## Android` 段。
 
 ## 合入后发布
 

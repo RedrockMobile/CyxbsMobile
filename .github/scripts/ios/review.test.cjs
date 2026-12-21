@@ -11,7 +11,7 @@ const release = {
 const review = { symbolsRunId: '123', versionId: 'version-id', buildId: 'build-id', appId: '974026615', version: '7.0.0', buildNumber: '77', sourceSha: release.head.sha };
 
 /** 在内存里模拟分页 PR、机器人评论和同一版本的 Apple 构建，不读真实凭据或发送消息。 */
-async function fixture(title = release.title) {
+async function fixture(title = release.title, githubNotes) {
   const original = structuredClone({ ...release, title });
   const pages = [[structuredClone(original)]];
   const comments = [];
@@ -50,7 +50,7 @@ async function fixture(title = release.title) {
     for (const data of pages) yield { data };
   };
   const client = { github, context };
-  assert.equal(await recordReview(client, { ...review, releaseTag: title }), true);
+  assert.equal(await recordReview(client, { ...review, releaseTag: title, githubNotes }), true);
   const apple = (state, buildId = review.buildId) => async path => {
     assert.equal(path, '/v1/appStoreVersions/version-id?include=build');
     return {
@@ -70,6 +70,34 @@ async function pendingReview(client) {
 }
 
 const upload = async () => 'https://github.com/symbols.zip';
+
+test('审核过程中保留提审时的分段文案，后续 PR 编辑不会改变 Release', async () => {
+  const notes = '## iOS\n\n1. 课表\n2. 清单';
+  const { client, apple, pages } = await fixture('v7.0.0-94-ios', notes);
+  pages[0][0].body = '合入后编辑过的文案';
+  await notifyReview(client, await pendingReview(client), apple('IN_REVIEW'));
+  assert.equal((await pendingReview(client)).githubNotes, notes);
+});
+
+test('双端被拒后，补发通过只向原标签发布补发时的 iOS 文案', async () => {
+  const { client, pages, apple } = await fixture(release.title, '## iOS\n\n原文案');
+  await notifyReview(client, await pendingReview(client), apple('REJECTED'), () => assert.fail('拒审不能发布'));
+  const fix = { ...release, number: 43, title: release.title + '-ios',
+    head: { ...release.head, ref: 'ios-fix/pr42_7.0.0_94', sha: 'c'.repeat(40) } };
+  pages[0].push(fix);
+  client.context.payload.pull_request = fix;
+  const sourceSha = 'b'.repeat(40);
+  client.github.rest.repos.getCommit = async () => ({ data: { parents: [{ sha: sourceSha }, { sha: 'd'.repeat(40) }] } });
+  const githubNotes = '## iOS\n\n补发文案';
+  await recordReview(client, { ...review, sourceSha, releaseTag: release.title, buildId: 'fixed', githubNotes });
+  fix.body = '送审后修改';
+  const sent = [];
+  await notifyReview(client, await pendingReview(client), apple('ACCEPTED', 'fixed'), async (_, approved) => {
+    sent.push([approved.releaseTag, approved.githubNotes]);
+    return upload();
+  }, async () => {});
+  assert.deepEqual(sent, [[release.title, githubNotes]]);
+});
 
 test('首次部署无待查记录时自动停用，旧任务重跑不能停掉新一轮审核', async () => {
   const { client, comments, stopped, pages } = await fixture();
@@ -294,7 +322,7 @@ test('最后一次查询通过也立即上传，同一任务间隔 10 秒重试 
   assert.equal(uploads, 4);
   assert.deepEqual(waits, [10000, 10000, 10000]);
   assert.equal(await pendingReview(client), undefined);
-  assert.match(comments.at(-1).body, /审核已通过.*上传失败.*actions\/runs\/123.*@author @merger/s);
+  assert.match(comments.at(-1).body, /审核已通过.*更新失败.*iOS 文案和 dSYM.*actions\/runs\/123.*@author @merger/s);
   await notifyReview(client, target, () => assert.fail('停止查 Apple'), fail);
   assert.equal(uploads, 4);
 });

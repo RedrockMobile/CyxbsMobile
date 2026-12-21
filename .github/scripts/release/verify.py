@@ -225,23 +225,34 @@ def github_release_files(artifacts: Path, tag: str) -> dict[str, Path]:
                                         artifacts / "cyxbsAppUpdate.json")}
 
 
+def android_release_body(artifacts: Path) -> str:
+    """只给 GitHub 正文加标题，官网和更新 JSON 继续使用候选包的纯文本。"""
+    notes = (artifacts / "release-notes.txt").read_text(encoding="utf-8").strip()
+    return f"## Android\n\n{notes}"
+
+
 def verify_github_release(release: dict, artifacts: Path, target: str, *, allow_draft: bool = False) -> list[Path]:
     """核对发布信息和已有附件。允许恢复草稿时，返回缺少的原候选文件。"""
     metadata = json.loads((artifacts / "release-metadata.json").read_text(encoding="utf-8"))
-    notes = (artifacts / "release-notes.txt").read_text(encoding="utf-8").strip()
+    body = (release.get("body") or "").replace("\r\n", "\n").strip()
     draft = release["draft"]
+    # 双端公开后允许追加通过审核的 iOS 段。重跑时仍逐字校验 Android 原文。
+    dual = not draft and not metadata["tag"].endswith("-android")
+    if dual and "\n\n## iOS\n\n" in body:
+        parse_release_pr(metadata["tag"], body)
+        body = body.partition("\n\n## iOS\n\n")[0]
     if (release["prerelease"] or (draft and not allow_draft)
             or release.get("tag_name") != metadata["tag"]
             or release.get("target_commitish") != target
             or release.get("name") != metadata["tag"]
-            or (release.get("body") or "").strip() != notes):
+            or body != android_release_body(artifacts)):
         raise ValueError("已有 GitHub Release 的标题、版本、目标提交或更新内容不匹配")
     expected = github_release_files(artifacts, metadata["tag"])
     assets = {asset["name"]: asset for asset in release["assets"]}
     # iOS 审核通过后独立追加同版本符号，重跑 Android 时仍须完整核对原有附件。
     symbols = rf"iOS-dSYM-{re.escape(metadata['tag'])}-Build[0-9]+(?:\.[0-9]+){{0,2}}-[0-9]{{8}}-[0-9]{{4}}\.zip"
     android_assets = set(assets)
-    if not draft and not metadata["tag"].endswith("-android"):
+    if dual:
         android_assets = {name for name in assets if not re.fullmatch(symbols, name)}
     if android_assets - expected.keys():
         raise ValueError("已有 GitHub Release 的附件不匹配")

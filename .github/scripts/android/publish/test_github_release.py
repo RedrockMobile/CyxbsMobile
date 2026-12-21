@@ -19,18 +19,23 @@ class GitHubReleaseTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.artifacts = Path(temp.name)
         self.repository = "owner/project"
-        self.tag = "v7.0.1-95-android"
         self.target = "a" * 40
+        self.prepare_artifacts("v7.0.1-95-android")
+
+    def prepare_artifacts(self, tag):
+        """按指定发布范围生成附件名，模拟双端和 Android 单端使用各自的版本标签。"""
+        self.tag = tag
+        self.notes = "发版文案" * 8
         batch = self.tag + "-20261220-1230"
         (self.artifacts / "release-metadata.json").write_text(json.dumps({"tag": self.tag}), encoding="utf-8")
-        (self.artifacts / "release-notes.txt").write_text("发版文案\n", encoding="utf-8")
+        (self.artifacts / "release-notes.txt").write_text(self.notes + "\n", encoding="utf-8")
         (self.artifacts / "SHA256SUMS").write_text("".join(f"hash  {name}\n" for name in (
             f"CyxbsMobile-{batch}.Apk", f"proguardMapping-{batch}.txt", f"AppNav-{batch}.md")), encoding="utf-8")
         self.files = github_release_files(self.artifacts, self.tag)
         for file in self.files.values():
             file.write_bytes(file.name.encode())
         self.release = dict(id=7, tag_name=self.tag, name=self.tag, target_commitish=self.target,
-                            body="发版文案", draft=True, prerelease=False, assets=[])
+                            body="## Android\n\n" + self.notes, draft=True, prerelease=False, assets=[])
         self.calls = []
 
     def asset(self, name, asset_id):
@@ -72,10 +77,25 @@ class GitHubReleaseTest(unittest.TestCase):
         """首次创建草稿后公开，完整版本重跑时不再写入。"""
         self.run_publish(existing=False)
         self.assertIn("POST", self.calls[0][1])
+        self.assertIn("body=## Android\n\n" + self.notes, self.calls[0][1])
         self.assertIn("PATCH", self.calls[-1][1])
         self.calls.clear()
         self.run_publish()
         self.assertEqual(self.calls, [])
+
+    def test_dual_release_after_ios_approval(self):
+        """首发只有 Android，iOS 补齐后重跑不覆盖正文，Android 文案变更仍拒绝发布。"""
+        self.prepare_artifacts("v7.0.1-95")
+        self.run_publish(existing=False)
+        self.assertIn("body=## Android\n\n" + self.notes, self.calls[0][1])
+        self.release["body"] += "\n\n## iOS\n\n" + "苹果文案" * 8
+        self.release["assets"].append({"name": "iOS-dSYM-v7.0.1-95-Build76-20261220-1330.zip"})
+        self.calls.clear()
+        self.run_publish()
+        self.assertEqual(self.calls, [])
+        self.release["body"] = self.release["body"].replace(self.notes, self.notes + "变更")
+        with self.assertRaisesRegex(ValueError, "更新内容"):
+            self.run_publish()
 
     def test_resume_draft(self):
         """保留已上传文件，移除同名空占位文件并补齐草稿。"""

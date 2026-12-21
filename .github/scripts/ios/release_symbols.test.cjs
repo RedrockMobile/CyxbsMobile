@@ -9,6 +9,7 @@ function fixture(iosOnly = false) {
   const review = {
     symbolsRunId: '123', sourceSha: 'a'.repeat(40), mergeSha: 'b'.repeat(40),
     title: 'v7.0.1-95-ios', releaseTag: iosOnly ? 'v7.0.1-95-ios' : 'v7.0.1-95',
+    githubNotes: '## iOS\n\n本次 iOS 更新',
     number: 42, buildId: 'apple-1', buildNumber: '76',
   };
   const run = {
@@ -48,6 +49,12 @@ function fixture(iosOnly = false) {
       releases.set(params.tag_name, item);
       return { data: item };
     },
+    async updateRelease({ release_id, body }) {
+      const item = releases.get(review.releaseTag);
+      assert.equal(release_id, item.id);
+      item.body = body;
+      return { data: item };
+    },
     async uploadReleaseAsset({ release_id, name, data: bytes }) {
       const item = releases.get(review.releaseTag);
       assert.equal(release_id, item.id);
@@ -69,13 +76,35 @@ test('双端拒审修复沿用原 Release，等待 Android 创建，再次执行
   assert.equal(releases.size, 0);
   const tag = review.releaseTag;
   const assets = [{ name: 'cyxbsAppUpdate.json', state: 'uploaded' }];
-  releases.set(tag, { id: 1, tag_name: tag, name: tag, assets });
+  releases.set(tag, { id: 1, tag_name: tag, name: tag, assets, body: '## Android\n\n安卓更新' });
   await publishSymbols(client, review);
   assert.equal(await publishSymbols(client, review), 'https://github.com/dsym');
   assert.equal(assets.length, 2);
+  assert.equal(releases.get(tag).body, '## Android\n\n安卓更新\n\n## iOS\n\n本次 iOS 更新');
   assert.equal(assets[1].name, 'iOS-dSYM-v7.0.1-95-Build76-20261219-0102.zip');
   assets[1].digest = 'other';
   await assert.rejects(publishSymbols(client, review), /结果不匹配/);
+});
+
+test('双端附件成功后写文案中断，重试只补正文，不覆盖已有的不同文案', async () => {
+  const { client, review, releases } = fixture();
+  const tag = review.releaseTag;
+  const item = { id: 1, tag_name: tag, name: tag, body: '## Android\n\n安卓更新',
+    assets: [{ name: 'cyxbsAppUpdate.json', state: 'uploaded' }] };
+  releases.set(tag, item);
+  const repos = client.github.rest.repos;
+  const update = repos.updateRelease;
+  repos.updateRelease = async () => { throw new Error('超时'); };
+  await assert.rejects(publishSymbols(client, review), /超时/);
+  assert.equal(item.assets.length, 2);
+  assert.equal(item.body, '## Android\n\n安卓更新');
+  repos.updateRelease = update;
+  await publishSymbols(client, review);
+  assert.equal(item.assets.length, 2);
+  assert.equal(item.body, '## Android\n\n安卓更新\n\n## iOS\n\n本次 iOS 更新');
+  item.body += '人工修改';
+  await assert.rejects(publishSymbols(client, review), /提审记录不一致/);
+  assert.ok(item.body.endsWith('人工修改'));
 });
 
 test('仅 iOS 复用当次 develop 构建并独立发版，不限制 Latest', async () => {
@@ -85,6 +114,7 @@ test('仅 iOS 复用当次 develop 构建并独立发版，不限制 Latest', as
   run.head_sha = review.sourceSha;
   await publishSymbols(client, review);
   assert.equal(releases.get('v7.0.1-95-ios').assets.length, 1);
+  assert.equal(releases.get('v7.0.1-95-ios').body, '## iOS\n\n本次 iOS 更新');
 });
 
 test('仅 iOS 发版时已有同名标签必须指向送审源码', async () => {

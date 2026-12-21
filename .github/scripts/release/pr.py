@@ -12,11 +12,7 @@ from release.version import RELEASE_TITLE, validate_release_notes
 
 TITLE_GUIDE = "<!-- release-title-guide -->"
 TEMPLATE_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-SECTION = re.compile(
-    r"^##[ \t]+(标题说明|通用发版文案|全端发版文案|Android|iOS)"
-    r"(?:[ \t]*(?:单独)?发版(?:文案|文档)(?:[ \t]*（可选）)?)?[ \t]*\r?$",
-    re.MULTILINE,
-)
+SECTION = re.compile(r"^##[ \t]+([^\r\n]+)\r?$", re.MULTILINE)
 
 
 def parse_release_title(title: str) -> tuple[str, str, tuple[str, ...]]:
@@ -32,35 +28,31 @@ def parse_release_title(title: str) -> tuple[str, str, tuple[str, ...]]:
 
 
 def parse_release_pr(title: str, body: str | None) -> dict[str, str | None]:
-    """只解析所选平台的文案，优先使用专属文案，其次使用通用文案。"""
+    """标题决定发版范围，所选平台必须各自填写文案，未选中的平台不参与发布。"""
     version, tag, platforms = parse_release_title(title)
     # 模板末尾的标题示例在 PR 上可见。先截掉说明，再清除编辑器里的 HTML 提示。
     body_before_guide = (body or "").partition(TITLE_GUIDE)[0]
     text = TEMPLATE_COMMENT.sub("", body_before_guide).strip()
     preamble, *sections = SECTION.split(text)
+    if preamble.strip():
+        raise ValueError("请在 ## Android 或 ## iOS 标题下填写更新文案")
     notes = {}
-    if sections:
-        if preamble.strip():
-            raise ValueError("请将更新文案填在对应区块内")
-        for name, value in zip(sections[::2], sections[1::2]):
-            # 旧 PR 在合入时也会重新解析，两种标题共用一个区块，不能重复填写。
-            if name == "全端发版文案":
-                name = "通用发版文案"
-            if name != "通用发版文案" and name not in platforms:
-                continue
-            if name in notes:
-                raise ValueError(f"分段标题「{name}」只能出现一次")
-            notes[name] = value.strip()
-        shared = notes.get("通用发版文案", "")
-    else:
-        shared = text
+    for heading, value in zip(sections[::2], sections[1::2]):
+        # 已打开的发版 PR 仍使用原模板的平台长标题，合入后也要能复核同一份文案。
+        name = heading.strip().removesuffix(" 单独发版文案（可选）")
+        if name not in ("Android", "iOS"):
+            raise ValueError(f"无法识别「{heading}」，请使用 ## Android 或 ## iOS")
+        if name not in platforms:
+            continue
+        if name in notes:
+            raise ValueError(f"分段标题「{name}」只能出现一次")
+        notes[name] = value.strip()
 
     checked: dict[str, str | None] = {"Android": None, "iOS": None}
     for platform in platforms:
-        # 标题说明只帮助填写 PR。每端只发布自己的区块或通用文案，避免重复。
-        value = notes.get(platform) or shared
+        value = notes.get(platform)
         if not value:
-            raise ValueError(f"缺少 {platform} 发版文案，请填写「通用发版文案」或「{platform} 单独发版文案」")
+            raise ValueError(f"缺少 {platform} 发版文案，请在 ## {platform} 标题下填写更新说明")
         # Android 候选文件读取时会统一换行，提审端沿用之前写入摘要的原始换行。
         if platform == "Android":
             value = value.replace("\r\n", "\n")

@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from release.verify import verify_github_release
+from release.verify import android_release_body, verify_github_release
 
 
 def gh_api(path: str, *args: str):
@@ -38,10 +38,10 @@ def publish(repository: str, artifacts: Path, target: str) -> None:
     if matches:
         release = matches[0]
     else:
-        notes = artifacts / "release-notes.txt"
+        notes = android_release_body(artifacts)
         release = gh_api(
             path, "--method", "POST", "-f", f"tag_name={tag}", "-f", f"name={tag}",
-            "-f", f"target_commitish={target}", "-F", f"body=@{notes}", "-F", "draft=true",
+            "-f", f"target_commitish={target}", "-f", f"body={notes}", "-F", "draft=true",
         )
     missing = verify_github_release(release, artifacts, target, allow_draft=True)
     if not release["draft"]:
