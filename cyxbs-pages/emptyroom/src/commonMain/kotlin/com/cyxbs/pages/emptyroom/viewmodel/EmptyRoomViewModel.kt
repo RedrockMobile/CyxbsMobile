@@ -5,6 +5,7 @@ import com.cyxbs.components.base.ui.BaseViewModel
 import com.cyxbs.components.config.service.impl
 import com.cyxbs.components.config.time.SchoolCalendar
 import com.cyxbs.components.utils.extensions.runCatchingCoroutine
+import com.cyxbs.components.utils.network.ApiWrapper
 import com.cyxbs.pages.emptyroom.bean.EmptyRoomBean
 import com.cyxbs.pages.emptyroom.network.EmptyRoomApiService
 import kotlinx.coroutines.FlowPreview
@@ -43,7 +44,7 @@ class EmptyRoomComposeViewModel : BaseViewModel() {
     private val _selectedWeek = MutableStateFlow<Int?>(SchoolCalendar.getWeekOfTerm())
     private val _selectedWeekDayNum = MutableStateFlow<Int?>(getInitialDayOfWeek())
     private val _selectedBuildNum = MutableStateFlow<Int?>(null)
-    private val _selectedSections = MutableStateFlow<List<Int>>(emptyList())//节次是多选
+    private val _selectedSections = MutableStateFlow<Set<Int>>(emptySet())//节次是多选
 
 
     //周次
@@ -56,7 +57,7 @@ class EmptyRoomComposeViewModel : BaseViewModel() {
     val selectedBuildNumSet = _selectedBuildNum.map { setOfNotNull(it) }
 
     //节次(多选)
-    val selectedSectionsSet = _selectedSections.map { it.toSet() }
+    val selectedSectionsSet = _selectedSections.asStateFlow()
 
     //返回数据
     private val _roomResult = MutableStateFlow<List<String>?>(null)
@@ -105,16 +106,7 @@ class EmptyRoomComposeViewModel : BaseViewModel() {
                 .debounce(300)
                 .collectLatest { param ->
                     //转换并请求
-                    val bean = EmptyRoomBean(
-                        week = param.week.toString(),
-                        weekday = param.day.toString(),
-                        buildNum = param.build.toString(),
-                        section = param.sections
-                            .map { it - 1 }
-                            .sorted()
-                            .joinToString(",")
-                    )
-                    performFetch(bean)
+                    performFetch(param.toEmptyRoomBean())
                 }
         }
     }
@@ -124,15 +116,12 @@ class EmptyRoomComposeViewModel : BaseViewModel() {
      */
     private suspend fun performFetch(bean: EmptyRoomBean) {
         _isLoading.value = true
-        val bean = EmptyRoomBean(
-            week = bean.week,
-            weekday = bean.weekday,
-            buildNum = bean.buildNum,
-            section = bean.section.map { it - 1 }.sorted().joinToString(",")
-        )
-        val result = getEmptyRoomData(bean)
-        _isLoading.value = false
-        _roomResult.value = result.getOrNull() ?: emptyList()
+        try {
+            val result = getEmptyRoomData(bean)
+            _roomResult.value = result.getOrNull() ?: emptyList()
+        } finally {
+            _isLoading.value = false
+        }
     }
 
     /**
@@ -146,8 +135,32 @@ class EmptyRoomComposeViewModel : BaseViewModel() {
                 buildNum = bean.buildNum,
                 week = bean.week
             )
-        }.mapCatching { it.data }
+        }.mapCatching { it.extractEmptyRooms() }
     }
+}
+
+/**
+ * 空教室接口命中服务端缓存时返回的状态码。
+ * 仅在当前模块适配层兼容，不修改全局 [com.cyxbs.components.utils.network.IApiStatus.isSuccess]。
+ */
+internal const val EMPTY_ROOM_CACHE_HIT_STATUS = 233
+
+internal fun QueryParam.toEmptyRoomBean(): EmptyRoomBean = EmptyRoomBean(
+    week = week.toString(),
+    weekday = day.toString(),
+    buildNum = build.toString(),
+    section = sections
+        .map { it - 1 }
+        .sorted()
+        .joinToString(",")
+)
+
+internal fun ApiWrapper<List<String>>.extractEmptyRooms(): List<String> {
+    if (isSuccess() || status == EMPTY_ROOM_CACHE_HIT_STATUS) {
+        return rawData.orEmpty()
+    }
+    throwApiExceptionIfFail()
+    return emptyList()
 }
 
 /**
@@ -157,7 +170,7 @@ data class QueryParam(
     val week: Int?,
     val day: Int?,
     val build: Int?,
-    val sections: List<Int>
+    val sections: Set<Int>
 ) {
     fun isReady() = week != null && day != null && build != null && sections.isNotEmpty()
 }

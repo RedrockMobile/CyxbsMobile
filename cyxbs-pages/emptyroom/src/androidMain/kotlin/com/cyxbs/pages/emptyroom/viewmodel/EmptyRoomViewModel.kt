@@ -52,8 +52,9 @@ class EmptyRoomViewModel : BaseViewModel() {
                 onNext = {
                     status.value = FINISH
                     val converter = EmptyConverter()
-                    converter.setEmptyData(it.data)
-                    LogUtils.d("EmptyRoomData",it.data.toString())
+                    val roomsData = it.extractEmptyRooms()
+                    converter.setEmptyData(roomsData)
+                    LogUtils.d("EmptyRoomData", roomsData.toString())
                     rooms.value = converter.convert()
                 },
                 onError = {
