@@ -127,6 +127,17 @@ test('仅 iOS 发版时已有同名标签必须指向送审源码', async () => 
   assert.equal(releases.size, 1);
 });
 
+test('手动恢复的符号只接受已登记的 release 工作流提交', async () => {
+  const { client, review, run, releases } = fixture(true);
+  run.event = 'workflow_dispatch';
+  await assert.rejects(publishSymbols(client, review), /来源/);
+  review.recoverySha = 'c'.repeat(40);
+  await assert.rejects(publishSymbols(client, review), /来源/);
+  run.head_sha = review.recoverySha;
+  await publishSymbols(client, review);
+  assert.equal(releases.get(review.releaseTag).assets.length, 1);
+});
+
 test('拒绝来源错误、已过期或下载摘要不符的符号', async () => {
   const { client, review, run, releases, artifact } = fixture(true);
   run.event = 'pull_request';

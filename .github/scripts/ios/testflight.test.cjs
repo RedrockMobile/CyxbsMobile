@@ -1,4 +1,5 @@
 const { test } = require('node:test');
+const timers = require('node:timers/promises');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { generateKeyPairSync, verify } = require('node:crypto');
@@ -7,7 +8,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { main, uploadPlan } = require('./testflight.cjs');
 const { releaseCandidate, selectCandidate, waitForDailyRun } = require('./release_candidate.cjs');
-const { archiveRelease, archiveVersion } = require('./xcode_cloud_candidate.cjs');
+const { archiveRelease, archiveVersion, waitForBuild } = require('./xcode_cloud_candidate.cjs');
 const { downloadArchive } = require('./download_archive.cjs');
 const { postRequest, approved } = require('./testflight_request.cjs');
 const { resubmitFix, pinRelease, planReleaseArchive, resolveBuild } = require('./publish.cjs');
@@ -153,9 +154,11 @@ function fixture(t, pull, audience = 'APP_STORE_ELIGIBLE') {
         assert.equal(body.data.relationships.sourceBranchOrTag.data.id, 'ref');
         return Response.json({ data: { id: 'cloud', attributes: { number: 77 } } });
       case '/v1/ciBuildRuns/cloud':
-        return Response.json({ data: { attributes: {
-          number: 77, sourceCommit: { commitSha: state.sha }, executionProgress: 'COMPLETE', completionStatus: state.completion || 'SUCCEEDED',
-        } } });
+        return Response.json({ data: { relationships: {
+          workflow: { data: { id: 'workflow' } }, sourceBranchOrTag: { data: { id: 'ref' } },
+        }, attributes: {
+          number: 77, sourceCommit: { commitSha: state.sha }, executionProgress: state.progress || 'COMPLETE', completionStatus: state.completion || 'SUCCEEDED',
+        } }, included: [{ id: 'ref', type: 'scmGitReferences', attributes: { canonicalName: state.tag } }] });
       case '/v1/ciBuildRuns/cloud/actions':
         return Response.json({ data: [{ id: 'archive-action', attributes: { actionType: 'ARCHIVE', completionStatus: 'SUCCEEDED' } }] });
       case '/v1/ciBuildRuns/cloud/builds':
@@ -302,7 +305,7 @@ test('日常归档超过等待上限时改为合入后重打', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const run = { id: 123, status: 'queued' };
   const pending = waitForDailyRun(run, () => run);
-  t.mock.timers.tick(130 * 60_000);
+  t.mock.timers.tick(300 * 60_000);
   assert.equal(await pending, undefined);
 });
 
@@ -428,16 +431,70 @@ test('Apple 已拒审时，develop 不启动 Cloud，已经上传的包也不分
   assert.equal(existsSync(state.daily), false);
 });
 
+test('Cloud 归档耗时 3 小时仍能成功，每 2 分钟查询同一构建', async t => {
+  const state = fixture(t, pr('develop', 'release', true));
+  state.progress = 'RUNNING';
+  t.mock.timers.enable({ apis: ['Date'] });
+  // 用虚拟时间模拟耗时较长的归档，验证超过旧上限后仍能拿到原归档的动作 ID。
+  let polls = 0;
+  t.mock.method(timers, 'setTimeout', async delay => {
+    assert.equal(delay, 120_000);
+    t.mock.timers.tick(delay);
+    if (++polls === 90) state.progress = 'COMPLETE';
+  });
+  await waitForBuild('cloud', state.sha);
+  assert.equal(polls, 90);
+  assert.equal(readFileSync(process.env.GITHUB_OUTPUT, 'utf8'), 'archive_action_id=archive-action\n');
+  assert.deepEqual(state.writes, []);
+});
+
+test('Cloud 等满 4 小时后最后查询一次，超时不建修复分支', async t => {
+  const state = fixture(t, pr('develop', 'release', true));
+  state.progress = 'RUNNING';
+  t.mock.timers.enable({ apis: ['Date'] });
+  // 模拟一个接近截止时刻的响应，最后一次只补足剩余时间。
+  const delays = [];
+  t.mock.method(timers, 'setTimeout', async delay => {
+    delays.push(delay);
+    t.mock.timers.tick(delays.length === 1 ? 4 * 3600_000 - 1000 : delay);
+  });
+  await assert.rejects(waitForBuild('cloud', state.sha), /4 小时/);
+  assert.deepEqual(delays, [120_000, 1000]);
+  assert.equal(existsSync(process.env.GITHUB_OUTPUT), false);
+  assert.deepEqual(state.writes, []);
+});
+
+test('恢复只读取原 Cloud 运行，输入错误、标签错误或仍在构建都不会重新打包', async t => {
+  const state = fixture(t, pr('develop', 'release', true));
+  process.env.GITHUB_EVENT_NAME = 'workflow_dispatch';
+  process.env.GITHUB_REF = 'refs/heads/release';
+  const target = { sha: state.sha, version, tag: `ios-release-pr-42-${version}-94`, cloudRunId: 'cloud', cloudBuild: '77' };
+  state.tag = `refs/tags/${target.tag}`;
+  await assert.rejects(archiveRelease({ ...target, cloudRunId: '' }), /原归档/);
+  await assert.rejects(archiveRelease({ ...target, tag: 'other' }), /标签/);
+  await assert.rejects(archiveRelease({ ...target, cloudBuild: '78' }), /构建号/);
+  await assert.rejects(archiveRelease({ ...target, sha: 'wrong' }), /目标提交/);
+  state.progress = 'RUNNING';
+  await assert.rejects(archiveRelease(target), /等原 Cloud/);
+  state.progress = 'COMPLETE';
+  await archiveRelease(target);
+  const output = readFileSync(process.env.GITHUB_OUTPUT, 'utf8');
+  assert.match(output, /archive_action_id=archive-action/);
+  assert.equal(JSON.parse(output.split('candidate=')[1]).buildId, 'build');
+  assert.deepEqual(state.writes, []);
+});
+
 test('Cloud 明确失败才通知建分支，取消构建不触发', async t => {
   const state = fixture(t, pr('develop', 'release', true));
   const target = { sha: state.sha, tag: `ios-release-pr-42-${version}-94`, version };
   state.tag = `refs/tags/${target.tag}`;
   state.completion = 'CANCELED';
   await assert.rejects(archiveRelease(target), /CANCELED/);
-  assert.equal(existsSync(process.env.GITHUB_OUTPUT), false);
+  assert.equal(readFileSync(process.env.GITHUB_OUTPUT, 'utf8'), 'cloud_build=77\n');
+  writeFileSync(process.env.GITHUB_OUTPUT, '');
   state.completion = 'FAILED';
   await assert.rejects(archiveRelease(target), /FAILED/);
-  assert.equal(readFileSync(process.env.GITHUB_OUTPUT, 'utf8'), 'cloud_failed=true\n');
+  assert.equal(readFileSync(process.env.GITHUB_OUTPUT, 'utf8'), 'cloud_build=77\ncloud_failed=true\n');
 });
 
 test('仅为原被拒版本从固定标签归档修复包，不写入 develop 记录', async t => {
@@ -450,7 +507,7 @@ test('仅为原被拒版本从固定标签归档修复包，不写入 develop �
   await archiveRelease({ ...fix, fix });
   assert.deepEqual(state.writes, ['/v1/ciBuildRuns']);
   const output = readFileSync(process.env.GITHUB_OUTPUT, 'utf8');
-  assert.ok(output.startsWith('archive_action_id=archive-action\ncandidate='));
+  assert.ok(output.startsWith('cloud_build=77\narchive_action_id=archive-action\ncandidate='));
   assert.equal(JSON.parse(output.split('candidate=')[1]).sourceSha, fix.sha);
   assert.equal(existsSync(state.daily), false);
 });

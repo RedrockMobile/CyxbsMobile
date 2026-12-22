@@ -13,11 +13,13 @@ async function findSymbols({ github, context }, review) {
   const params = { ...context.repo, run_id: Number(symbolsRunId) };
   const { data: run } = await github.rest.actions.getWorkflowRun(params);
   // 复用的是 develop 合入提交，正式重打和补发则由 release 的合入提交启动。
-  const daily = run.path === '.github/workflows/ios-daily.yml'
+  const daily = !review.recoverySha && run.event === 'push' && run.path === '.github/workflows/ios-daily.yml'
     && run.head_branch === 'develop' && run.head_sha === sourceSha;
-  const release = run.path === '.github/workflows/release-publish.yml'
-    && run.head_branch === 'release' && run.head_sha === review.mergeSha;
-  if (run.event !== 'push' || run.head_repository?.full_name !== `${params.owner}/${params.repo}`
+  // 恢复任务沿用原 Build，但其符号保存在手动运行中，必须同时匹配登记的事件和 SHA。
+  const release = run.path === '.github/workflows/release-publish.yml' && run.head_branch === 'release'
+    && (review.recoverySha ? run.event === 'workflow_dispatch' && run.head_sha === review.recoverySha
+      : run.event === 'push' && run.head_sha === review.mergeSha);
+  if (run.head_repository?.full_name !== `${params.owner}/${params.repo}`
       || !(daily || release)) throw new Error('符号来源与本次归档不匹配。');
   const version = title.slice(1).split('-')[0];
   const name = `ios-dsym-${buildId}-${version}-${buildNumber}`;

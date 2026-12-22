@@ -52,7 +52,7 @@ function submissionBody(review) {
     : outcome === 'uploaded' || outcome === 'manual' ? '已通过审核。' : reviewResult(outcome);
   return [
     `<!-- cyxbs-ios-review ${versionId} ${buildId} ${appId} ${title} ${sourceSha} -->`,
-    `<!-- cyxbs-ios-progress ${buildNumber} ${releaseTag} ${symbolsRunId} ${checks} ${outcome} -->`,
+    `<!-- cyxbs-ios-progress ${buildNumber} ${releaseTag} ${symbolsRunId} ${checks} ${outcome}${review.recoverySha ? ' ' + review.recoverySha : ''} -->`,
     `**iOS ${title.slice(1).split('-')[0]} (${buildNumber})** ${status}`,
     // 将文案与具体的 Apple Build 一起保存，每轮更新审核状态时原样带回。
     ...(review.githubNotes ? ['', review.githubNotes] : []),
@@ -70,10 +70,11 @@ async function reviewRecords(client, pr) {
     if (!iosTitle.test(title)) continue;
     const review = { number: pr.number, versionId, buildId, appId, title, sourceSha };
     const progress = comment.body.split(/\r?\n/)[1]?.match(
-      /^<!-- cyxbs-ios-progress (\d+(?:\.\d+){0,2}) (\S+) (\d+) (\d+) (pending|uploaded|manual|replaced|DEVELOPER_REJECTED|METADATA_REJECTED|INVALID_BINARY|REJECTED) -->$/,
+      /^<!-- cyxbs-ios-progress (\d+(?:\.\d+){0,2}) (\S+) (\d+) (\d+) (pending|uploaded|manual|replaced|DEVELOPER_REJECTED|METADATA_REJECTED|INVALID_BINARY|REJECTED)(?: ([a-f0-9]{40}))? -->$/,
     );
     if (progress) {
-      const [, buildNumber, releaseTag, symbolsRunId, checks, outcome] = progress;
+      const [, buildNumber, releaseTag, symbolsRunId, checks, outcome, recoverySha] = progress;
+      if (recoverySha) review.recoverySha = recoverySha;
       if (releaseTag !== title && releaseTag !== title.replace(/-ios$/, '')) continue;
       Object.assign(review, { buildNumber, releaseTag, symbolsRunId, checks: Number(checks), outcome });
       review.githubNotes = comment.body.replaceAll('\r\n', '\n').match(/^## iOS\n[\s\S]+/m)?.[0].trim();

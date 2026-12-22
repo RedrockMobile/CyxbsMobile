@@ -582,7 +582,8 @@ jobs:
     needs: [check_title, check_notes]
     if: github.head_ref == 'develop' && needs.check_notes.outputs.ios == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 135
+    # 日常归档任务最长 300 分钟，预留时间检出脚本和上传复用记录。
+    timeout-minutes: 305
     permissions:
       actions: read
       contents: read
