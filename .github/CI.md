@@ -353,6 +353,7 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 | 手动验证打包 | 在 Xcode Cloud 的 `Manual - iOS Build Check` 中选择任意仓库分支，手动启动 iOS 归档。分发准备选「无」，不发外测、不提审。验证构建也会占用一个 Cloud 构建号 |
 | Cloud 工作流环境变量（可选） | 两条工作流可分别在 Environment 设置 `IOS_CLOUD_MAVEN_DOWNLOAD_CONCURRENCY`。包含下载代理的提交默认逐个下载 Maven 依赖，不限制 Gradle 编译并发 |
 | [TestFlight](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/) | 先建内部组，再建外部组，补齐测试资料、审核联系方式和出口合规信息。关闭外部组自动接收全部构建 |
+| PR 公开邀请链接 | 日常 PR 的外测评论会展示完整邀请地址。同一外测组可以复用链接。更换链接时，更新[评论模板](scripts/ios/testflight_request.cjs)中的 `publicLink` |
 | [个人 API 密钥](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) | 在「用户和访问」进入有权启动 Cloud、管理外测和提审的账号，生成个人密钥，妥善保存只能下载一次的 `.p8` |
 | 审核等待环境 | **Settings → Environments → github-ios-review-delay** 只允许 `develop`，Wait timer 设为 60 分钟，留空密钥。等待不足 60 分钟时任务会报错，避免连续触发 |
 | GitHub 发布环境 | 在 **Settings → Environments → github-ios-distribution** 配置下表。只允许受保护的 `develop` 和 `release` 使用，禁止放行 PR 引用 |

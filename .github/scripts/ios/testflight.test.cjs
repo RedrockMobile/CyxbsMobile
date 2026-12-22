@@ -613,6 +613,7 @@ test('日常 PR 保留外测勾选，只接受合入前有写权限的编辑人�
   const client = { github, context };
   assert.equal(await approved(client), false);
   await postRequest(client);
+  assert.match(comments[0].body, /^https:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9]+$/m);
   assert.match(comments[0].body, /成功提交 App Store 审核后，才能勾选/);
   assert.match(comments[0].body, /无法并行送审，延误发版/);
   assert.equal(await approved(client), false);
