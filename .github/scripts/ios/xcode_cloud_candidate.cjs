@@ -165,41 +165,62 @@ async function waitForBuild(runId, expectedSha) {
   }
 }
 
-/** Cloud 归档完成后按运行 ID 查询上传结果，等 Apple 处理完再返回唯一的 iOS Build。 */
-async function waitForUploadedBuild(runId, version, appId) {
+/** 从 Cloud 运行的关联关系中读取唯一 Build ID，尚未生成时返回空。 */
+async function cloudBuildId(runId) {
+  // Cloud #18 的 /builds 加 include=preReleaseVersion 后各状态均为 null，改从 Build 详情核对版本和资格。
+  const { data, links } = await request(`/v1/ciBuildRuns/${encodeURIComponent(runId)}/relationships/builds?limit=2`);
+  if (data.length > 1 || links?.next) throw new Error('本次 Cloud 运行关联了多个 Build，无法唯一确定候选包。');
+  return data[0]?.id;
+}
+
+/** 按已确认的 ID 查 Apple 详情。信息尚未就绪时返回空，明确失效或归属不符时立即停止。 */
+async function readBuildDetails(buildId, version) {
   const query = new URLSearchParams({
-    'filter[preReleaseVersion.platform]': 'IOS',
-    'filter[app]': appId,
-    include: 'preReleaseVersion',
+    include: 'app,preReleaseVersion',
+    'fields[builds]': 'version,processingState,buildAudienceType,expired,expirationDate,app,preReleaseVersion',
+    'fields[apps]': 'bundleId,primaryLocale',
+    'fields[preReleaseVersions]': 'platform,version',
   });
-  const path = `/v1/ciBuildRuns/${encodeURIComponent(runId)}/builds?${query}`;
+  const { data: build, included } = await request(`/v1/builds/${encodeURIComponent(buildId)}?${query}`);
+  if (build.id !== buildId) throw new Error('Apple 返回的 Build ID 与 Cloud 归档不符。');
+  const { processingState, buildAudienceType, expired } = build.attributes;
+  if (expired === true || (processingState && !['PROCESSING', 'VALID'].includes(processingState))
+      || (buildAudienceType && buildAudienceType !== 'APP_STORE_ELIGIBLE')) {
+    throw new Error(`候选 Build ${buildId} 无法分发，处理状态 ${processingState}，发布类型 ${buildAudienceType}，过期 ${expired}。`);
+  }
+  // 详情同步期间可能缺少字段。只有明确通过三项检查的构建才能用于外测或提审。
+  if (processingState !== 'VALID' || buildAudienceType !== 'APP_STORE_ELIGIBLE'
+      || expired !== false || !build.attributes.version) return;
+  const app = included?.find(item => item.type === 'apps' && item.id === build.relationships.app.data.id);
+  const release = included?.find(item => item.type === 'preReleaseVersions'
+    && item.id === build.relationships.preReleaseVersion.data.id);
+  if (app?.attributes.bundleId !== bundleId || release?.attributes.platform !== 'IOS'
+      || release.attributes.version !== version) {
+    throw new Error(`Build ${buildId} 与正式 iOS 应用或目标版本 ${version} 不符。`);
+  }
+  return { build, app };
+}
+
+/** Cloud 归档成功后锁定 Build ID，后续只轮询这一个 Build 的分发状态。 */
+async function waitForUploadedBuild(runId, version, appId) {
   const deadline = Date.now() + 30 * 60_000;
+  let buildId;
   let previousState;
   while (Date.now() < deadline) {
-    const { data: builds, included } = await request(path);
-    if (builds.length > 1) throw new Error('本次 Cloud 运行关联了多个 iOS Build，无法唯一确定候选包。');
-    const build = builds[0];
-    if (build && build.attributes.processingState !== 'PROCESSING') {
-      const { processingState, buildAudienceType, expired } = build.attributes;
-      if (processingState !== 'VALID' || buildAudienceType !== 'APP_STORE_ELIGIBLE' || expired) {
-        throw new Error(`候选 Build ${build.id} 无法分发，处理状态 ${processingState}，发布类型 ${buildAudienceType}，过期 ${expired}。`);
-      }
-      const release = included?.find(item =>
-        item.type === 'preReleaseVersions' && item.id === build.relationships.preReleaseVersion.data.id);
-      if (release?.attributes.platform !== 'IOS' || release.attributes.version !== version) {
-        throw new Error(`候选 Build 的 iOS 版本 ${release?.attributes.version || '未返回'} 与预期版本 ${version} 不一致。`);
-      }
-      return build;
+    buildId ??= await cloudBuildId(runId);
+    const details = buildId && await readBuildDetails(buildId, version);
+    if (details) {
+      if (details.app.id !== appId) throw new Error('候选 Build 与 Cloud 归档的应用不符。');
+      return details.build;
     }
-    // Apple 创建 Build 记录和完成处理是两个阶段，分别提示一次。
-    const state = build ? 'Apple 正在处理归档' : '等待 Apple 创建 Build';
+    const state = buildId ? `等待 Apple 返回 Build ${buildId} 的完整分发状态` : '等待 Apple 创建 Build';
     if (state !== previousState) {
       previousState = state;
       console.log(`Xcode Cloud ${runId}：${state}，每 30 秒复查一次。`);
     }
     await timers.setTimeout(30_000);
   }
-  throw new Error(`Apple 未在 30 分钟内处理好 Cloud 运行 ${runId} 的 iOS Build。`);
+  throw new Error(`Cloud ${runId} 的 Build ${buildId || '尚未生成'} 在 30 分钟内未就绪，请在 App Store Connect 核对处理状态。`);
 }
 
 /** 从已固定的源码归档，上传后核对真实版本。正式包不主动加入外部测试组。 */
@@ -220,4 +241,4 @@ if (require.main === module) archiveRelease(JSON.parse(required('IOS_ARCHIVE')))
   process.exitCode = 1;
 });
 
-module.exports = { archiveVersion, startBuild, waitForBuild, waitForUploadedBuild, archiveRelease };
+module.exports = { archiveVersion, startBuild, waitForBuild, cloudBuildId, readBuildDetails, waitForUploadedBuild, archiveRelease };
