@@ -10,9 +10,11 @@ useUnitTest(androidReturnDefaultValues = true) // Host Test 中 Compose 的 Andr
 
 kotlin {
   sourceSets {
-    if (Multiplatform.enableDesktop(project)) {
-      val desktopTest by getting
-      desktopTest.dependencies { implementation(libs.compose.ui.test.junit4) }
+    // 仅当 Desktop 目标存在时注册它的整组测试依赖。
+    findByName("desktopTest")?.dependencies {
+      implementation(libs.compose.ui.test.junit4)
+      implementation(kotlin("test"))
+      implementation(libs.kotlinx.coroutines.test)
     }
     commonMain.dependencies {
       api(projects.cyxbsComponents.init)
@@ -22,10 +24,6 @@ kotlin {
       implementation(projects.cyxbsComponents.account.api)
       implementation(projects.cyxbsPages.login.api)
       implementation(libs.multiweb.compose)
-    }
-    desktopTest.dependencies {
-      implementation(kotlin("test"))
-      implementation(libs.kotlinx.coroutines.test)
     }
     androidMain.dependencies {
       implementation(libs.bundles.projectBase)

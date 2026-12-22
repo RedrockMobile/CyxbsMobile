@@ -160,9 +160,12 @@ def run_ios(args, derived_data, base_url=None, student=None, plan=None):
             "COMPILATION_CACHE_ENABLE_CACHING=YES",
             "COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES",
             "CYXBS_GRADLE_PROFILE=YES",
-            # 仅传给本次模拟器编译的 Gradle 进程，不修改本地和 Cloud 共用的版本文件。
+            # 模拟器预热和 PR 构建共用 iOS 目标，避免为 Web 和 Desktop 解析依赖。
             "GRADLE_OPTS=-Dorg.gradle.project.kotlin.native.binary.enableReleaseBinaryCache=true "
-            "-Dorg.gradle.project.kotlin.internal.native.enableReleaseBinaryCache=true",
+            "-Dorg.gradle.project.kotlin.internal.native.enableReleaseBinaryCache=true "
+            "-Dorg.gradle.project.cyxbs.multiplatform.ios=true "
+            "-Dorg.gradle.project.cyxbs.multiplatform.web=false "
+            "-Dorg.gradle.project.cyxbs.multiplatform.desktop=false",
         ])
         # 显式传给 Xcode 的 Kotlin 构建阶段，避免脚本环境过滤掉宿主机的只读依赖目录。
         if env.get("GRADLE_RO_DEP_CACHE"):

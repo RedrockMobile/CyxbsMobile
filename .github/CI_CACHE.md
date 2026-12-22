@@ -25,6 +25,22 @@ flowchart TD
 
 日常 PR、联调 PR 和正式发版 PR 都使用上述流程。Android 发版候选只复用 Gradle 发行包和下载依赖，关闭 Gradle 构建结果的跨任务缓存。正式签名、Xcode Cloud 真机归档、Web 部署和本地开发不接入这套缓存。
 
+## 各平台启用哪些目标
+
+预热和 PR 构建使用相同的平台开关，避免为用不到的目标解析依赖、生成资源和编译元数据。
+
+| 构建入口 | `cyxbs.multiplatform.ios` | `cyxbs.multiplatform.web` | `cyxbs.multiplatform.desktop` |
+| --- | --- | --- | --- |
+| [Android 构建和预热](actions/setup-android/action.yml) | 关 | 关 | 关 |
+| [iOS 模拟器构建和预热](mock-test/run.py) | 开 | 关 | 关 |
+| [Xcode Cloud 归档](../cyxbs-applications/pro/iosApp/ci_scripts/xcode_cloud_environment.sh) | 开 | 关 | 关 |
+| [GitHub Pages](workflows/deploy-compose-wasm.yml) | 关 | 开 | 关 |
+| 本地默认 | 仅 macOS 开启 | 开 | 开 |
+
+Android 的 `pro`、`test` 和共享库独立于这三个开关。全部关闭时，Gradle 跳过没有可构建目标的 `:cyxbs-applications:multiplatform`，保留 `lib_common`。本地可在 `local.properties` 中独立覆盖这三个开关，优先级高于命令行和 `gradle.properties`。
+
+仅构建 Android 时，使用 Ktorfit 的模块将产物写到 `build/android-only/`，避免切换目标时重复编译多平台生成的同名文件。APK 输出路径不变。
+
 ## Gradle 如何只保存新增依赖
 
 [Gradle 的只读依赖缓存](https://docs.gradle.org/current/userguide/dependency_caching.html#sub:shared-readonly-cache)允许构建同时使用两个目录。CI 把环境变量 `GRADLE_RO_DEP_CACHE` 设为 `$RUNNER_TEMP/gradle-shared`，Gradle 在里面查找 `modules-2`。该功能在 Gradle 文档中标记为孵化阶段。

@@ -40,7 +40,8 @@ kotlin {
       // https://github.com/kyleduo/SwitchButton
       implementation("com.kyleduo.switchbutton:library:2.1.0")
     }
-    iosMain.dependencies {
+    // Linux 构建或本地关闭 iOS 时不创建 iosMain。
+    findByName("iosMain")?.dependencies {
       implementation(libs.filekit.core)
       implementation(libs.filekit.dialogs.compose)
     }

@@ -40,7 +40,11 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build with Gradle
-        run: ./gradlew cyxbs-application:multiplatform:wasmJsBrowserDistribution --no-configuration-cache
+        # Pages 只构建 Web，保留 JS 和 Wasm 共用的 webMain。
+        run: |
+          ./gradlew :cyxbs-applications:multiplatform:wasmJsBrowserDistribution \
+            -Pcyxbs.multiplatform.web=true -Pcyxbs.multiplatform.desktop=false \
+            -Pcyxbs.multiplatform.ios=false --no-configuration-cache
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5

@@ -1,5 +1,7 @@
 @file:Suppress("UnstableApiUsage")
 
+import java.util.Properties
+
 // 如果 build 窗口乱码，去 顶部栏 - Help - Edit Custom VM Options 里面添加 -Dfile.encoding=UTF-8，然后重启 AS
 // 制作网址：http://patorjk.com/software/taag/
 val redrock = """
@@ -56,6 +58,18 @@ dependencyResolutionManagement {
   }
 }
 
+// 在扫描模块前统一决定可选目标。只传递开关值，不把 local.properties 的其他内容暴露给子项目。
+val localOverrides = Properties().apply {
+  val file = rootDir.resolve("local.properties")
+  if (file.isFile) file.inputStream().use { load(it) }
+}
+val optionalTargets = listOf("ios", "web", "desktop").filter { target ->
+  val key = "cyxbs.multiplatform.$target"
+  val enabled = localOverrides.getProperty(key) ?: providers.gradleProperty(key).orNull
+  enabled == "true" && (target != "ios" || providers.systemProperty("os.name").get().startsWith("Mac"))
+}
+gradle.extra["cyxbs.multiplatform.targets"] = optionalTargets
+
 // 测试使用，排除掉不需要的模块，记得还原！！！
 val excludeList = setOf<String>(
 )
@@ -75,7 +89,9 @@ fun File.isModuleSearchCandidate(): Boolean {
       !name.startsWith(".")
 }
 
+/** 扫描子模块。纯 Android 构建保留所有共享库，跳过没有 Kotlin 目标的跨平台应用入口。 */
 fun includeModule(topName: String, file: File) {
+  if (optionalTargets.isEmpty() && file == rootDir.resolve("cyxbs-applications/multiplatform")) return
   if (!file.resolve("settings.gradle.kts").exists() && !excludeList.contains(file.name)) {
     if (file.resolve("build.gradle.kts").exists()) {
       var path = ""

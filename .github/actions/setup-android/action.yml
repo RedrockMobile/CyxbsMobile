@@ -10,6 +10,11 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: 仅启用 Android 构建目标
+      shell: bash
+      # 日常、发版和预热共用同一配置。仅影响当前任务后续的 Gradle 调用。
+      run: |
+        echo "GRADLE_OPTS=${GRADLE_OPTS:-} -Dorg.gradle.project.cyxbs.multiplatform.ios=false -Dorg.gradle.project.cyxbs.multiplatform.web=false -Dorg.gradle.project.cyxbs.multiplatform.desktop=false" >> "$GITHUB_ENV"
     - uses: actions/setup-java@v6
       with:
         distribution: temurin
