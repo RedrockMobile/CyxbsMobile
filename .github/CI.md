@@ -36,7 +36,7 @@ flowchart LR
 | [android-publish.yml](workflows/android-publish.yml) | 发布入口选中 Android | 复用正式 APK，发布并回写版本 |
 | [ios-publish.yml](workflows/ios-publish.yml) | 发布入口选中 iOS | 复用匹配的日常包，或按标题重新归档并提审。Cloud 归档失败时自动建修复分支。补发与同步到 `develop` 并行 |
 | [ios-fix-branch.yml](workflows/ios-fix-branch.yml) | 在原 PR 勾选创建修复分支 | 验证操作者写权限和拒审记录，从原归档 SHA 创建修复分支，如 `ios-fix/pr42_7.0.0_94` |
-| [ios-review.yml](workflows/ios-review.yml) | 提审成功、仍待审核、勾选失败评论或在 `develop` [手动补查](RELEASE_TROUBLESHOOTING.md#手动补查-ios-审核结果) | 每轮在同一次运行内等待 60 分钟并查询 Apple。补查跳过等待，通过后补充文案和 dSYM |
+| [ios-review.yml](workflows/ios-review.yml) | 提审成功、勾选失败评论或在 `develop` [手动补查](RELEASE_TROUBLESHOOTING.md#手动补查-ios-审核结果) | 在同一条运行记录中每隔 60 分钟查询 Apple。补查跳过首次等待，通过后补充文案和 dSYM |
 | [deploy-compose-wasm.yml](workflows/deploy-compose-wasm.yml) | 推送到 `develop` 或手动运行 | 每次独立构建 Compose Wasm 并部署到 [GitHub Pages](https://redrockmobile.github.io/CyxbsMobile/)，不读写 Actions 的 Gradle 缓存 |
 
 日常和发版 PR 都没有按文件路径过滤。同一个 PR 触发新一轮检查时，GitHub 会取消上一轮尚未完成的检查。修改发版 PR 的标题或正文也会触发重跑。
@@ -166,9 +166,11 @@ flowchart TD
 - **Apple 审核被拒**时，按[拒审处理流程图](RELEASE_TROUBLESHOOTING.md#ios-拒审后补发)判断是否需要换包。拒审期间暂停 `develop` 的 iOS 归档、外测和提审。
 - **补发后同步到 develop 冲突**时，按[同步冲突处理流程图](RELEASE_TROUBLESHOOTING.md#ios-修复同步冲突)解决冲突。Cloud 补发继续运行。
 
-`release` 上的 `iOS / Track App Store Review` 登记 Build，触发 `develop` 上的 `iOS App Store Review`。每轮只产生一条工作流记录。等待任务按构建单独排队，手动补查直接进入查询。只有实际查询并记次的运行才会给仍待审的构建安排下一轮。
+`release` 上的 `iOS / Track App Store Review` 登记 Build，触发一次 `develop` 上的 `iOS App Store Review`。自动跟踪期间只产生一条运行记录。每个构建独立等待，只有仍待审的构建才进入下一轮。
 
-手动补查后，仍待审的构建重新计时，旧任务按查询次数失效。查询 Apple 失败时，间隔 10 秒重试，最多共 3 次尝试，合计消耗一轮。每个 Build 最多 168 轮，超过 30 天的登记记录退出自动跟踪。手动在 Apple 后台重新提交后，请在后台跟进结果。
+手动补查会新开一条运行记录，立即查询。仍待审时，从这次补查结束后重新计时，旧任务失效。查询 Apple 失败时，间隔 10 秒重试，最多共 3 次尝试，合计消耗一轮。每个 Build 自动和手动共用 168 次上限，超过 30 天的登记记录退出自动跟踪。手动在 Apple 后台重新提交后，请在后台跟进结果。
+
+在 Actions 中，[`block_1` 到 `block_14`](workflows/ios-review-track.yml) 各包含 [12 轮](workflows/ios-review-block.yml) [等待和查询](workflows/ios-review-round.yml)。审核结束后剩余任务显示为跳过。
 
 | 阶段 | 次数用完后的处理 |
 | --- | --- |

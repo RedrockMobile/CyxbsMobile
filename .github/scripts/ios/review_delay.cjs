@@ -1,4 +1,4 @@
-const { pendingReviews, maxChecks } = require('./review.cjs');
+const { pendingReviews, notifyReview, maxChecks } = require('./review.cjs');
 
 const retryBox = '- [ ] 立即补查 iOS 审核并恢复跟踪';
 const marker = '<!-- cyxbs-ios-review-retry ';
@@ -17,24 +17,42 @@ async function retryTarget({ github, context }) {
   if (buildId) return `${issue.number}/${buildId}`;
 }
 
-/** 按 PR 和 Build 建立独立计时器。相同构建重新计时会替换旧等待，已结束的构建不续约。 */
-async function scheduleReview(client, key, expectedChecks) {
+/** 只由提审登记任务启动一次跟踪。后续轮次通过工作流输出串联，不再触发新运行。 */
+async function scheduleReview(client, key) {
   const [review] = await pendingReviews(client, key);
   if (!review || review.outcome !== 'pending' || review.checks >= maxChecks) return;
-  // 手动与到期任务可能同时读到相同次数。只有成功记次的运行能创建下一轮。
-  if (expectedChecks !== undefined &&
-      (review.checks !== expectedChecks || review.checkedBy !== client.context.runId)) return;
   await client.github.rest.actions.createWorkflowDispatch({
     ...client.context.repo, workflow_id: 'ios-review.yml', ref: 'develop',
     inputs: { target: `${key}/${review.checks}` },
   });
 }
 
-/** 等待环境被误删时 GitHub 会自动创建无规则的环境，必须拦截这种立即返回的循环。 */
-async function verifyReviewDelay({ github, context }, now = Date.now()) {
-  const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: context.runId });
-  if (!(now - Date.parse(run.created_at) >= 60 * 60_000)) {
+/** 轮次之间只传构建标识、已查次数和本轮起点。手动补查仅在第一轮传 0 跳过等待。 */
+function reviewStep({ number, versionId, buildId, checks }, waitFrom = Date.now()) {
+  return { number, versionId, buildId, checks, waitFrom };
+}
+
+/** 从上一轮查询完成时开始核对等待时间，避免等待环境被误删后在同一次运行内快速耗尽次数。 */
+function verifyReviewDelay(waitFrom, now = Date.now()) {
+  if (!(waitFrom > 0 && now - waitFrom >= 60 * 60_000)) {
     throw new Error('等待未满 60 分钟，请核对 github-ios-review-delay 的 Wait timer。');
+  }
+}
+
+/** 只给仍在审核的构建返回下一轮输入。短时重试用尽时，已记次的查询发出补查提醒并保留下一轮。 */
+async function runReviewRound(client, target, check = notifyReview) {
+  try {
+    const pending = await check(client, target);
+    if (pending) return reviewStep(pending);
+  } catch (error) {
+    const key = `${target.number}/${target.buildId}`;
+    const [saved] = await pendingReviews(client, `${key}/${target.checks + 1}`);
+    // 登记失败、已写入最终结论或由别的补查记次时，不得用本轮覆盖最新进度。
+    if (!saved || saved.checkedBy !== client.context.runId || saved.outcome !== 'pending'
+        || saved.checks >= maxChecks) throw error;
+    await reportReviewFailure(client, key);
+    client.core.warning(`本轮审核查询失败，一小时后继续查询。${error.message}`);
+    return reviewStep(saved);
   }
 }
 
@@ -65,4 +83,4 @@ async function reportReviewFailure(client, target) {
   return reviews.length;
 }
 
-module.exports = { retryTarget, scheduleReview, verifyReviewDelay, reportReviewFailure };
+module.exports = { retryTarget, scheduleReview, reviewStep, verifyReviewDelay, runReviewRound, reportReviewFailure };
