@@ -8,10 +8,10 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { main, uploadPlan } = require('./testflight.cjs');
 const { releaseCandidate, selectCandidate, waitForDailyRun } = require('./release_candidate.cjs');
-const { archiveRelease, archiveVersion, waitForBuild } = require('./xcode_cloud_candidate.cjs');
+const { archiveRelease, archiveVersion, waitForBuild, waitForUploadedBuild } = require('./xcode_cloud_candidate.cjs');
 const { downloadArchive } = require('./download_archive.cjs');
 const { postRequest, approved } = require('./testflight_request.cjs');
-const { resubmitFix, pinRelease, planReleaseArchive, resolveBuild } = require('./publish.cjs');
+const { resubmitFix, pinRelease, planReleaseArchive, resolveBuild, readVerifiedApp } = require('./publish.cjs');
 
 const repo = 'RedrockMobile/CyxbsMobile';
 const version = archiveVersion();
@@ -161,13 +161,20 @@ function fixture(t, pull, audience = 'APP_STORE_ELIGIBLE') {
         } }, included: [{ id: 'ref', type: 'scmGitReferences', attributes: { canonicalName: state.tag } }] });
       case '/v1/ciBuildRuns/cloud/actions':
         return Response.json({ data: [{ id: 'archive-action', attributes: { actionType: 'ARCHIVE', completionStatus: 'SUCCEEDED' } }] });
-      case '/v1/ciBuildRuns/cloud/builds':
-        assert.equal(searchParams.get('filter[app]'), 'app');
+      case '/v1/ciBuildRuns/cloud/relationships/builds':
+        state.linkReads = (state.linkReads || 0) + 1;
+        return Response.json({ data: state.buildLinks ?? [{ type: 'builds', id: 'build' }] });
+      case '/v1/builds/build':
+        assert.equal(searchParams.get('include'), 'app,preReleaseVersion');
+        assert.ok(searchParams.get('fields[builds]').includes('processingState'));
         return Response.json({
-          data: [{ id: 'build', attributes: { version: '77', buildAudienceType: state.audience, processingState: 'VALID',
-            expirationDate: '2099-01-01T00:00:00Z' },
-            relationships: { preReleaseVersion: { data: { id: 'version' } } } }],
-          included: [{ type: 'preReleaseVersions', id: 'version', attributes: { platform: 'IOS', version } }],
+          data: { id: 'build', attributes: { version: '77', buildAudienceType: state.audience, processingState: 'VALID',
+            expirationDate: '2099-01-01T00:00:00Z', expired: false, ...state.buildAttributes },
+            relationships: { app: { data: { id: 'app' } }, preReleaseVersion: { data: { id: 'version' } } } },
+          included: [
+            { type: 'preReleaseVersions', id: 'version', attributes: { platform: 'IOS', version } },
+            { type: 'apps', id: 'app', attributes: { bundleId: 'com.mredrock.cyxbs', primaryLocale: 'zh-Hans' } },
+          ],
         });
       case '/v1/builds/build/buildBetaDetail':
         return Response.json({ data: { id: 'detail', attributes: {
@@ -334,6 +341,63 @@ test('Cloud 拉到其他提交时不分发', async t => {
   state.sha = 'c'.repeat(40);
   await assert.rejects(main('archive'), /目标提交/);
   assert.deepEqual(state.writes, ['/v1/ciBuildRuns']);
+});
+
+test('归档先等关联 ID，状态为空和处理中时只复查同一 Build 详情', async t => {
+  const state = fixture(t, pr('develop', 'release', true));
+  state.buildLinks = [];
+  state.buildAttributes = { processingState: null, buildAudienceType: null, expired: null };
+  let waits = 0;
+  t.mock.method(timers, 'setTimeout', async delay => {
+    assert.equal(delay, 30_000);
+    if (++waits === 1) delete state.buildLinks;
+    else if (waits === 2) state.buildAttributes = { processingState: 'PROCESSING' };
+    else if (waits === 3) delete state.buildAttributes;
+    else assert.fail('有效 Build 不应继续等待');
+  });
+  const build = await waitForUploadedBuild('cloud', version, 'app');
+  assert.equal(build.id, 'build');
+  assert.equal(waits, 3);
+  assert.equal(state.linkReads, 2);
+  assert.deepEqual(state.writes, []);
+});
+
+test('Build 详情持续为空，等待 30 分钟后停止，不提审也不启动新归档', async t => {
+  const state = fixture(t, pr('develop', 'release', true));
+  state.buildAttributes = { processingState: null, buildAudienceType: null, expired: null };
+  t.mock.timers.enable({ apis: ['Date'] });
+  let polls = 0;
+  t.mock.method(timers, 'setTimeout', async delay => {
+    assert.equal(delay, 30_000);
+    polls++;
+    t.mock.timers.tick(delay);
+  });
+  await assert.rejects(waitForUploadedBuild('cloud', version, 'app'), /30 分钟内未就绪/);
+  assert.equal(polls, 60);
+  assert.equal(state.linkReads, 1);
+  assert.deepEqual(state.writes, []);
+});
+
+test('提审重新核对 Cloud 归属和分发资格，状态缺失、过期和换包均停止', async t => {
+  const state = fixture(t, pr('develop', 'release', true));
+  const candidate = { cloudRunId: 'cloud', sourceSha: state.sha, buildId: 'build', buildNumber: '77', version };
+  assert.equal((await readVerifiedApp(candidate)).id, 'app');
+  await assert.rejects(readVerifiedApp({ ...candidate, version: '0.0.0' }), /目标版本/);
+  await assert.rejects(readVerifiedApp({ ...candidate, buildNumber: '78' }), /构建号/);
+  await assert.rejects(waitForUploadedBuild('cloud', version, 'another-app'), /应用不符/);
+  for (const field of ['expired', 'processingState', 'buildAudienceType']) {
+    state.buildAttributes = { [field]: null };
+    await assert.rejects(readVerifiedApp(candidate), /完整的分发状态/);
+  }
+  for (const attributes of [{ expired: true }, { processingState: 'INVALID' }, { buildAudienceType: 'INTERNAL_ONLY' }]) {
+    state.buildAttributes = attributes;
+    await assert.rejects(readVerifiedApp(candidate), /无法分发/);
+  }
+  state.buildLinks = [{ id: 'other' }];
+  await assert.rejects(readVerifiedApp(candidate), /Build ID/);
+  state.buildLinks.push({ id: 'build' });
+  await assert.rejects(readVerifiedApp(candidate), /多个 Build/);
+  assert.deepEqual(state.writes, []);
 });
 
 test('只支持内部测试的包不能作为正式候选', async t => {

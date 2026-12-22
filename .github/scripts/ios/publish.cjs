@@ -2,11 +2,11 @@ const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { bundleId, request, required } = require('./app_store_connect.cjs');
+const { request, required } = require('./app_store_connect.cjs');
 const { checkDistribution, rejectionReasons } = require('./rejection.cjs');
 const { fixSourceNumber } = require('./review.cjs');
 const { isDailyBuildExpired } = require('./release_candidate.cjs');
-const { archiveVersion } = require('./xcode_cloud_candidate.cjs');
+const { archiveVersion, cloudBuildId, readBuildDetails } = require('./xcode_cloud_candidate.cjs');
 
 const automaticRelease = 'AFTER_APPROVAL';
 const candidateWorkflow = '.github/workflows/release-candidate.yml';
@@ -159,27 +159,16 @@ async function readVerifiedApp(candidate) {
       || run.attributes.executionProgress !== 'COMPLETE' || run.attributes.completionStatus !== 'SUCCEEDED') {
     throw new Error('Xcode Cloud 运行与候选提交不一致或未成功。');
   }
-  const query = new URLSearchParams({
-    'filter[preReleaseVersion.platform]': 'IOS',
-    'filter[id]': candidate.buildId,
-    include: 'app,preReleaseVersion',
-  });
-  const { data: [build], included } = await request(`${path}/builds?${query}`);
-  if (build?.id !== candidate.buildId || build.attributes.version !== candidate.buildNumber
-      || build.attributes.expired || build.attributes.processingState !== 'VALID'
-      || build.attributes.buildAudienceType !== 'APP_STORE_ELIGIBLE') {
-    throw new Error('Apple 返回的 Build 与已通过检查的正式候选不一致。');
+  // 即使日常包已通过外测，提审时仍须重新核对归档归属、有效期和分发资格。
+  if (await cloudBuildId(candidate.cloudRunId) !== candidate.buildId) {
+    throw new Error('候选 Build ID 与原 Cloud 运行不符。');
   }
-  const app = included?.find(item =>
-    item.type === 'apps' && item.id === build.relationships.app.data.id);
-  const version = included?.find(item =>
-    item.type === 'preReleaseVersions' && item.id === build.relationships.preReleaseVersion.data.id);
-  if (app?.attributes.bundleId !== bundleId || version?.attributes.platform !== 'IOS'
-      || version.attributes.version !== candidate.version
-      || !app.attributes.primaryLocale) {
-    throw new Error('候选包的 Bundle ID 或 iOS 版本不匹配，或 App Store 未配置主语言。');
+  const details = await readBuildDetails(candidate.buildId, candidate.version);
+  if (!details || details.build.attributes.version !== candidate.buildNumber) {
+    throw new Error('Apple 尚未返回完整的分发状态或构建号与候选不符。');
   }
-  return app;
+  if (!details.app.attributes.primaryLocale) throw new Error('App Store 未配置主语言。');
+  return details.app;
 }
 
 /** 复用目标版本的编辑记录；首次提审依靠 Apple 从上版继承的商店资料。 */
@@ -376,4 +365,4 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { resubmitFix, prepareRelease, pinRelease, planReleaseArchive, resolveBuild, readMergedRelease };
+module.exports = { resubmitFix, prepareRelease, pinRelease, planReleaseArchive, resolveBuild, readMergedRelease, readVerifiedApp };
