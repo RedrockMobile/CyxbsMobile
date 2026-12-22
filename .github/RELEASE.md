@@ -77,7 +77,7 @@ flowchart LR
 | iOS 测试 | 日常外测需在合入 `develop` 前勾选。临近发版时，请等 `release` PR 成功提审后再勾选，避免外测影响正式送审。正式发版无需提前外测 |
 | 合入 | 确认来源分支已跟上最新 `release`，审批通过后选择 **Create a merge commit** |
 | Android 发布后 | 从 GitHub Release 下载正式 `.Apk` 发到掌上重邮交流群，删除旧版群文件。CI 会同步下一版版本号 |
-| iOS 提审后 | 每小时查一次，最多 168 次。审核通过后自动发布。CI 在原 PR @ 作者和合并人 |
+| iOS 提审后 | 每隔 60 分钟查询，最多 168 次。审核通过后自动发布。CI 在原 PR @ 作者和合并人。查询中断时可[手动补查](RELEASE_TROUBLESHOOTING.md#手动补查-ios-审核结果) |
 
 GitHub Release 的标题和标签与发版 PR 标题一致。Android 客户端会跳过仅含 iOS 的 Release。
 

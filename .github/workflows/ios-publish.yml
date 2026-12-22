@@ -203,7 +203,7 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: node .github/scripts/ios/publish.cjs
 
-  # 登记评论或启用失败时可单独重跑，不会再次提审，也不需要 Apple 密钥。
+  # 登记评论或创建倒计时失败时可单独重跑，不会再次提审，也不需要 Apple 密钥。
   track:
     name: Track App Store Review
     needs: publish
@@ -214,7 +214,7 @@ jobs:
       contents: read
       pull-requests: write
       actions: write
-    # 与定时查询共用队列，防止上一版关停任务时覆盖新版的启用请求。
+    # 与实际查询串行修改登记记录，60 分钟的等待在独立工作流中进行。
     concurrency:
       group: ios-app-store-review
       queue: max
@@ -235,14 +235,19 @@ jobs:
             context.payload.pull_request = JSON.parse(process.env.MERGED_PR);
             const { recordReview } = require('./.github/scripts/ios/review.cjs');
             return await recordReview({ github, context }, JSON.parse(process.env.REVIEW));
-      - name: 启用 App Store 审核查询
+      - name: 安排首次审核查询
         if: steps.record.outputs.result == 'true'
         uses: actions/github-script@v9
+        env:
+          REVIEW: ${{ needs.publish.outputs.review }}
+          MERGED_PR: ${{ inputs.pr }}
         with:
-          # 只对幂等的启用请求重试，避免重复评论。
-          retries: 3
+          retries: 2
           script: |
-            await github.rest.actions.enableWorkflow({ ...context.repo, workflow_id: 'ios-review.yml' });
+            const { scheduleReview } = require('./.github/scripts/ios/review_delay.cjs');
+            const { number } = JSON.parse(process.env.MERGED_PR);
+            const { buildId } = JSON.parse(process.env.REVIEW);
+            await scheduleReview({ github, context }, number + '/' + buildId);
 
   # 即使归档任务超时退出也能通知原 PR。明确构建失败时，建分支任务已发送修复指引。
   notify_failure:
@@ -267,6 +272,7 @@ jobs:
         env:
           MERGED_PR: ${{ inputs.pr }}
           FAILED_STAGE: ${{ needs.pin_source.result == 'failure' && 'pin' || needs.archive.result == 'failure' && 'archive' || needs.publish.result == 'failure' && 'publish' || 'track' }}
+          REVIEW: ${{ needs.publish.outputs.review }}
           CLOUD_BUILD: ${{ needs.archive.outputs.cloud_build || github.event.inputs.cloud_build }}
           CLOUD_FAILED: ${{ needs.archive.outputs.cloud_failed }}
         with:
@@ -274,6 +280,7 @@ jobs:
             const { notifyFailure } = require('./.github/scripts/ios/publish_failure.cjs');
             await notifyFailure({ github, context, core }, JSON.parse(process.env.MERGED_PR), {
               stage: process.env.FAILED_STAGE, cloudBuild: process.env.CLOUD_BUILD,
+              buildId: process.env.REVIEW && JSON.parse(process.env.REVIEW).buildId,
               cloudFailed: process.env.CLOUD_FAILED === 'true',
               recovery: context.eventName === 'workflow_dispatch',
             });

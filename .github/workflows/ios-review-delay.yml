@@ -1,0 +1,68 @@
+name: iOS Review Delay
+run-name: 'iOS / Wait 60 min · ${{ inputs.target }} · ${{ inputs.checks }} checks'
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 由审核查询传入的 PR 编号和 Build ID
+        required: true
+        type: string
+      checks:
+        description: 该构建已消耗的查询次数
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  wait:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # 每个构建只保留一个等待任务，手动补查无需等待此队列。
+    concurrency:
+      group: ios-review-delay-${{ inputs.target }}
+      cancel-in-progress: true
+    environment:
+      name: github-ios-review-delay
+      deployment: false
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 等待结束后提交本轮查询
+        uses: actions/github-script@v9
+        with:
+          retries: 2
+          script: |
+            const { wakeReview } = require('./.github/scripts/ios/review_delay.cjs');
+            const { target, checks } = context.payload.inputs;
+            await wakeReview({ github, context }, target, checks);
+
+  report_failure:
+    needs: wait
+    # 新计时器替换旧计时器属于正常取消。
+    if: failure() && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 在原 PR 提供补查入口
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { reportReviewFailure } = require('./.github/scripts/ios/review_delay.cjs');
+            const { target, checks } = context.payload.inputs;
+            await reportReviewFailure({ github, context }, target + '/' + checks);

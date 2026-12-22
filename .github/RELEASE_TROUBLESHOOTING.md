@@ -43,17 +43,19 @@ GitHub 超时后，Cloud 可能仍在构建。**直接重跑原归档会重新�
 
 恢复只接受原 PR 最近一次归档失败的记录。日志缺失、标签或提交不符时会停止，请人工核对。恢复不会重新打包、发布 Android 或回写分支。审核通过后，CI 将 iOS 文案和 dSYM 补到原 Release。
 
-如果失败的是提审或审核跟踪，按[发布任务失败](#发布任务失败)单独重跑对应任务。CI 会在原 PR 提醒作者和合并人，并在运行日志中给出下一步。
+如果提审失败，按[发布任务失败](#发布任务失败)重跑对应任务。已提审但跟踪中断时，按下方指引补查。
 
 ## 手动补查 iOS 审核结果
 
-如果原 PR 已有「已提交 App Store 审核」评论，但定时查询迟迟没有运行，可以手动补查。
+如果原 PR 已有「已提交 App Store 审核」评论，有仓库写权限的成员可以直接勾选失败评论中的 **立即补查 iOS 审核并恢复跟踪**。只补查评论对应的 Build。
 
-1. 打开 [Actions → iOS App Store Review](https://github.com/RedrockMobile/CyxbsMobile/actions/workflows/ios-review.yml)。如果工作流已停用，先点 **Enable workflow**。
-2. 点 **Run workflow**，选 `develop`，无需填写参数。其他分支会跳过检查。
-3. 在 **iOS / Check Review** 查看各个待审构建的结果。仍在审核时只更新原评论的查询次数，审核通过后自动补齐 GitHub Release 文案和 dSYM。
+如果等待被取消、没有收到失败评论或无法勾选，可以从 Actions 恢复。
 
-每次补查与定时查询共用 168 次上限，不会重新打包或提审。没有待审记录时工作流会自动停用。
+1. 打开 [Actions → iOS App Store Review](https://github.com/RedrockMobile/CyxbsMobile/actions/workflows/ios-review.yml)。如果旧工作流已停用，先点 **Enable workflow**。
+2. 点 **Run workflow**，选 `develop`。填写提审 PR 编号（如 `671`），留空会补查全部待审构建。
+3. 在 **iOS / Check Review** 查看结果。仍在审核时，从补查结束后重新等 60 分钟。审核通过后自动补齐 GitHub Release 文案和 dSYM。
+
+补查不重新打包或提审，与自动查询共用 168 次上限。若原 PR 没有提审记录，先在原发布任务中只重跑 **Track App Store Review**。若提示等待不足 60 分钟，请先恢复 `github-ios-review-delay` 环境的 Wait timer。
 
 ## iOS 拒审后补发
 
@@ -140,7 +142,7 @@ flowchart TD
 | --- | --- |
 | TestFlight 外测申请 | 检查测试资料、合规信息和上一包审核状态。只重跑 `iOS / Distribute via TestFlight`，已有更新提交时旧包跳过外测 |
 | Apple 未接受提审 | 按日志补齐资料、协议或[密钥配置](CI.md#ios-发布配置)，重跑失败任务。若 Apple 已完成审核并拒绝，按[拒审流程](#ios-拒审后补发)处理 |
-| 审核通知 | 启用失败时核对默认分支和 `actions: write` 权限，单独重跑 `iOS / Track App Store Review`。每个 Build 最多查询 168 次。超限后在 App Store Connect 跟进，Apple 的审核继续进行 |
+| 审核通知 | 按[手动补查](#手动补查-ios-审核结果)恢复。若触发失败，核对默认分支和 `actions: write` 权限。超限后在 App Store Connect 跟进，Apple 的审核继续进行 |
 | Android 候选产物缺失或不匹配 | 比对原 PR、合并提交、候选工作流与附件保留状态。禁止换用其他 APK |
 | Android 官网更新失败 | GitHub Release 会继续发布，CI 最后标记失败并在原 PR 提醒作者和合并人。修复后在原工作流选择 **Re-run failed jobs**，原评论会更新为「官网更新已恢复」。原任务无法继续时，按[手动补传流程](#android-官网手动补传)处理，再跑下一版的版本检查 |
 | GitHub Release 发布失败 | 按 [GitHub Release 发布中断](#github-release-发布中断)恢复原版本 |
