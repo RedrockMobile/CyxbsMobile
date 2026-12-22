@@ -4,7 +4,7 @@ const { execFileSync } = require('node:child_process');
 const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { verifyHistory, verifyFix, pinFix, syncRelease, notifySyncConflict, onArchiveFailure } = require('./fix.cjs');
+const { verifyHistory, verifyFix, pinFix, syncRelease, notifySyncConflict, onArchiveFailure, recoverArchive } = require('./fix.cjs');
 
 test('归档失败从固定 SHA 建分支，重跑保留修复提交，遇到错误基点只更新原通知', async () => {
   const sha = 'a'.repeat(40);
@@ -118,7 +118,7 @@ test('修复只接受原提交上的独立变更，禁止夹带 develop 新代�
   const run = { id: 7, head_sha: previous, status: 'completed', conclusion: 'failure' };
   const jobs = [
     { name: 'iOS / Pin Release Source', conclusion: 'success' },
-    { name: 'iOS / Archive for App Store', conclusion: 'failure' },
+    { id: 123, name: 'iOS / Archive for App Store', conclusion: 'failure' },
     { name: 'iOS / Submit for App Review', conclusion: 'skipped' },
     { name: 'Android / Publish Release', conclusion: 'success' },
   ];
@@ -134,6 +134,23 @@ test('修复只接受原提交上的独立变更，禁止夹带 develop 新代�
   };
   await assert.rejects(verifyFix(client, cwd), /标签/);
   refs.push({ ref: 'refs/tags/ios-release-pr-42-7.0.0-94', object: { sha: base } });
+  await t.test('恢复时按失败任务 ID 读取含终端控制符的日志，仍拒绝其他构建号', async () => {
+    const runId = '01234567-89ab-cdef-0123-456789abcdef';
+    const log = `\x1b[32mcheckout\x1b[0m\n2026-12-21T16:41:57.8938662Z Xcode Cloud 已接受构建 #18（${runId}）。\r\n`;
+    const request = async (route, params) => {
+      assert.equal(route, 'GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs');
+      assert.deepEqual(params, { ...context.repo, job_id: 123 });
+      return { data: new TextEncoder().encode(log).buffer };
+    };
+    const recover = cloud_build => recoverArchive({
+      github: { ...github, request },
+      context: { ...context, payload: { pull_request: original, inputs: { cloud_build } } },
+    });
+    const { archive } = await recover('18');
+    assert.equal(archive.cloudRunId, runId);
+    assert.equal(archive.sha, base);
+    await assert.rejects(recover('19'), /核对/);
+  });
   const archive = await verifyFix(client, cwd);
   assert.equal(archive.rejected, undefined);
   assert.equal(archive.releaseTag, 'v7.0.0-94');
