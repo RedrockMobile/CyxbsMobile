@@ -200,6 +200,21 @@ test('修复只接受原提交上的独立变更，禁止夹带 develop 新代�
   assert.equal(git('show', 'develop:fix'), '修复登录问题');
   assert.equal(git('merge-base', 'develop', 'release'), pr.merge_commit_sha);
   assert.equal(git('merge-tree', '--write-tree', 'release', 'develop'), git('rev-parse', 'develop^{tree}'));
+  await t.test('仅手动恢复允许 release 已前进，仍要求原合并记录和固定修复提交一致', () => {
+    // 以已含修复的下一次提交模拟 sync-release 之后的检出，不执行提审入口。
+    const check = (event, sha = fixed) => execFileSync(process.execPath, [
+      '-e', 'require(process.argv[1]).readMergedRelease()', require.resolve('./publish.cjs'),
+    ], {
+      cwd, stdio: 'pipe', env: {
+        ...process.env, GITHUB_EVENT_NAME: event, GITHUB_REF: 'refs/heads/release',
+        GITHUB_SHA: synced, GITHUB_REPOSITORY: repo.full_name, IOS_FIX: JSON.stringify({ ...fix, sha }),
+        MERGED_PR: JSON.stringify({ ...pr, body: '## iOS\n' + '修复登录问题'.repeat(6) }),
+      },
+    });
+    check('workflow_dispatch');
+    assert.throws(() => check('push'), /已合入 release/);
+    assert.throws(() => check('workflow_dispatch', develop), /合入内容/);
+  });
   await pinFix({ github, context }, cwd);
   assert.equal(await syncRelease({ github, context }), true);
   assert.equal(git('rev-parse', 'HEAD'), synced);

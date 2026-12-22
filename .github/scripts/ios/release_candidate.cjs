@@ -32,7 +32,8 @@ function readArchiveJob(id) {
 async function waitForDailyRun(run, readJob = readArchiveJob) {
   if (!run) return;
   console.log(`核对日常归档 ${run.html_url}`);
-  const deadline = Date.now() + 130 * 60_000;
+  // 跟随 ios-daily.yml 的归档任务上限，避免日常包仍在构建时就安排二次归档。
+  const deadline = Date.now() + 300 * 60_000;
   while (Date.now() < deadline) {
     const job = readJob(run.id);
     if (job.status === 'completed') {

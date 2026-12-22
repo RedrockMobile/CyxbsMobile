@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import Mock
 
-from release.merged import find_merged_pr, release_targets
+from release.merged import find_merged_pr, recovery_pr, release_targets
 from release.pr import parse_release_pr
 
 
@@ -52,6 +52,23 @@ class MergedReleaseTest(unittest.TestCase):
         for title in ("v7.0.1-95", "sync-release"):
             self.pr["title"] = title
             self.assertRaises(ValueError, release_targets, self.pr)
+
+    def test_recovery(self):
+        """只能从 release 恢复已合入的 iOS 归档，拒绝其他 PR 和任意输入。"""
+        def recover(ref="refs/heads/release", number="659", build="18"):
+            api = Mock(side_effect=[self.pr, [self.pr], self.pr])
+            return recovery_pr(self.repo, ref, number, build, api)
+
+        self.assertRaises(ValueError, recover)
+        self.pr.update(title="v7.1.0-95-android", body="## Android\n" + "安卓文案" * 8)
+        self.assertRaises(ValueError, recover)
+        self.pr.update(title="v7.1.0-95-ios", body="## iOS\n" + "苹果文案" * 8)
+        self.assertEqual(recover()["number"], 659)
+        self.assertRaises(ValueError, recover, ref="refs/heads/develop")
+        self.assertRaises(ValueError, recover, number="660")
+        self.assertRaises(ValueError, recover, build="#18")
+        self.pr["merged"] = False
+        self.assertRaises(ValueError, recover)
 
     def test_platform_notes(self):
         """双端不能共用未分段的正文，单端忽略未选中的文案，已打开的 PR 可沿用原平台标题。"""
