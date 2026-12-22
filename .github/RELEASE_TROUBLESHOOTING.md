@@ -7,7 +7,10 @@
 ```mermaid
 flowchart TD
     FAIL["正式归档失败，尚未送审"] --> WHY{"Cloud 明确返回构建失败？"}
-    WHY -->|否| WAIT["先在 Cloud 确认构建状态<br/>排查超时、取消或配置问题"]
+    WHY -->|否| WAIT{"检查 Cloud 中的原构建"}
+    WAIT -->|还在构建| CHECK["等待完成，再核对状态"]
+    WAIT -->|归档成功| RESUME["按下方步骤恢复已有的 iOS 归档"]
+    WAIT -->|确认从未启动或已取消| RETRY
     WHY -->|是| BRANCH["CI 从归档提交创建 ios-fix 分支<br/>同名分支保留原样，在原 PR 查看通知"]
     BRANCH --> CHANGE{"需要改代码？"}
     CHANGE -->|否| RETRY["只重跑原归档失败任务"]
@@ -19,9 +22,28 @@ flowchart TD
     CLOUD -->|被拒| HELP["查看下方拒审流程"]
 ```
 
+**GitHub 等待超时**时，先按日志中的 Cloud 构建编号和提交 SHA 核对归档结果。日常和正式归档每 2 分钟检查一次，最多等待 4 小时。归档成功后，每 30 秒检查一次 Apple 的 Build 处理状态，最多再等 30 分钟。
+
 例如原 PR #42 发布 `v7.0.0-94`，在 `ios-fix/pr42_7.0.0_94` 修复后，补发标题写 `v7.0.0-94-ios`，正文填写 `## iOS`。保留原版本号，不要合入新版 `develop`。旧流程没建分支时，从标签 `ios-release-pr-42-7.0.0-94` 手动创建。
 
 只选重跑或补发其中一种。若补发 PR 本身归档失败，按该 PR 号和本次修复提交创建新分支。若需要改 GitHub 发布脚本，先走 [sync-release](RELEASE.md#只同步代码不发版) 同步规则，再走补发。
+
+### 恢复已有的 iOS 归档
+
+GitHub 超时后，Cloud 可能仍在构建。**直接重跑原归档会重新打包。** 请先确认 Cloud 归档成功、App Store Connect 已处理好 Build，且原任务跳过了提审。
+
+1. 从原 PR 评论或 `iOS / Archive for App Store` 日志找到「Xcode Cloud 已接受构建」后的编号。
+2. 打开 [Actions → Release Publish](https://github.com/RedrockMobile/CyxbsMobile/actions/workflows/release-publish.yml)，点击 **Run workflow**，选择 `release` 分支。
+3. 填写下表两项并运行。**核验通过后直接提交 App Store 审核**，同时暂存 dSYM 并上传到 Bugly。
+
+| 参数 | #671 补发示例 | 取值 |
+| --- | --- | --- |
+| `pr_number` | `671` | 这次等待失败的 PR 编号，补发时填补发 PR |
+| `cloud_build` | `18` | 原 Cloud 构建号，勿填 Gradle 构建号或 GitHub 运行号 |
+
+恢复只接受原 PR 最近一次归档失败的记录。日志缺失、标签或提交不符时会停止，请人工核对。恢复不会重新打包、发布 Android 或回写分支。审核通过后，CI 将 iOS 文案和 dSYM 补到原 Release。
+
+如果失败的是提审或审核跟踪，按[发布任务失败](#发布任务失败)单独重跑对应任务。CI 会在原 PR 提醒作者和合并人，并在运行日志中给出下一步。
 
 ## iOS 拒审后补发
 

@@ -26,7 +26,7 @@ flowchart LR
 | [ios-test.yml](workflows/ios-test.yml) | 由日常或发版工作流调用 | 在 iPhone 模拟器上执行 UI 测试 |
 | [release-candidate.yml](workflows/release-candidate.yml) | 向 `release` 发起 PR、追加提交、重新打开、编辑 PR 或将草稿标为就绪 | 校验文案，按需生成 Android 包、核对 iOS 日常包 |
 | [android-sign.yml](workflows/android-sign.yml) | 候选工作流请求 `release` 分支签名 | 校验成员、提交和附件，在独立机器为双包签名 |
-| [release-publish.yml](workflows/release-publish.yml) | 推送到 `release` | 按合入提交核对 PR，选择同步或发布平台 |
+| [release-publish.yml](workflows/release-publish.yml) | 推送到 `release` 或从该分支手动恢复 | 推送时按合入提交选择同步或发布平台。手动入口只[恢复已有 iOS 归档并提审](RELEASE_TROUBLESHOOTING.md#恢复已有的-ios-归档) |
 | [release-sync.yml](workflows/release-sync.yml) | `sync-release` 合入，或 iOS 单端发布工作流调用 | 将合并提交同步回 `develop`，不改版本 |
 | [android-publish.yml](workflows/android-publish.yml) | 发布入口选中 Android | 复用正式 APK，发布并回写版本 |
 | [ios-publish.yml](workflows/ios-publish.yml) | 发布入口选中 iOS | 复用匹配的日常包，或按标题重新归档并提审。Cloud 归档失败时自动建修复分支。补发与同步到 `develop` 并行 |
@@ -130,6 +130,10 @@ flowchart TD
     BUILD --> REVIEW["写入更新文案并提交 Apple 审核"]
     A -->|ios-fix| FIX["核对归档失败或拒审记录和修复提交"] --> ARCHIVE --> REVIEW
     ARCHIVE -->|Cloud 报告失败| BRANCH["保留或创建 ios-fix 分支，在原 PR 通知作者和合并人"]
+    ARCHIVE -->|GitHub 等待超时| WAIT["在原 PR 查看恢复参数，等 Cloud 成功"]
+    WAIT --> RESUME["手动运行 Release Publish<br/>核验原 PR 和 Cloud 构建号"]
+    RESUME --> REVIEW
+    RESUME --> DSYM
     ARCHIVE -->|成功| DSYM["暂存新包 dSYM 并上传到 Bugly"]
     FIX --> SYNC
     A -->|常规发版仅 iOS| SYNC
@@ -147,7 +151,7 @@ flowchart TD
 
 发布环境只允许指定的受保护分支。不要给 `refs/pull/*/merge` 开放密钥。
 
-- **Cloud 归档失败**时，按[归档失败流程图](RELEASE_TROUBLESHOOTING.md#ios-归档失败)选择重跑或修复。
+- **iOS 归档中断**时，按[归档失败流程图](RELEASE_TROUBLESHOOTING.md#ios-归档失败)选择复用、重跑或修复。
 - **Apple 审核被拒**时，按[拒审处理流程图](RELEASE_TROUBLESHOOTING.md#ios-拒审后补发)判断是否需要换包。拒审期间暂停 `develop` 的 iOS 归档、外测和提审。
 - **补发后同步到 develop 冲突**时，按[同步冲突处理流程图](RELEASE_TROUBLESHOOTING.md#ios-修复同步冲突)解决冲突。Cloud 补发继续运行。
 

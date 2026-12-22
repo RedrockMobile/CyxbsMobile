@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       pr:
-        description: 由发布入口按本次 release 合入 SHA 核验的 PR
+        description: 由发布入口按原 release 合入 SHA 核验的 PR
         type: string
         required: true
     secrets:
@@ -30,7 +30,10 @@ jobs:
   # 复用日常包时不创建标签。重新归档和补发都固定通过测试的源提交。
   pin_source:
     name: Pin Release Source
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release' && fromJSON(inputs.pr).merge_commit_sha == github.sha
+    if: >-
+      github.ref == 'refs/heads/release' &&
+      ((github.event_name == 'push' && fromJSON(inputs.pr).merge_commit_sha == github.sha) ||
+       github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -57,7 +60,12 @@ jobs:
         with:
           script: |
             context.payload.pull_request = JSON.parse(process.env.MERGED_PR);
-            if (context.payload.pull_request.head.ref === 'develop') {
+            if (context.eventName === 'workflow_dispatch') {
+              const { recoverArchive } = require('./.github/scripts/ios/fix.cjs');
+              const { archive, fix } = await recoverArchive({ github, context });
+              core.setOutput('archive', archive);
+              if (fix) core.setOutput('fix', fix);
+            } else if (context.payload.pull_request.head.ref === 'develop') {
               const { prepareRelease } = require('./.github/scripts/ios/publish.cjs');
               const archive = await prepareRelease({ github, context });
               if (archive) core.setOutput('archive', archive);
@@ -74,7 +82,7 @@ jobs:
     name: Release History
     needs: pin_source
     if: >-
-      ${{ !cancelled() && endsWith(fromJSON(inputs.pr).title, '-ios') &&
+      ${{ !cancelled() && github.event_name == 'push' && endsWith(fromJSON(inputs.pr).title, '-ios') &&
           (fromJSON(inputs.pr).head.ref == 'develop' || needs.pin_source.result == 'success') }}
     permissions:
       contents: read
@@ -90,18 +98,20 @@ jobs:
     needs: pin_source
     if: needs.pin_source.outputs.archive != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 130
+    # Cloud 最多等待 4 小时，Apple 处理 Build 最多 30 分钟，另留 30 分钟给前后步骤。
+    timeout-minutes: 300
     environment: github-ios-distribution
     outputs:
       candidate: ${{ steps.archive.outputs.candidate }}
       archive_action_id: ${{ steps.archive.outputs.archive_action_id }}
       cloud_failed: ${{ steps.archive.outputs.cloud_failed }}
+      cloud_build: ${{ steps.archive.outputs.cloud_build }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: 核对 Apple 审核状态并从已验证的标签归档
+      - name: 核对 Apple 审核状态和 Cloud 归档
         id: archive
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -109,12 +119,26 @@ jobs:
           XCODE_CLOUD_WORKFLOW_ID: ${{ vars.CYXBS_XCODE_CLOUD_WORKFLOW_ID }}
           IOS_ARCHIVE: ${{ needs.pin_source.outputs.archive }}
         run: node .github/scripts/ios/xcode_cloud_candidate.cjs
+      - name: 查看归档恢复步骤
+        if: failure()
+        uses: actions/github-script@v9
+        env:
+          RELEASE_PR: ${{ fromJSON(inputs.pr).number }}
+          CLOUD_BUILD: ${{ steps.archive.outputs.cloud_build || github.event.inputs.cloud_build }}
+          CLOUD_FAILED: ${{ steps.archive.outputs.cloud_failed }}
+        with:
+          script: |
+            const { failureGuide } = require('./.github/scripts/ios/publish_failure.cjs');
+            core.error(failureGuide(process.env.RELEASE_PR, {
+              stage: 'archive', cloudBuild: process.env.CLOUD_BUILD, cloudFailed: process.env.CLOUD_FAILED === 'true',
+              recovery: context.eventName === 'workflow_dispatch',
+            }));
 
   # 不给使用 Apple 密钥的归档任务写权限。只用已固定的标签提交建分支，不执行修复分支代码。
   archive_fix:
     name: Create Archive Fix Branch
     needs: [pin_source, archive]
-    if: ${{ !cancelled() && needs.archive.result == 'failure' && needs.archive.outputs.cloud_failed == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.archive.result == 'failure' && needs.archive.outputs.cloud_failed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -155,8 +179,8 @@ jobs:
     # 只有已核验的日常包允许跳过归档，重打任务失败时禁止回退到旧包。
     if: >-
       ${{ !cancelled() && needs.pin_source.result == 'success' &&
-          ((needs.pin_source.outputs.archive == '' && needs.archive.result == 'skipped') ||
-           needs.archive.result == 'success') }}
+          ((github.event_name == 'push' && needs.pin_source.outputs.archive == '' && needs.archive.result == 'skipped') ||
+           (needs.archive.result == 'success' && needs.archive.outputs.candidate != '')) }}
     runs-on: ubuntu-latest
     environment: github-ios-distribution
     timeout-minutes: 15
@@ -219,3 +243,37 @@ jobs:
           retries: 3
           script: |
             await github.rest.actions.enableWorkflow({ ...context.repo, workflow_id: 'ios-review.yml' });
+
+  # 即使归档任务超时退出也能通知原 PR。明确构建失败时，建分支任务已发送修复指引。
+  notify_failure:
+    name: Report Publishing Failure
+    needs: [pin_source, archive, archive_fix, publish, track]
+    if: >-
+      ${{ !cancelled() && needs.archive_fix.result != 'success' &&
+          (needs.pin_source.result == 'failure' || needs.archive.result == 'failure' ||
+           needs.publish.result == 'failure' || needs.track.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - uses: actions/github-script@v9
+        env:
+          MERGED_PR: ${{ inputs.pr }}
+          FAILED_STAGE: ${{ needs.pin_source.result == 'failure' && 'pin' || needs.archive.result == 'failure' && 'archive' || needs.publish.result == 'failure' && 'publish' || 'track' }}
+          CLOUD_BUILD: ${{ needs.archive.outputs.cloud_build || github.event.inputs.cloud_build }}
+          CLOUD_FAILED: ${{ needs.archive.outputs.cloud_failed }}
+        with:
+          script: |
+            const { notifyFailure } = require('./.github/scripts/ios/publish_failure.cjs');
+            await notifyFailure({ github, context, core }, JSON.parse(process.env.MERGED_PR), {
+              stage: process.env.FAILED_STAGE, cloudBuild: process.env.CLOUD_BUILD,
+              cloudFailed: process.env.CLOUD_FAILED === 'true',
+              recovery: context.eventName === 'workflow_dispatch',
+            });
