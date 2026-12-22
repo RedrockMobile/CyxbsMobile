@@ -25,6 +25,15 @@ function token() {
   return `${data}.${signature.toString('base64url')}`;
 }
 
+/** 将 Apple 错误及其关联原因整理为单行日志，只保留错误码、字段位置和说明。 */
+function describeError(error) {
+  const field = error.source?.pointer || error.source?.parameter;
+  const summary = [error.code, field, error.detail || error.title].filter(Boolean).join(' ');
+  // 提审 409 的外层往往只有笼统提示，具体缺失字段在按资源路径分组的关联错误中。
+  const related = Object.values(error.meta?.associatedErrors ?? {}).flat();
+  return [summary, ...related.map(describeError)].filter(Boolean).join(' / ');
+}
+
 /** 调用 App Store Connect API，支持分页 URL，凭据只发送给 Apple API。 */
 async function request(path, body, method = body ? 'POST' : 'GET') {
   const url = new URL(path, apiOrigin);
@@ -38,7 +47,8 @@ async function request(path, body, method = body ? 'POST' : 'GET') {
   });
   if (!response.ok) {
     const { errors } = await response.json().catch(() => ({}));
-    const detail = errors?.map(error => error.detail || error.title).filter(Boolean).join(' / ');
+    // 避免 Apple 返回的多行文案被 GitHub Actions 当成独立的工作流指令。
+    const detail = errors?.map(describeError).filter(Boolean).join(' / ').replace(/[\r\n]+/g, ' ');
     throw new Error(`${method} ${url.pathname} 返回 HTTP ${response.status}${detail ? `：${detail}` : ''}`);
   }
   // 添加测试组构建或绑定正式版本时，Apple 可以成功返回空响应。
