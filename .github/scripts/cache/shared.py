@@ -64,15 +64,14 @@ def main():
         for platform, needed in missing(entries, {**gradle_keys(), **ios_keys()}).items():
             print(f"{platform}={str(needed).lower()}")
     elif sys.argv[1] == "cleanup":
-        groups = set()
-        if os.environ["ANDROID_RESULT"] == "success":
-            groups.update(ANDROID)
-        if os.environ["IOS_RESULT"] == "success":
-            groups.update(IOS)
-        generation = f"{os.environ['GITHUB_RUN_ID']}.{os.environ['GITHUB_RUN_ATTEMPT']}"
-        for entry_id in obsolete(entries, generation, groups):
-            print(f"清理已被本轮快照替代的 develop 缓存 {entry_id}")
-            subprocess.run(["gh", "api", "--method", "DELETE", f"{endpoint}/{entry_id}"], check=True)
+        # 两个平台可能分属不同尝试，未成功预热的平台没有可用于清理的快照。
+        for platform, groups in (("ANDROID", ANDROID), ("IOS", IOS)):
+            generation = os.environ[f"{platform}_GENERATION"]
+            if not generation:
+                continue
+            for entry_id in obsolete(entries, generation, groups):
+                print(f"清理已被本轮快照替代的 develop 缓存 {entry_id}")
+                subprocess.run(["gh", "api", "--method", "DELETE", f"{endpoint}/{entry_id}"], check=True)
 
 
 if __name__ == "__main__":

@@ -20,10 +20,10 @@ jobs:
     if: fromJSON(inputs.review).waitFrom > 0
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # 补查后只替换同一构建的旧等待，避免中断已开始的查询或 dSYM 补传。
+    # 新补查可以替换旧等待，重试中的旧任务不能反过来取消新补查。查询前还会核对原构建和计数。
     concurrency:
       group: ios-review-delay-${{ fromJSON(inputs.review).number }}/${{ fromJSON(inputs.review).buildId }}
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.run_attempt == 1 }}
     environment:
       name: github-ios-review-delay
       deployment: false

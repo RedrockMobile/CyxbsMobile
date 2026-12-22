@@ -6,6 +6,9 @@ on:
       app_size:
         description: Release 模拟器应用大小，含 Widget
         value: ${{ jobs.build.outputs.app_size }}
+      cache_generation:
+        description: 实际生成共享缓存的运行编号和尝试次数
+        value: ${{ jobs.build.outputs.cache_generation }}
     inputs:
       cache_only:
         description: 仅预热共享缓存，不上传测试包或运行模拟器
@@ -34,6 +37,7 @@ jobs:
     timeout-minutes: 120
     outputs:
       app_size: ${{ steps.size.outputs.app_size }}
+      cache_generation: ${{ github.run_id }}.${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
         with:

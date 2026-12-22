@@ -24,7 +24,7 @@ flowchart LR
 | [Development PR CI](workflows/main.yml) | 向 `develop` 或 `alpha/*` 发起 PR、追加提交、重新打开 PR，或手动运行 | 生成下载包，汇总双端测试结果 |
 | [Shared Build Cache](workflows/shared-cache.yml) | 推送到 `develop` 或手动运行 | 检查共享缓存，按需预热，成功后清理旧快照 |
 | [Clean PR Caches](workflows/pr-cache-cleanup.yml) | 日常或发版 PR 关闭（含合入） | 仅清理该 PR 的缓存，保留构建附件 |
-| [retry-unassigned.yml](workflows/retry-unassigned.yml) | 日常或发版 PR 首次检查失败 | GitHub 明确报告未分配托管机器时，自动重跑一次受影响的任务和下游检查 |
+| [Retry Unassigned Jobs](workflows/retry-unassigned.yml) | 日常 PR、发版 PR、共享缓存预热、PR 缓存清理、Web 部署或 iOS 审核查询失败 | 仅托管机器分配失败时，自动重跑受影响的任务和下游任务，最多重试 5 次 |
 | [ios-daily.yml](workflows/ios-daily.yml) | 推送到 `develop`，按合入提交查找本仓库日常 PR（跳过直接推送和 `sync/ios-fix/*` 同步） | 仅在合入前勾选外测时触发 Xcode Cloud 归档、上传并申请外测 |
 | [ios-symbols.yml](workflows/ios-symbols.yml) | 日常、正式或补发归档成功后 | 核对主应用 UUID，暂存 dSYM 并独立上传到 Bugly |
 | [android-test.yml](workflows/android-test.yml) | 由日常或发版工作流调用 | 在 Android 模拟器上检查线上更新并执行 UI 测试 |
@@ -41,7 +41,9 @@ flowchart LR
 
 日常和发版 PR 都没有按文件路径过滤。同一个 PR 触发新一轮检查时，GitHub 会取消上一轮尚未完成的检查。修改发版 PR 的标题或正文也会触发重跑。
 
-托管机器分配失败时，只有从未执行过步骤且带有 GitHub 分配失败注释的任务才会自动重试。手动取消、编译错误和业务用例失败不会触发重试。多项未分配且另有业务失败时，请在 Actions 中单独重跑对应任务。
+仅当任务尚未执行任何步骤，且 GitHub 明确标注未分配到托管机器时，CI 才会在原工作流结束后立即重新申请机器。每次申请仍需排队，最多重试 5 次，含首次执行共 6 次。人工重跑也计入尝试次数。
+
+重跑前会复核运行状态。已关闭或更新的 PR 跳过检查，重新打开的 PR 跳过缓存清理。共享缓存和 Web 仅重跑 `develop` 最新提交的最新运行。iOS 审核按原构建继续跟踪，不重新提审。手动取消、编译错误和业务用例失败不会触发重试。多项未分配且另有业务失败时，请在 Actions 中单独重跑对应任务。
 
 ## 日常 PR
 

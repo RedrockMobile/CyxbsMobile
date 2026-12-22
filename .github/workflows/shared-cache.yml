@@ -46,6 +46,8 @@ jobs:
   android:
     name: Android / Warm Build Cache
     needs: plan
+    outputs:
+      cache_generation: ${{ github.run_id }}.${{ github.run_attempt }}
     if: inputs.platform != 'ios' && (inputs.force || needs.plan.outputs.android == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -88,6 +90,7 @@ jobs:
       - name: 确认本次上传成功后清理同类旧缓存
         env:
           GH_TOKEN: ${{ github.token }}
-          ANDROID_RESULT: ${{ needs.android.result }}
-          IOS_RESULT: ${{ needs.ios.result }}
+          # 单独重跑清理时尝试次数已经变化，只认各平台成功写入缓存时的编号。
+          ANDROID_GENERATION: ${{ needs.android.result == 'success' && needs.android.outputs.cache_generation || '' }}
+          IOS_GENERATION: ${{ needs.ios.result == 'success' && needs.ios.outputs.cache_generation || '' }}
         run: python3 .github/scripts/cache/shared.py cleanup

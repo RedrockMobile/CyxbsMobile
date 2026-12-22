@@ -125,8 +125,8 @@ Linux 预检无法直接获知 macOS 镜像当前的 Xcode 版本。若镜像升
 | 事件 | 处理方式 |
 | --- | --- |
 | PR 追加提交 | 保留本 PR 可用的缓存 |
-| PR 合入或关闭 | [清理工作流](workflows/pr-cache-cleanup.yml)只删除 `refs/pull/<编号>/merge` 下的条目，不检出 PR 代码 |
-| develop 刷新成功 | [清理脚本](scripts/cache/shared.py)只删除已查到新快照的同类、同平台旧条目 |
+| PR 合入或关闭 | [清理工作流](workflows/pr-cache-cleanup.yml)确认 PR 仍为关闭状态后，只删除 `refs/pull/<编号>/merge` 下的条目，不检出 PR 代码 |
+| develop 刷新成功 | [清理脚本](scripts/cache/shared.py)按各平台实际预热成功的运行编号和尝试次数查找新快照。即使只重跑清理，也只删除已有替代快照的同类、同平台旧条目 |
 | 单端失败、上传失败或没有新快照 | 不主动删除对应的旧快照 |
 | Gradle 自管的关联缓存 | 保留关联条目，由 GitHub 按使用时间及仓库容量淘汰 |
 

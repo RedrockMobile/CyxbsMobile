@@ -8,6 +8,7 @@ on:
 # 在目标分支运行，兼容外部 PR。禁止检出或执行 PR 的代码。
 permissions:
   actions: write
+  pull-requests: read
 
 # 和两个 PR 工作流使用相同分组。提前关闭时等在跑的构建保存完缓存再删。
 concurrency:
@@ -22,6 +23,9 @@ jobs:
       - uses: actions/github-script@v9
         with:
           script: |
+            // 排队或自动重试期间 PR 可能已重新打开，不能清理新检查正在使用的缓存。
+            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: context.issue.number });
+            if (pr.state !== 'closed') return core.info('PR 已重新打开，跳过缓存清理。');
             // 仅删除该 PR 合并引用下的条目。同名的 develop 缓存和构建附件均保留。
             const ref = `refs/pull/${context.issue.number}/merge`;
             const entries = await github.paginate(github.rest.actions.getActionsCacheList, {
