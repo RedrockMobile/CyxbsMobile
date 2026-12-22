@@ -53,7 +53,7 @@ GitHub 超时后，Cloud 可能仍在构建。**直接重跑原归档会重新�
 
 1. 打开 [Actions → iOS App Store Review](https://github.com/RedrockMobile/CyxbsMobile/actions/workflows/ios-review.yml)。如果旧工作流已停用，先点 **Enable workflow**。
 2. 点 **Run workflow**，选 `develop`。填写提审 PR 编号（如 `671`），留空会补查全部待审构建。
-3. 在 **iOS / Check Review** 查看结果。仍在审核时，从补查结束后重新等 60 分钟。审核通过后自动补齐 GitHub Release 文案和 dSYM。
+3. 手动补查会跳过 **iOS / Wait 60 min**。在同一次运行的 **iOS / Check Review** 查看结果。仍在审核时，从补查结束后重新等 60 分钟，替换该构建的旧倒计时。审核通过后自动补齐 GitHub Release 文案和 dSYM。
 
 补查不重新打包或提审，与自动查询共用 168 次上限。若原 PR 没有提审记录，先在原发布任务中只重跑 **Track App Store Review**。若提示等待不足 60 分钟，请先恢复 `github-ios-review-delay` 环境的 Wait timer。
 

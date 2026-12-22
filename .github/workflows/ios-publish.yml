@@ -214,9 +214,9 @@ jobs:
       contents: read
       pull-requests: write
       actions: write
-    # 与实际查询串行修改登记记录，60 分钟的等待在独立工作流中进行。
+    # 同一构建的登记和实际查询串行修改评论，等待任务使用独立队列。
     concurrency:
-      group: ios-app-store-review
+      group: ios-app-store-review-${{ fromJSON(inputs.pr).number }}-${{ fromJSON(needs.publish.outputs.review || '{}').buildId }}
       queue: max
     steps:
       - uses: actions/checkout@v7

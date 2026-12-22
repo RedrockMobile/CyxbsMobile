@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { recordReview, pendingReviews, notifyReview, readReviewStatus } = require('./review.cjs');
-const { scheduleReview, wakeReview, reportReviewFailure, retryTarget } = require('./review_delay.cjs');
+const { scheduleReview, verifyReviewDelay, reportReviewFailure, retryTarget } = require('./review_delay.cjs');
 const { createFixBranch } = require('./fix.cjs');
 const { notifyFailure } = require('./publish_failure.cjs');
 
@@ -19,6 +19,7 @@ async function fixture(title = release.title, githubNotes, recoverySha) {
   const comments = [];
   const dispatches = [];
   const context = {
+    runId: 100,
     serverUrl: 'https://github.com', repo: { owner: 'RedrockMobile', repo: 'CyxbsMobile' },
     payload: { pull_request: original },
   };
@@ -245,7 +246,7 @@ test('请求失败时保留待查记录，通过时作者与合并人相同只�
   pages[0][0].merged_by.login = 'author';
   const pending = await pendingReview(client);
   await assert.rejects(notifyReview(client, pending, async () => { throw new Error('HTTP 503'); }), /503/);
-  assert.deepEqual(await pendingReview(client), { ...pending, checks: 1 });
+  assert.deepEqual(await pendingReview(client), { ...pending, checks: 1, checkedBy: client.context.runId });
   await notifyReview(client, await pendingReview(client), apple('READY_FOR_DISTRIBUTION'), upload);
   assert.match(comments.at(-1).body, /审核已通过/);
   assert.deepEqual(comments.at(-1).body.match(/@author/g), ['@author']);
@@ -344,40 +345,44 @@ test('手动补查后只替换当前构建的倒计时，旧计时器和重跑�
   await recordReview(client, { ...review, buildId: 'other', buildNumber: '78' });
   const key = '42/build-id';
   await scheduleReview(client, key);
-  assert.deepEqual(dispatches[0], { ...client.context.repo, workflow_id: 'ios-review-delay.yml',
-    ref: 'develop', inputs: { target: key, checks: '0' } });
+  assert.deepEqual(dispatches[0], { ...client.context.repo, workflow_id: 'ios-review.yml',
+    ref: 'develop', inputs: { target: key + '/0' } });
+  // 自动轮次已找到待审记录并开始等待，手动补查先完成。
+  const delayed = { ...client, context: { ...client.context, runId: 99 } };
   const [original] = await pendingReviews(client, key);
   await notifyReview(client, original, apple('IN_REVIEW'));
   await scheduleReview(client, key, 1);
-  assert.deepEqual(dispatches[1].inputs, { target: key, checks: '1' });
+  assert.deepEqual(dispatches[1].inputs, { target: key + '/1' });
   assert.deepEqual(await pendingReviews(client, key + '/0'), []);
   assert.equal((await pendingReviews(client, '42/other/0')).length, 1);
-  await notifyReview(client, original, () => assert.fail('旧矩阵任务不能查 Apple'));
-  await scheduleReview(client, key, 0);
+  await notifyReview(delayed, original, () => assert.fail('旧矩阵任务不能查 Apple'));
+  await scheduleReview(delayed, key, 1);
+  assert.equal(dispatches.length, 2);
   const [current] = await pendingReviews(client, key + '/1');
   await notifyReview(client, current, apple('ACCEPTED'), upload);
   await scheduleReview(client, key, 2);
   assert.equal(dispatches.length, 2);
 });
 
-test('模拟连续 168 轮，计时器过早启动时拦截，触及查询上限后不再调度', async () => {
+test('连续 168 轮每轮只触发一次工作流，等待不足时拦截，触及查询上限后停止', async () => {
   const { client, dispatches, apple } = await fixture();
   const key = '42/build-id';
   client.github.rest.actions.getWorkflowRun = async () => ({ data: { created_at: new Date(0).toISOString() } });
-  await assert.rejects(wakeReview(client, key, '0', 3599999), /等待未满/);
+  await assert.rejects(verifyReviewDelay(client, 3599999), /等待未满/);
   await scheduleReview(client, key);
   for (let i = 0; i < 168; i++) {
-    const { target, checks } = dispatches.at(-1).inputs;
-    assert.equal(checks, String(i));
-    await wakeReview(client, target, checks, 3600000);
+    client.context.runId++;
+    assert.equal(dispatches.length, i + 1);
     const call = dispatches.at(-1);
     assert.equal(call.workflow_id, 'ios-review.yml');
+    assert.equal(call.inputs.target, key + '/' + i);
     assert.equal(call.ref, 'develop');
     const [current] = await pendingReviews(client, call.inputs.target);
+    await verifyReviewDelay(client, 3600000);
     await notifyReview(client, current, apple('WAITING_FOR_REVIEW'));
     await scheduleReview(client, key, i + 1);
   }
-  assert.equal(dispatches.length, 336);
+  assert.equal(dispatches.length, 168);
   assert.deepEqual(await pendingReviews(client, '42'), []);
 });
 

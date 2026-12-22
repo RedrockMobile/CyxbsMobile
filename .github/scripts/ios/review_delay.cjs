@@ -21,24 +21,21 @@ async function retryTarget({ github, context }) {
 async function scheduleReview(client, key, expectedChecks) {
   const [review] = await pendingReviews(client, key);
   if (!review || review.outcome !== 'pending' || review.checks >= maxChecks) return;
-  // 重跑旧任务不应覆盖新倒计时，也不能在查询未记次时无上限地触发自己。
-  if (expectedChecks !== undefined && review.checks !== expectedChecks) return;
+  // 手动与到期任务可能同时读到相同次数。只有成功记次的运行能创建下一轮。
+  if (expectedChecks !== undefined &&
+      (review.checks !== expectedChecks || review.checkedBy !== client.context.runId)) return;
   await client.github.rest.actions.createWorkflowDispatch({
-    ...client.context.repo, workflow_id: 'ios-review-delay.yml', ref: 'develop',
-    inputs: { target: key, checks: String(review.checks) },
+    ...client.context.repo, workflow_id: 'ios-review.yml', ref: 'develop',
+    inputs: { target: `${key}/${review.checks}` },
   });
 }
 
 /** 等待环境被误删时 GitHub 会自动创建无规则的环境，必须拦截这种立即返回的循环。 */
-async function wakeReview({ github, context }, target, checks, now = Date.now()) {
+async function verifyReviewDelay({ github, context }, now = Date.now()) {
   const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: context.runId });
   if (!(now - Date.parse(run.created_at) >= 60 * 60_000)) {
     throw new Error('等待未满 60 分钟，请核对 github-ios-review-delay 的 Wait timer。');
   }
-  await github.rest.actions.createWorkflowDispatch({
-    ...context.repo, workflow_id: 'ios-review.yml', ref: 'develop',
-    inputs: { target: `${target}/${checks}` },
-  });
 }
 
 /** 同一构建只维护一条失败评论。返回已提醒的构建数，尚未登记时由发布任务提示重跑登记步骤。 */
@@ -68,4 +65,4 @@ async function reportReviewFailure(client, target) {
   return reviews.length;
 }
 
-module.exports = { retryTarget, scheduleReview, wakeReview, reportReviewFailure };
+module.exports = { retryTarget, scheduleReview, verifyReviewDelay, reportReviewFailure };

@@ -14,10 +14,6 @@ permissions:
   contents: read
   pull-requests: read
 
-concurrency:
-  group: ios-app-store-review
-  queue: max
-
 jobs:
   pending:
     name: iOS / Find Pending Review
@@ -31,6 +27,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       reviews: ${{ steps.find.outputs.reviews }}
+      delay_key: ${{ steps.find.outputs.delay_key }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,12 +45,45 @@ jobs:
               ? await retryTarget(client) : context.payload.inputs?.target?.trim() || '';
             if (target === undefined) return;
             const reviews = await pendingReviews(client, target);
-            if (reviews.length) core.setOutput('reviews', reviews);
-            else core.info('没有匹配的待审构建，或本轮查询已被更新的补查替代。');
+            if (!reviews.length) return core.info('没有匹配的待审构建，或本轮查询已被更新的补查替代。');
+            core.setOutput('reviews', reviews);
+            // 只有自动调度传入 PR/Build/次数。手动输入 PR 编号和评论勾选均直接查询。
+            if (target.split('/').length === 3) {
+              core.setOutput('delay_key', reviews[0].number + '/' + reviews[0].buildId);
+            }
 
-  # 定向查询在生成矩阵前就可能失败。重新读取机器人登记记录后才允许向对应 PR 发送提醒。
-  report_lookup_failure:
+  wait:
+    name: iOS / Wait 60 min
     needs: pending
+    if: needs.pending.outputs.delay_key != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # 同一构建补查后重新计时。只替换等待任务，绝不取消正在查询或补传符号的任务。
+    concurrency:
+      group: ios-review-delay-${{ needs.pending.outputs.delay_key }}
+      cancel-in-progress: true
+    environment:
+      name: github-ios-review-delay
+      deployment: false
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 确认等待环境生效
+        uses: actions/github-script@v9
+        with:
+          retries: 2
+          script: |
+            const { verifyReviewDelay } = require('./.github/scripts/ios/review_delay.cjs');
+            await verifyReviewDelay({ github, context });
+
+  # 查找或等待失败时，重新核对机器人登记记录后再向原 PR 发送提醒。
+  report_failure:
+    needs: [pending, wait]
     if: failure() && github.event_name == 'workflow_dispatch' && inputs.target != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -73,9 +103,15 @@ jobs:
 
   notify:
     name: 'iOS / Check Review · PR #${{ matrix.review.number }} · ${{ matrix.review.buildId }}'
-    needs: pending
-    # 没有待审记录时不进入发布环境，也不读取 Apple 密钥。
-    if: needs.pending.outputs.reviews != ''
+    needs: [pending, wait]
+    # 显式放行手动补查跳过的等待任务。计时失败或被替换时不进入发布环境。
+    if: >-
+      !cancelled() && needs.pending.outputs.reviews != '' &&
+      (needs.wait.result == 'success' ||
+       (needs.wait.result == 'skipped' && needs.pending.outputs.delay_key == ''))
+    concurrency:
+      group: ios-app-store-review-${{ matrix.review.number }}-${{ matrix.review.buildId }}
+      queue: max
     strategy:
       # 某个构建查询失败或附件尚未生成时，其余构建继续处理。
       fail-fast: false
@@ -120,7 +156,9 @@ jobs:
   next:
     name: 'iOS / Schedule Next Check · PR #${{ matrix.review.number }}'
     needs: [pending, notify]
-    if: ${{ !cancelled() && needs.pending.outputs.reviews != '' }}
+    if: >-
+      !cancelled() && needs.pending.outputs.reviews != '' &&
+      (needs.notify.result == 'success' || needs.notify.result == 'failure')
     strategy:
       fail-fast: false
       matrix:
