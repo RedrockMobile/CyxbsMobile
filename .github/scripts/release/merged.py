@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 
 from release.pr import parse_release_pr
@@ -51,16 +52,33 @@ def api(path):
     return json.loads(subprocess.check_output(["gh", "api", path]))
 
 
+def recovery_pr(repo, ref, number, build, api):
+    """手动恢复只接受本仓库已合入 release 的 iOS 发版，重新核对原合入记录。"""
+    if ref != "refs/heads/release" or not all(re.fullmatch(r"[1-9][0-9]*", n) for n in (number, build)):
+        raise ValueError("请在 Run workflow 选择 release 分支，填写纯数字的 PR 编号和 Cloud 构建号。")
+    original = api(f"repos/{repo}/pulls/{number}")
+    pr = find_merged_pr(repo, "release", original["merge_commit_sha"], api) if original["merged"] else None
+    if not pr or pr["number"] != int(number) or not release_targets(pr).get("ios"):
+        raise ValueError("请填写归档失败的 iOS 发版或补发 PR 编号，不能选择同步或 Android 单端 PR。")
+    return pr
+
+
 def main():
     """只有实际合入才输出 PR。release 修改版本的机器人推送由工作流入口过滤。"""
     branch = os.environ["GITHUB_REF_NAME"]
-    pr = find_merged_pr(os.environ["GITHUB_REPOSITORY"], branch, os.environ["GITHUB_SHA"], api)
+    repo = os.environ["GITHUB_REPOSITORY"]
+    recovery = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    if recovery:
+        pr = recovery_pr(repo, os.environ["GITHUB_REF"], os.environ["RECOVERY_PR"], os.environ["CLOUD_BUILD"], api)
+    else:
+        pr = find_merged_pr(repo, branch, os.environ["GITHUB_SHA"], api)
     if not pr:
         if branch == "release":
             raise ValueError("release push 未找到本仓库对应的已合入 PR")
         print("跳过非 PR 合入的 develop 推送。")
         return
-    targets = release_targets(pr) if branch == "release" else {}
+    # 即使原 PR 双端发布，手动恢复也只续接 iOS。
+    targets = {"ios": True} if recovery else release_targets(pr) if branch == "release" else {}
     print(f"已核对 {branch} 合入 PR #{pr['number']}")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         for key, value in {"pr": pr, **targets}.items():

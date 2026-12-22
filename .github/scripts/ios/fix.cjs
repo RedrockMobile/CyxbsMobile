@@ -29,7 +29,8 @@ async function failedArchive({ github, context }, original) {
   fixBranchName(number, title); // 排除 sync-release、Android 单端和非发版标题。
   const repo = context.repo;
   const sourceSha = await reviewSource({ github, context }, original);
-  const ref = previous ? `tags/${fixTag(original)}` : `tags/ios-release-pr-${number}-${title.slice(1).replace(/-ios$/, '')}`;
+  const tag = previous ? fixTag(original) : `ios-release-pr-${number}-${title.slice(1).replace(/-ios$/, '')}`;
+  const ref = `tags/${tag}`;
   const { data: refs } = await github.rest.git.listMatchingRefs({ ...repo, ref });
   if (!refs.some(item => item.ref === `refs/${ref}` && item.object.sha === sourceSha)) {
     throw new Error(`#${number} 原归档标签与发版提交不符。`);
@@ -45,9 +46,10 @@ async function failedArchive({ github, context }, original) {
   const { data: { jobs } } = await github.rest.actions.listJobsForWorkflowRun({
     ...repo, run_id: run.id, filter: 'latest', per_page: 100,
   });
+  const archiveJob = jobs.find(job => job.name === 'iOS / Archive for App Store');
   const result = name => jobs.find(job => job.name === name)?.conclusion;
   if (result('iOS / Pin Release Source') !== 'success'
-      || result('iOS / Archive for App Store') !== 'failure'
+      || archiveJob?.conclusion !== 'failure'
       || result('iOS / Submit for App Review') !== 'skipped') {
     throw new Error(`#${number} 仅归档失败且未提审时允许修复归档。`);
   }
@@ -61,9 +63,40 @@ async function failedArchive({ github, context }, original) {
   if (previous) {
     const origin = await fixOrigin({ github, context }, previous);
     if (title !== retryTitle(origin.title)) throw new Error('两次补发的版本不一致。');
-    return { ...origin, sourceSha, title };
+    return { ...origin, sourceSha, title, archiveJobId: archiveJob.id, tag };
   }
-  return { sourceSha, title, releaseTag: title };
+  return { sourceSha, title, releaseTag: title, archiveJobId: archiveJob.id, tag };
+}
+
+/** 从 GitHub 返回的文本或二进制日志中提取唯一的 Cloud 运行 ID，构建号必须与输入一致。 */
+function readCloudRun(data, number) {
+  const log = typeof data === 'string' ? data : Buffer.from(data).toString('utf8');
+  const runs = [...log.matchAll(/^(?:\S+Z )?Xcode Cloud 已接受构建 #([1-9]\d*)（([\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})）。\r?$/gmi)];
+  if (runs.length !== 1 || runs[0][1] !== number) {
+    throw new Error('请从原 PR 最新一次失败的 Archive for App Store 日志核对「Xcode Cloud 已接受构建」编号。');
+  }
+  return runs[0][2];
+}
+
+/** 只读恢复失败的归档。补发保留原 Release 和拒审信息，不创建标签、分支或新构建。 */
+async function recoverArchive(client) {
+  const { github, context } = client;
+  const pr = context.payload.pull_request;
+  if (await readReview(client, pr)) throw new Error('该 PR 已有提审记录，请查看原 PR 的审核进度。');
+  const origin = await failedArchive(client, pr);
+  // 旧日志含终端控制符时 gh 会拒绝输出。直接用工作流的只读 API 在内存中解析，不回显原始日志。
+  const { data: log } = await github.request('GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs', {
+    ...context.repo, job_id: origin.archiveJobId,
+  });
+  const cloudBuild = context.payload.inputs.cloud_build;
+  const cloudRunId = readCloudRun(log, cloudBuild);
+  const version = pr.title.slice(1).split('-')[0];
+  const sha = origin.sourceSha;
+  const rejected = origin.rejected && { ...origin.rejected, version };
+  return {
+    archive: { sha, version, tag: origin.tag, fix: rejected, cloudRunId, cloudBuild },
+    fix: fixSourceNumber(pr) ? { sha, version, rejected, releaseTag: origin.releaseTag } : undefined,
+  };
 }
 
 /** 双端发布补发时只选 iOS，保留原版本和构建号。 */
@@ -126,6 +159,7 @@ async function onArchiveFailure({ github, context }, archive) {
     `修复后合并最新 \`release\` 到分支，再向 \`release\` 提 PR，标题 \`${retryTitle(title)}\`，正文填写 \`## iOS\`。请勿同时重跑和补发。`,
     `[查看归档失败处理流程](${root}/blob/develop/.github/RELEASE_TROUBLESHOOTING.md#ios-归档失败)`,
   ].join('\n');
+  console.log(body);
   const params = { ...context.repo, issue_number: number };
   const comments = await github.paginate(github.rest.issues.listComments, params);
   const comment = comments.find(c => c.user.login === 'github-actions[bot]' && c.body.startsWith(marker));
@@ -269,4 +303,5 @@ async function notifySyncConflict({ github, context }) {
   });
 }
 
-module.exports = { verifyHistory, verifyFix, pinFix, syncRelease, notifySyncConflict, createFixBranch, onArchiveFailure };
+module.exports = { verifyHistory, verifyFix, pinFix, syncRelease, notifySyncConflict, createFixBranch, onArchiveFailure,
+  readCloudRun, recoverArchive };

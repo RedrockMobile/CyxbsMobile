@@ -1,9 +1,21 @@
 name: Release Publish
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && format('Recover iOS PR #{0} · Cloud #{1}', inputs.pr_number, inputs.cloud_build) || '' }}
 
 # 环境只接受 release 分支。PR 关闭事件的部署来源可能是 refs/pull/<编号>/merge。
 on:
   push:
     branches: [release]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 已合入 release 且归档等待失败的 PR 编号（只填数字，核验成功后直接提审）
+        required: true
+        type: string
+      cloud_build:
+        description: 该 PR 原归档日志中的 Xcode Cloud 构建号（只填数字）
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -32,12 +44,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PYTHONPATH: .github/scripts
+          RECOVERY_PR: ${{ inputs.pr_number }}
+          CLOUD_BUILD: ${{ inputs.cloud_build }}
         run: python3 -m release.merged
 
   sync:
     name: Release History
     needs: select_release
-    if: needs.select_release.outputs.sync_only == 'true'
+    if: github.event_name == 'push' && needs.select_release.outputs.sync_only == 'true'
     permissions:
       contents: read
       pull-requests: write
@@ -51,7 +65,7 @@ jobs:
   android:
     name: Android
     needs: select_release
-    if: needs.select_release.outputs.android == 'true'
+    if: github.event_name == 'push' && needs.select_release.outputs.android == 'true'
     permissions:
       contents: read
       actions: read

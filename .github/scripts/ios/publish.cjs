@@ -1,25 +1,30 @@
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { appendFileSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { bundleId, request, required } = require('./app_store_connect.cjs');
+const { request, required } = require('./app_store_connect.cjs');
 const { checkDistribution, rejectionReasons } = require('./rejection.cjs');
 const { fixSourceNumber } = require('./review.cjs');
 const { isDailyBuildExpired } = require('./release_candidate.cjs');
-const { archiveVersion } = require('./xcode_cloud_candidate.cjs');
+const { archiveVersion, cloudBuildId, readBuildDetails } = require('./xcode_cloud_candidate.cjs');
 
 const automaticRelease = 'AFTER_APPROVAL';
 const candidateWorkflow = '.github/workflows/release-candidate.yml';
 const candidateArtifact = 'ios-release-candidate';
 
+/** 恢复入口允许 release 已前进，检查过程中仍只执行本次受保护分支上的脚本。 */
+function recovering() {
+  return process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' && process.env.GITHUB_REF === 'refs/heads/release';
+}
+
 /** 读取合入 PR 的发版范围；选中 iOS 时核对源码树与 Cloud 归档提交一致。 */
 function readMergedRelease() {
-  // 发布入口按受保护分支的 push SHA 找回了原始 PR，不能从 push 事件读取 pull_request。
+  // 发布入口已按原合入提交核对 PR。只有手动恢复时，运行提交才允许晚于原合入提交。
   const pr = JSON.parse(required('MERGED_PR'));
   const source = pr?.head?.sha;
   const merge = pr?.merge_commit_sha;
   const fix = process.env.IOS_FIX ? JSON.parse(process.env.IOS_FIX) : null;
-  if (!pr?.merged || merge !== required('GITHUB_SHA') || pr.base.ref !== 'release'
+  if (!pr?.merged || (!recovering() && merge !== required('GITHUB_SHA')) || pr.base.ref !== 'release'
       || (fix ? !fixSourceNumber(pr) : pr.head.ref !== 'develop')
       || pr.head.repo?.full_name !== required('GITHUB_REPOSITORY')
       || !/^[0-9a-f]{40}$/.test(source) || !/^[0-9a-f]{40}$/.test(merge)) {
@@ -35,7 +40,8 @@ function readMergedRelease() {
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   const parents = git('rev-list', '--parents', '-n', '1', merge).split(' ');
   // 最终合入内容必须与 PR 一致。补发包使用 PR 更新 release 前的第一父提交。
-  if (git('rev-parse', 'HEAD') !== merge || parents.length !== 3 || parents[2] !== source
+  if (git('rev-parse', 'HEAD') !== required('GITHUB_SHA') || git('merge-base', merge, 'HEAD') !== merge
+      || parents.length !== 3 || parents[2] !== source
       || git('rev-parse', `${merge}^{tree}`) !== git('rev-parse', `${source}^{tree}`)
       || (fix && fix.sha !== git('rev-parse', `${source}^1`))) {
     throw new Error('合入内容与已测试的 PR 提交不一致，请为合入内容重新生成候选包。');
@@ -90,7 +96,13 @@ function readCandidate(pr, plan, fix) {
       throw new Error('iOS 归档计划与合并 PR 的编号、提交、版本或文案不一致。');
     }
     if (candidate.rebuild === true) {
-      if (candidate.sourceVersion !== archiveVersion()) throw new Error('合入后的源码版本与重打计划不符。');
+      // 恢复时 Android 可能已经预增版本，只读取原提交的版本文件，不检出旧发布脚本。
+      if (recovering()) {
+        writeFileSync(join(directory, 'gradle.properties'), execFileSync('git', ['show', `${source}:gradle.properties`]));
+      }
+      if (candidate.sourceVersion !== archiveVersion(recovering() ? directory : process.cwd())) {
+        throw new Error('合入后的源码版本与重打计划不符。');
+      }
     } else if (!candidate.dailyRunId || !candidate.cloudRunId || !candidate.buildId || !candidate.buildNumber) {
       throw new Error('缺少已核验的日常构建记录。');
     }
@@ -147,27 +159,16 @@ async function readVerifiedApp(candidate) {
       || run.attributes.executionProgress !== 'COMPLETE' || run.attributes.completionStatus !== 'SUCCEEDED') {
     throw new Error('Xcode Cloud 运行与候选提交不一致或未成功。');
   }
-  const query = new URLSearchParams({
-    'filter[preReleaseVersion.platform]': 'IOS',
-    'filter[id]': candidate.buildId,
-    include: 'app,preReleaseVersion',
-  });
-  const { data: [build], included } = await request(`${path}/builds?${query}`);
-  if (build?.id !== candidate.buildId || build.attributes.version !== candidate.buildNumber
-      || build.attributes.expired || build.attributes.processingState !== 'VALID'
-      || build.attributes.buildAudienceType !== 'APP_STORE_ELIGIBLE') {
-    throw new Error('Apple 返回的 Build 与已通过检查的正式候选不一致。');
+  // 即使日常包已通过外测，提审时仍须重新核对归档归属、有效期和分发资格。
+  if (await cloudBuildId(candidate.cloudRunId) !== candidate.buildId) {
+    throw new Error('候选 Build ID 与原 Cloud 运行不符。');
   }
-  const app = included?.find(item =>
-    item.type === 'apps' && item.id === build.relationships.app.data.id);
-  const version = included?.find(item =>
-    item.type === 'preReleaseVersions' && item.id === build.relationships.preReleaseVersion.data.id);
-  if (app?.attributes.bundleId !== bundleId || version?.attributes.platform !== 'IOS'
-      || version.attributes.version !== candidate.version
-      || !app.attributes.primaryLocale) {
-    throw new Error('候选包的 Bundle ID 或 iOS 版本不匹配，或 App Store 未配置主语言。');
+  const details = await readBuildDetails(candidate.buildId, candidate.version);
+  if (!details || details.build.attributes.version !== candidate.buildNumber) {
+    throw new Error('Apple 尚未返回完整的分发状态或构建号与候选不符。');
   }
-  return app;
+  if (!details.app.attributes.primaryLocale) throw new Error('App Store 未配置主语言。');
+  return details.app;
 }
 
 /** 复用目标版本的编辑记录；首次提审依靠 Apple 从上版继承的商店资料。 */
@@ -350,6 +351,8 @@ async function main() {
     version: candidate.version, buildNumber: candidate.buildNumber, sourceSha: candidate.sourceSha,
     // 复用外测包时符号保存在原日常运行中。补发沿用首次发版的 Release，不能另发一份。
     symbolsRunId: candidate.dailyRunId || required('GITHUB_RUN_ID'),
+    // 只有恢复运行的工作流提交可能晚于原合并，轮询补传符号时仍要核对该提交。
+    recoverySha: recovering() ? required('GITHUB_SHA') : undefined,
     releaseTag: fix?.releaseTag || pr.title,
     // 固定本次送审的文案，审核期间即使有人编辑 PR 也不会改变 GitHub 发布内容。
     githubNotes: `## iOS\n\n${plan.ios.replaceAll('\r\n', '\n')}`,
@@ -362,4 +365,4 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { resubmitFix, prepareRelease, pinRelease, planReleaseArchive, resolveBuild };
+module.exports = { resubmitFix, prepareRelease, pinRelease, planReleaseArchive, resolveBuild, readMergedRelease, readVerifiedApp };

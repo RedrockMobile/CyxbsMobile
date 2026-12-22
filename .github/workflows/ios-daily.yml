@@ -52,7 +52,8 @@ jobs:
     needs: confirm
     if: needs.confirm.outputs.requested == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 130
+    # Cloud 最多等待 4 小时，Apple 处理 Build 最多 30 分钟，另留 30 分钟给前后步骤。
+    timeout-minutes: 300
     environment: github-ios-distribution
     outputs:
       build_id: ${{ steps.archive.outputs.build_id }}

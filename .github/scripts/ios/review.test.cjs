@@ -11,7 +11,7 @@ const release = {
 const review = { symbolsRunId: '123', versionId: 'version-id', buildId: 'build-id', appId: '974026615', version: '7.0.0', buildNumber: '77', sourceSha: release.head.sha };
 
 /** 在内存里模拟分页 PR、机器人评论和同一版本的 Apple 构建，不读真实凭据或发送消息。 */
-async function fixture(title = release.title, githubNotes) {
+async function fixture(title = release.title, githubNotes, recoverySha) {
   const original = structuredClone({ ...release, title });
   const pages = [[structuredClone(original)]];
   const comments = [];
@@ -50,7 +50,7 @@ async function fixture(title = release.title, githubNotes) {
     for (const data of pages) yield { data };
   };
   const client = { github, context };
-  assert.equal(await recordReview(client, { ...review, releaseTag: title, githubNotes }), true);
+  assert.equal(await recordReview(client, { ...review, releaseTag: title, githubNotes, recoverySha }), true);
   const apple = (state, buildId = review.buildId) => async path => {
     assert.equal(path, '/v1/appStoreVersions/version-id?include=build');
     return {
@@ -70,6 +70,15 @@ async function pendingReview(client) {
 }
 
 const upload = async () => 'https://github.com/symbols.zip';
+
+test('恢复送审后多轮审核查询保留手动运行的符号来源', async () => {
+  const sha = 'b'.repeat(40);
+  const { client, apple } = await fixture(release.title, '## iOS\n\n更新', sha);
+  await notifyReview(client, await pendingReview(client), apple('IN_REVIEW'));
+  const pending = await pendingReview(client);
+  assert.equal(pending.recoverySha, sha);
+  assert.equal(pending.sourceSha, release.head.sha);
+});
 
 test('审核过程中保留提审时的分段文案，后续 PR 编辑不会改变 Release', async () => {
   const notes = '## iOS\n\n1. 课表\n2. 清单';

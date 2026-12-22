@@ -1,0 +1,18 @@
+// Cloud 下载依赖时曾出现连接重置。只代理公开 Maven 请求，保留编译并发、仓库顺序和过滤条件。
+// 社区实践见 https://slack-chats.kotlinlang.org/t/26788882/hi-build-on-xcode-cloud-fails-with-connection-reset-by-peer-
+def port = System.getProperty('cyxbs.maven.port')
+def hosts = System.getProperty('cyxbs.maven.hosts').split(',')
+def routeDownloads = { repositories ->
+    repositories.withType(MavenArtifactRepository).all { repo ->
+        def origin = repo.url
+        if (origin.scheme == 'https' && origin.authority in hosts) {
+            repo.url = "http://127.0.0.1:${port}/${origin.authority}${origin.rawPath}"
+        }
+    }
+}
+
+// 插件解析早于 settingsEvaluated，必须在根工程和 build-logic 各自读取 settings 前注册。
+gradle.beforeSettings { settings ->
+    routeDownloads(settings.pluginManagement.repositories)
+    routeDownloads(settings.dependencyResolutionManagement.repositories)
+}
