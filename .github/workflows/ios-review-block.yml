@@ -1,0 +1,83 @@
+name: iOS Review · 12 checks
+on:
+  workflow_call:
+    inputs:
+      review:
+        type: string
+        required: true
+    outputs:
+      next:
+        value: ${{ jobs.round_12.outputs.next }}
+
+# 每轮只在上一轮返回待审记录时运行。第 12 轮的输出交给下一组，提前结束则整组不再续查。
+jobs:
+  round_1:
+    uses: ./.github/workflows/ios-review-round.yml
+    with:
+      review: ${{ inputs.review }}
+  round_2:
+    needs: round_1
+    if: needs.round_1.outputs.next != ''
+    uses: ./.github/workflows/ios-review-round.yml
+    with:
+      review: ${{ needs.round_1.outputs.next }}
+  round_3:
+    needs: round_2
+    if: needs.round_2.outputs.next != ''
+    uses: ./.github/workflows/ios-review-round.yml
+    with:
+      review: ${{ needs.round_2.outputs.next }}
+  round_4:
+    needs: round_3
+    if: needs.round_3.outputs.next != ''
+    uses: ./.github/workflows/ios-review-round.yml
+    with:
+      review: ${{ needs.round_3.outputs.next }}
+  round_5:
+    needs: round_4
+    if: needs.round_4.outputs.next != ''
+    uses: ./.github/workflows/ios-review-round.yml
+    with:
+      review: ${{ needs.round_4.outputs.next }}
+  round_6:
+    needs: round_5
+    if: needs.round_5.outputs.next != ''
+    uses: ./.github/workflows/ios-review-round.yml
+    with:
+      review: ${{ needs.round_5.outputs.next }}
+  round_7:
+    needs: round_6
+    if: needs.round_6.outputs.next != ''
+    uses: ./.github/workflows/ios-review-round.yml
+    with:
+      review: ${{ needs.round_6.outputs.next }}
+  round_8:
+    needs: round_7
+    if: needs.round_7.outputs.next != ''
+    uses: ./.github/workflows/ios-review-round.yml
+    with:
+      review: ${{ needs.round_7.outputs.next }}
+  round_9:
+    needs: round_8
+    if: needs.round_8.outputs.next != ''
+    uses: ./.github/workflows/ios-review-round.yml
+    with:
+      review: ${{ needs.round_8.outputs.next }}
+  round_10:
+    needs: round_9
+    if: needs.round_9.outputs.next != ''
+    uses: ./.github/workflows/ios-review-round.yml
+    with:
+      review: ${{ needs.round_9.outputs.next }}
+  round_11:
+    needs: round_10
+    if: needs.round_10.outputs.next != ''
+    uses: ./.github/workflows/ios-review-round.yml
+    with:
+      review: ${{ needs.round_10.outputs.next }}
+  round_12:
+    needs: round_11
+    if: needs.round_11.outputs.next != ''
+    uses: ./.github/workflows/ios-review-round.yml
+    with:
+      review: ${{ needs.round_11.outputs.next }}

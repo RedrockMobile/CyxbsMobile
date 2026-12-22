@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { recordReview, pendingReviews, notifyReview, readReviewStatus } = require('./review.cjs');
-const { scheduleReview, verifyReviewDelay, reportReviewFailure, retryTarget } = require('./review_delay.cjs');
+const { scheduleReview, reviewStep, verifyReviewDelay, runReviewRound, reportReviewFailure, retryTarget } = require('./review_delay.cjs');
 const { createFixBranch } = require('./fix.cjs');
 const { notifyFailure } = require('./publish_failure.cjs');
 
@@ -347,43 +347,59 @@ test('手动补查后只替换当前构建的倒计时，旧计时器和重跑�
   await scheduleReview(client, key);
   assert.deepEqual(dispatches[0], { ...client.context.repo, workflow_id: 'ios-review.yml',
     ref: 'develop', inputs: { target: key + '/0' } });
-  // 自动轮次已找到待审记录并开始等待，手动补查先完成。
+  // 手动补查先完成，已等待的自动任务到期后不会重复访问 Apple。
   const delayed = { ...client, context: { ...client.context, runId: 99 } };
-  const [original] = await pendingReviews(client, key);
-  await notifyReview(client, original, apple('IN_REVIEW'));
-  await scheduleReview(client, key, 1);
-  assert.deepEqual(dispatches[1].inputs, { target: key + '/1' });
+  const original = reviewStep(await pendingReview(client), 0);
+  assert.equal(original.waitFrom, 0);
+  const current = await runReviewRound(client, original,
+    (c, target) => notifyReview(c, target, apple('IN_REVIEW')));
+  assert.equal(current.checks, 1);
+  assert.ok(current.waitFrom > 0);
   assert.deepEqual(await pendingReviews(client, key + '/0'), []);
   assert.equal((await pendingReviews(client, '42/other/0')).length, 1);
-  await notifyReview(delayed, original, () => assert.fail('旧矩阵任务不能查 Apple'));
-  await scheduleReview(delayed, key, 1);
-  assert.equal(dispatches.length, 2);
-  const [current] = await pendingReviews(client, key + '/1');
-  await notifyReview(client, current, apple('ACCEPTED'), upload);
-  await scheduleReview(client, key, 2);
-  assert.equal(dispatches.length, 2);
+  assert.equal(await runReviewRound(delayed, original,
+    (c, target) => notifyReview(c, target, () => assert.fail('旧任务不能查 Apple'))), undefined);
+  assert.equal(await runReviewRound(client, current,
+    (c, target) => notifyReview(c, target, apple('ACCEPTED'), upload)), undefined);
+  assert.equal(dispatches.length, 1);
 });
 
-test('连续 168 轮每轮只触发一次工作流，等待不足时拦截，触及查询上限后停止', async () => {
+test('一次运行最多连续查询 168 轮，每轮独立核对等待时间，达到上限不再调度', async () => {
   const { client, dispatches, apple } = await fixture();
-  const key = '42/build-id';
-  client.github.rest.actions.getWorkflowRun = async () => ({ data: { created_at: new Date(0).toISOString() } });
-  await assert.rejects(verifyReviewDelay(client, 3599999), /等待未满/);
-  await scheduleReview(client, key);
+  await scheduleReview(client, '42/build-id');
+  let current = reviewStep(await pendingReview(client));
   for (let i = 0; i < 168; i++) {
-    client.context.runId++;
-    assert.equal(dispatches.length, i + 1);
-    const call = dispatches.at(-1);
-    assert.equal(call.workflow_id, 'ios-review.yml');
-    assert.equal(call.inputs.target, key + '/' + i);
-    assert.equal(call.ref, 'develop');
-    const [current] = await pendingReviews(client, call.inputs.target);
-    await verifyReviewDelay(client, 3600000);
-    await notifyReview(client, current, apple('WAITING_FOR_REVIEW'));
-    await scheduleReview(client, key, i + 1);
+    assert.equal(current.checks, i);
+    assert.throws(() => verifyReviewDelay(current.waitFrom, current.waitFrom + 3599999), /等待未满/);
+    verifyReviewDelay(current.waitFrom, current.waitFrom + 3600000);
+    current = await runReviewRound(client, current,
+      (c, target) => notifyReview(c, target, apple('WAITING_FOR_REVIEW')));
   }
-  assert.equal(dispatches.length, 168);
+  assert.equal(current, undefined);
+  assert.equal(dispatches.length, 1);
   assert.deepEqual(await pendingReviews(client, '42'), []);
+});
+
+test('查询请求失败已记次时通知补查并继续，未记次的异常不能继续等待', async () => {
+  const { client, comments, apple } = await fixture();
+  const warnings = [];
+  client.core = { warning: message => warnings.push(message) };
+  const target = reviewStep(await pendingReview(client));
+  const next = await runReviewRound(client, target,
+    (c, t) => notifyReview(c, t, async () => { throw new Error('HTTP 503'); }));
+  assert.equal(next.checks, 1);
+  assert.match(warnings[0], /503/);
+  assert.match(comments[1].body, /立即补查/);
+  await assert.rejects(runReviewRound(client, next, async () => { throw new Error('读取 PR 失败'); }), /读取 PR 失败/);
+  assert.equal(await runReviewRound(client, next, (c, t) => notifyReview(c, t, apple('REJECTED'))), undefined);
+});
+
+test('等待期间跨过 30 天有效期，直接停止当前构建', async () => {
+  const { client, comments } = await fixture();
+  const target = reviewStep(await pendingReview(client));
+  comments[0].created_at = '2000-01-01T00:00:00Z';
+  assert.equal(await runReviewRound(client, target,
+    (c, t) => notifyReview(c, t, () => assert.fail('过期不能再查 Apple'))), undefined);
 });
 
 test('同一 Build 的失败更新同一评论，只有写权限成员单独勾选原选项才会补查', async () => {

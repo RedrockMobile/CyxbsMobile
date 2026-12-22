@@ -259,15 +259,15 @@ async function readReviewStatus(path, read = request, wait = sleep) {
   }
 }
 
-/** 每次运行重读计数。先记次再请求，超时或进程中断也不会无限重试。 */
+/** 每轮重读计数。只在仍需跟踪时返回已记次的审核记录，过期、重复或已结束时不再续查。 */
 async function notifyReview(client, target, readApple = readReviewStatus, upload = publishSymbols, wait = sleep) {
   const { github, context } = client;
   const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: target.number });
   const record = (await reviewRecords(client, pr)).find(({ review }) =>
     review.versionId === target.versionId && review.buildId === target.buildId);
-  if (!record || record.result) return;
+  if (!record || record.result || Date.parse(record.createdAt) < Date.now() - 30 * 86400_000) return;
   const { review, commentId } = record;
-  // GitHub 可单独重跑旧的矩阵任务，此时不会重新执行查找步骤。
+  // 手动补查会更新次数，之前等待的任务即使同时到期，也不能重复查询或补传。
   if (review.checks !== target.checks) return;
   const finish = (message, state) => finishReview(client, pr, review, message, state);
   const save = () => github.rest.issues.updateComment({
@@ -296,7 +296,7 @@ async function notifyReview(client, target, readApple = readReviewStatus, upload
     console.warn(error.message);
     return expired();
   }
-  if (!result.message) return review.checks >= maxChecks ? expired() : undefined;
+  if (!result.message) return review.checks >= maxChecks ? expired() : review;
   if (!result.approved) {
     // 先保存拒审等最终结论，避免最后一次查询后评论失败，重跑时误报超时。
     review.outcome = result.state;
