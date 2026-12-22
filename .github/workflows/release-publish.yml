@@ -83,7 +83,7 @@ jobs:
     name: iOS
     needs: select_release
     if: needs.select_release.outputs.ios == 'true'
-    # 固定源码标签和启用审核查询分别需要写 contents 和 actions，下游按任务缩小权限。
+    # 固定源码标签和安排首次审核查询分别需要写 contents 和 actions，下游按任务缩小权限。
     permissions:
       contents: write
       actions: write

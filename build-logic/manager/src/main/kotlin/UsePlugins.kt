@@ -110,6 +110,10 @@ fun Project.useRoom3(
  * - 编译期会自动关联上 KtProvider，所以需要同时引入 useKtProvider()
  */
 fun Project.useNetwork() {
+  // 单目标时 Ktorfit 改由 Android 生成实现，隔离输出以免编译到上一次多平台生成的 commonMain 同名文件。
+  if (Multiplatform.androidOnly(this)) {
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/android-only"))
+  }
   // ksp 按需引入
   apply(plugin = libsEx.plugins.ksp)
   apply(plugin = libsEx.plugins.ktorfit)

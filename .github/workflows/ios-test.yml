@@ -7,6 +7,14 @@ on:
         description: Release 模拟器应用大小，含 Widget
         value: ${{ jobs.build.outputs.app_size }}
     inputs:
+      cache_only:
+        description: 仅预热共享缓存，不上传测试包或运行模拟器
+        type: boolean
+        default: false
+      force:
+        description: 在 develop 手动刷新共享缓存
+        type: boolean
+        default: false
       release_tag:
         description: 发版 PR 在模拟器验证的目标版本，日常测试留空
         type: string
@@ -40,45 +48,48 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: ./.github/actions/setup-gradle
         with:
-          # 日常和发版 PR 都允许写入，供同一 PR 的后续构建复用。
-          cache-read-only: false
+          warm: ${{ inputs.cache_only }}
+          force: ${{ inputs.force }}
+      - name: 按工具链和编译输入计算缓存键
+        id: keys
+        run: |
+          python3 .github/scripts/cache/keys.py ios >> "$GITHUB_OUTPUT"
+          echo "xcode=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
       - name: 复用 Kotlin/Native 的 LLVM 和 libffi 依赖
-        uses: actions/cache@v5
+        uses: ./.github/actions/build-cache
         with:
-          # 这些工具位于 Gradle User Home 之外。版本目录变动后由 Kotlin 补齐缺少的依赖。
           path: ~/.konan/dependencies
-          key: konan-dependencies-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          scope: cyxbs-konan|${{ runner.arch }}
+          fingerprint: ${{ steps.keys.outputs.kotlin }}
+          force: ${{ inputs.force }}
       - name: 复用 CocoaPods 下载的依赖
-        uses: actions/cache@v5
+        uses: ./.github/actions/build-cache
         with:
           # 不缓存 post_install 改过的 Pods 工程，每次仍按锁文件安装模拟器依赖。
           path: ~/Library/Caches/CocoaPods/Pods
-          key: ios-pods-v1-${{ runner.arch }}-${{ hashFiles('cyxbs-applications/pro/iosApp/Podfile.lock') }}
-          restore-keys: ios-pods-v1-${{ runner.arch }}-
+          scope: cyxbs-pods|${{ runner.arch }}
+          fingerprint: ${{ steps.keys.outputs.pods }}
+          force: ${{ inputs.force }}
       - name: 安装正式工程的模拟器依赖
         working-directory: cyxbs-applications/pro/iosApp
         run: IS_SIMULATOR=1 sh ci_scripts/install_pods.sh
-      - name: 获取 Xcode 构建版本和 iOS 工程版本
-        id: xcode
-        run: |
-          echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
-          # 只在原生工程变化时保存新快照，避免每次改 Android 都重复上传。
-          echo "project=$(git rev-parse HEAD:cyxbs-applications/pro/iosApp)" >> "$GITHUB_OUTPUT"
       - name: 复用 Kotlin/Native Release 依赖编译缓存
-        uses: actions/cache@v5
+        uses: ./.github/actions/build-cache
         with:
-          # 仅保存模拟器 Release 的依赖编译结果，不保存编译器、应用或真机产物。
+          # 只在相同 Xcode 和 Kotlin 下复用模拟器第三方依赖，不包含业务模块或真机产物。
           path: ~/.konan/kotlin-native-prebuilt-macos-aarch64-*/klib/cache/ios_simulator_arm64-optSTATIC-user-pl
-          key: konan-release-v1-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          scope: cyxbs-native|${{ runner.arch }}|${{ steps.keys.outputs.xcode }}|${{ steps.keys.outputs.kotlin }}
+          fingerprint: ${{ steps.keys.outputs.libraries }}
+          force: ${{ inputs.force }}
       - name: 复用 Swift 和 Clang 编译缓存
-        uses: actions/cache@v5
+        uses: ./.github/actions/build-cache
         with:
-          # 同版 Xcode 可从旧快照按编译输入复用结果，应用和测试包始终重新组装。
           path: ${{ runner.temp }}/DerivedData/CompilationCache.noindex
-          key: ios-compiler-v1-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ steps.xcode.outputs.project }}
-          restore-keys: ios-compiler-v1-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-
+          scope: cyxbs-compiler|${{ runner.arch }}|${{ steps.keys.outputs.xcode }}
+          fingerprint: ${{ steps.keys.outputs.compiler }}
+          force: ${{ inputs.force }}
       - name: Build the Release simulator app and UI test runner
         id: build
         shell: bash
@@ -108,6 +119,7 @@ jobs:
           fi
           python3 .github/scripts/ios/build_summary.py | tee -a "$GITHUB_STEP_SUMMARY"
       - name: 打包应用、测试程序和 Mock 后端
+        if: ${{ !inputs.cache_only }}
         working-directory: ${{ runner.temp }}/DerivedData/Build/Products
         # 只带上同一提交的 Mock 脚本和数据，两个模拟器任务解包后即可运行，无需再检出仓库。
         run: |
@@ -115,6 +127,7 @@ jobs:
             -C "$GITHUB_WORKSPACE/.github" mock-test/run.py mock-test/scenarios.py \
             mock-test/schedules.py mock-test/ios_diagnostics.py mock-test/fixtures/course.json
       - uses: actions/upload-artifact@v7
+        if: ${{ !inputs.cache_only }}
         with:
           name: ios-ui
           path: ${{ runner.temp }}/ios-ui.tar
@@ -134,6 +147,7 @@ jobs:
           overwrite: true
 
   simulator:
+    if: ${{ !inputs.cache_only }}
     name: Test · ${{ matrix.title }}
     needs: build
     runs-on: macos-26

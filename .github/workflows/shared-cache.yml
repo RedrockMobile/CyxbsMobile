@@ -1,0 +1,93 @@
+name: Shared Build Cache
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 预热平台
+        type: choice
+        options: [all, android, ios]
+        default: all
+      force:
+        description: 即使命中也重新构建并另存下载和编译快照
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# 同时只允许一轮预热和清理，避免相邻提交互删快照。
+concurrency:
+  group: shared-build-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Check Shared Caches
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      android: ${{ steps.plan.outputs.android }}
+      ios: ${{ steps.plan.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/cache/shared.py plan >> "$GITHUB_OUTPUT"
+
+  android:
+    name: Android / Warm Build Cache
+    needs: plan
+    if: inputs.platform != 'ios' && (inputs.force || needs.plan.outputs.android == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-android
+        with:
+          warm: true
+          force: ${{ inputs.force || false }}
+      - name: 使用测试证书预热日常构建，不发布产物
+        run: |
+          python3 .github/scripts/android/signing/prepare.py test
+          ./gradlew :cyxbs-applications:test:assembleRelease :cyxbs-applications:pro:assembleRelease --no-configuration-cache
+          ./gradlew -p .github/mock-test/android assembleDebug --no-configuration-cache
+
+  ios:
+    name: iOS / Warm Build Cache
+    needs: plan
+    if: inputs.platform != 'android' && (inputs.force || needs.plan.outputs.ios == 'true')
+    uses: ./.github/workflows/ios-test.yml
+    with:
+      cache_only: true
+      force: ${{ inputs.force || false }}
+
+  cleanup:
+    name: Remove Replaced Caches
+    needs: [android, ios]
+    if: ${{ !cancelled() && (needs.android.result == 'success' || needs.ios.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/cache
+      - name: 确认本次上传成功后清理同类旧缓存
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_RESULT: ${{ needs.android.result }}
+          IOS_RESULT: ${{ needs.ios.result }}
+        run: python3 .github/scripts/cache/shared.py cleanup

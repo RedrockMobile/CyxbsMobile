@@ -40,6 +40,8 @@ test('通知原发版 PR 作者和合并人，同一失败重复执行只更新�
   assert.equal(comments.length, 1);
   assert.match(comments[0].body, /只重跑 Submit for App Review/);
   assert.doesNotMatch(comments[0].body, /Run workflow/);
+  await notifyFailure(client, pr, { stage: 'track' });
+  assert.match(comments[0].body, /只重跑 Track App Store Review.*ios-review.yml.*develop.*671/s);
 });
 
 test('未拿到编号、明确失败、审核跟踪失败都不提示重复归档或恢复提审', () => {
