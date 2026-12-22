@@ -1,6 +1,8 @@
 name: iOS App Store Review
 
 on:
+  # 定时调度延迟时手动补查一次，沿用已登记的 Build 和查询次数。
+  workflow_dispatch:
   schedule:
     # 避开整点高峰，每小时第 17 分钟检查一次。
     - cron: '17 * * * *'
@@ -16,6 +18,8 @@ concurrency:
 jobs:
   pending:
     name: iOS / Find Pending Review
+    # 手动运行也只允许默认分支读取待审记录，避免其他分支执行发布和停用操作。
+    if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

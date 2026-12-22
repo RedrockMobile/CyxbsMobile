@@ -36,7 +36,7 @@ flowchart LR
 | [android-publish.yml](workflows/android-publish.yml) | 发布入口选中 Android | 复用正式 APK，发布并回写版本 |
 | [ios-publish.yml](workflows/ios-publish.yml) | 发布入口选中 iOS | 复用匹配的日常包，或按标题重新归档并提审。Cloud 归档失败时自动建修复分支。补发与同步到 `develop` 并行 |
 | [ios-fix-branch.yml](workflows/ios-fix-branch.yml) | 在原 PR 勾选创建修复分支 | 验证操作者写权限和拒审记录，从原归档 SHA 创建修复分支，如 `ios-fix/pr42_7.0.0_94` |
-| [ios-review.yml](workflows/ios-review.yml) | 提审成功后启用，每小时第 17 分钟运行 | 逐个跟踪已提审的 Build，通过后补传 dSYM。无待办时停用 |
+| [ios-review.yml](workflows/ios-review.yml) | 提审后启用，每小时第 17 分钟计划执行，也可在 `develop` [手动补查](RELEASE_TROUBLESHOOTING.md#手动补查-ios-审核结果) | 跟踪已提审的 Build，通过后补传 dSYM。无待办时停用 |
 | [deploy-compose-wasm.yml](workflows/deploy-compose-wasm.yml) | 推送到 `develop` 或手动运行 | 每次独立构建 Compose Wasm 并部署到 [GitHub Pages](https://redrockmobile.github.io/CyxbsMobile/)，不读写 Actions 的 Gradle 缓存 |
 
 日常和发版 PR 都没有按文件路径过滤。同一个 PR 触发新一轮检查时，GitHub 会取消上一轮尚未完成的检查。修改发版 PR 的标题或正文也会触发重跑。

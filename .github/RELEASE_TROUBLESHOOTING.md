@@ -1,6 +1,6 @@
 # 发版排障
 
-[返回正常发版流程](RELEASE.md) · [PR 检查失败](#pr-检查失败) · [发布任务失败](#发布任务失败) · [iOS 归档失败](#ios-归档失败) · [iOS 拒审后补发](#ios-拒审后补发) · [同步到 develop 失败](#同步到-develop-失败)
+[返回正常发版流程](RELEASE.md) · [PR 检查失败](#pr-检查失败) · [发布任务失败](#发布任务失败) · [iOS 归档失败](#ios-归档失败) · [手动补查审核](#手动补查-ios-审核结果) · [iOS 拒审后补发](#ios-拒审后补发) · [同步到 develop 失败](#同步到-develop-失败)
 
 ## iOS 归档失败
 
@@ -44,6 +44,16 @@ GitHub 超时后，Cloud 可能仍在构建。**直接重跑原归档会重新�
 恢复只接受原 PR 最近一次归档失败的记录。日志缺失、标签或提交不符时会停止，请人工核对。恢复不会重新打包、发布 Android 或回写分支。审核通过后，CI 将 iOS 文案和 dSYM 补到原 Release。
 
 如果失败的是提审或审核跟踪，按[发布任务失败](#发布任务失败)单独重跑对应任务。CI 会在原 PR 提醒作者和合并人，并在运行日志中给出下一步。
+
+## 手动补查 iOS 审核结果
+
+如果原 PR 已有「已提交 App Store 审核」评论，但定时查询迟迟没有运行，可以手动补查。
+
+1. 打开 [Actions → iOS App Store Review](https://github.com/RedrockMobile/CyxbsMobile/actions/workflows/ios-review.yml)。如果工作流已停用，先点 **Enable workflow**。
+2. 点 **Run workflow**，选 `develop`，无需填写参数。其他分支会跳过检查。
+3. 在 **iOS / Check Review** 查看各个待审构建的结果。仍在审核时只更新原评论的查询次数，审核通过后自动补齐 GitHub Release 文案和 dSYM。
+
+每次补查与定时查询共用 168 次上限，不会重新打包或提审。没有待审记录时工作流会自动停用。
 
 ## iOS 拒审后补发
 
