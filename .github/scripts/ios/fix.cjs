@@ -68,8 +68,9 @@ async function failedArchive({ github, context }, original) {
   return { sourceSha, title, releaseTag: title, archiveJobId: archiveJob.id, tag };
 }
 
-/** 从原归档任务读取 Apple 返回的唯一运行 ID，禁止用同版本的其他构建代替。 */
-function readCloudRun(log, number) {
+/** 从 GitHub 返回的文本或二进制日志中提取唯一的 Cloud 运行 ID，构建号必须与输入一致。 */
+function readCloudRun(data, number) {
+  const log = typeof data === 'string' ? data : Buffer.from(data).toString('utf8');
   const runs = [...log.matchAll(/^(?:\S+Z )?Xcode Cloud 已接受构建 #([1-9]\d*)（([\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})）。\r?$/gmi)];
   if (runs.length !== 1 || runs[0][1] !== number) {
     throw new Error('请从原 PR 最新一次失败的 Archive for App Store 日志核对「Xcode Cloud 已接受构建」编号。');
@@ -79,13 +80,13 @@ function readCloudRun(log, number) {
 
 /** 只读恢复失败的归档。补发保留原 Release 和拒审信息，不创建标签、分支或新构建。 */
 async function recoverArchive(client) {
-  const { context } = client;
+  const { github, context } = client;
   const pr = context.payload.pull_request;
   if (await readReview(client, pr)) throw new Error('该 PR 已有提审记录，请查看原 PR 的审核进度。');
   const origin = await failedArchive(client, pr);
-  const { owner, repo } = context.repo;
-  const log = execFileSync('gh', ['api', `repos/${owner}/${repo}/actions/jobs/${origin.archiveJobId}/logs`], {
-    encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+  // 旧日志含终端控制符时 gh 会拒绝输出。直接用工作流的只读 API 在内存中解析，不回显原始日志。
+  const { data: log } = await github.request('GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs', {
+    ...context.repo, job_id: origin.archiveJobId,
   });
   const cloudBuild = context.payload.inputs.cloud_build;
   const cloudRunId = readCloudRun(log, cloudBuild);
