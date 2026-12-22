@@ -22,6 +22,9 @@ flowchart LR
 | 工作流 | 触发条件 | 用途 |
 | --- | --- | --- |
 | [Development PR CI](workflows/main.yml) | 向 `develop` 或 `alpha/*` 发起 PR、追加提交、重新打开 PR，或手动运行 | 生成下载包，汇总双端测试结果 |
+| [CI Security Review](workflows/ci-security-review.yml) | 创建、更新、重开 PR、更换目标分支或收到评审信号 | 标记 CI 改动，维护安全提醒和当前提交的审批状态 |
+| [CI Approval Event](workflows/ci-approval-event.yml) | 提交或撤销 PR 评审 | 只传 PR 编号，通知受信工作流复核 |
+| [CI Team Approval](workflows/ci-team-approval.yml) | CI 改动需要核对团队审批 | 在受保护的 `release` 查询成员身份和当前提交的评审记录 |
 | [Shared Build Cache](workflows/shared-cache.yml) | 推送到 `develop` 或手动运行 | 检查共享缓存，按需预热，成功后清理旧快照 |
 | [Clean PR Caches](workflows/pr-cache-cleanup.yml) | 日常或发版 PR 关闭（含合入） | 仅清理该 PR 的缓存，保留构建附件 |
 | [Retry Unassigned Jobs](workflows/retry-unassigned.yml) | 日常 PR、发版 PR、共享缓存预热、PR 缓存清理、Web 部署或 iOS 审核查询失败 | 仅托管机器分配失败时，自动重跑受影响的任务和下游任务，最多重试 5 次 |
@@ -44,6 +47,24 @@ flowchart LR
 仅当任务尚未执行任何步骤，且 GitHub 明确标注未分配到托管机器时，CI 才会在原工作流结束后立即重新申请机器。每次申请仍需排队，最多重试 5 次，含首次执行共 6 次。人工重跑也计入尝试次数。
 
 重跑前会复核运行状态。已关闭或更新的 PR 跳过检查，重新打开的 PR 跳过缓存清理。共享缓存和 Web 仅重跑 `develop` 最新提交的最新运行。iOS 审核按原构建继续跟踪，不重新提审。手动取消、编译错误和业务用例失败不会触发重试。多项未分配且另有业务失败时，请在 Actions 中单独重跑对应任务。
+
+## CI 安全审查
+
+PR 改动 `.github/workflows/`、`.github/actions/`、`.github/scripts/`、`.github/mock-test/` 或正式 iOS 工程的 `ci_scripts/` 时，机器人会添加红色 **CI 安全审查** 标签。撤回全部相关改动后，机器人会移除标签并更新原评论。
+
+| 合入 `develop` 或 `release` 的 PR | CI 安全审批 |
+| --- | --- |
+| 无 CI 改动 | 自动通过 |
+| `multiplatform` 成员修改 CI | 提醒，团队身份核验通过即可 |
+| 非成员修改 CI | 至少 2 名不同的团队成员在 Files changed → Review changes → Approve 批准当前提交，同一人只计一次 |
+
+追加提交需要重新审批。撤销批准或要求修改后会重新核对。若复核未触发，在 Actions → CI Team Approval → Run workflow 中选择 `release`，输入 PR 编号。此操作只重新读取实际审批记录。原有的 CI、审批数量和绕过规则照常适用。
+
+安全提醒通过 GitHub API 读取变更，只分析代码里引用的 Secret 名称和环境变量映射，不读取或展示对应的密钥值。评论会单独列出被修改的工作流原有的其他凭据名称。动态引用、整组传递、间接调用和缺失的差异都需要人工核对。
+
+团队核验在受保护的 `release` 上运行，使用 `github-release-app` 环境签发的成员只读令牌。核验任务只接收 PR 编号，自行读取作者、改动和评审记录，不执行 PR 中的代码。
+
+同仓库 PR 的任务可能在合入前就使用仓库级密钥，例如飞书通知。审查人应核对带密钥的任务会执行哪些代码，检查日志、缓存、附件和外部请求，尤其注意修改了工作流权限或发布环境的 PR。
 
 ## 日常 PR
 
@@ -325,7 +346,9 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 
 **切换发布 App 私钥时**，先把新工作流合入 `develop`，再用 `sync-release` 部署并确认自动回写成功。随后在[组织的 Registered GitHub Apps](https://github.com/organizations/RedrockMobile/settings/apps)选择发布 App，在 **Credentials → Key pairs** 撤销旧私钥，再删除仓库 Secret `RELEASE_APP_PRIVATE_KEY`。最后开启 App 的组织成员 **Members / Read-only** 权限，请组织管理员批准安装权限变更。
 
-`develop` 的[必需状态检查规则](https://github.com/RedrockMobile/CyxbsMobile/settings/rules/30027933)只要求 GitHub Actions 的 **Check PR Results**，仓库管理员和发布 App 可绕过。原有 PR 审批数量保持不变。
+`develop` 的[必需状态检查规则](https://github.com/RedrockMobile/CyxbsMobile/settings/rules/30027933)保留 GitHub Actions 的 **Check PR Results**，仓库管理员和发布 App 可绕过。原有 PR 审批数量保持不变。
+
+**首次启用 CI 安全审批**时，先合入 `develop`，再用 `sync-release` 同步到 `release`。确认两个分支的 PR 能收到实际提交状态后，分别在原规则中追加 GitHub Actions 的 `CI Security Approval (develop)` 和 `CI Security Approval (release)`。配置必需检查后，等待团队审批才会阻止正常合入。不要把只负责更新标签的任务设为必需检查。
 
 等新工作流合入 `develop` 后，再到 [release 规则集](https://github.com/RedrockMobile/CyxbsMobile/settings/rules/23976526) 替换以下必需检查，来源均选 GitHub Actions。提前切换会让旧工作流一直等待新检查。
 
