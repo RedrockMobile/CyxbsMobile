@@ -1,6 +1,11 @@
 name: iOS Review · Check
 on:
   workflow_call:
+    secrets:
+      ASC_KEY_ID:
+        required: true
+      ASC_PRIVATE_KEY:
+        required: true
     inputs:
       review:
         type: string
@@ -71,6 +76,10 @@ jobs:
           REVIEW: ${{ inputs.review }}
         with:
           script: |
+            // 缺少环境配置时立即失败，不消耗查询次数，交给上层任务提供补查入口。
+            const { required } = require('./.github/scripts/ios/app_store_connect.cjs');
+            required('ASC_KEY_ID');
+            required('ASC_PRIVATE_KEY');
             const { runReviewRound } = require('./.github/scripts/ios/review_delay.cjs');
             const next = await runReviewRound({ github, context, core }, JSON.parse(process.env.REVIEW));
             if (next) core.setOutput('next', next);
