@@ -7,6 +7,10 @@ on:
         description: 本次归档对应的 App Store Connect Build ID
         type: string
         required: true
+      build_number:
+        description: App Store Connect 实际接收的构建号
+        type: string
+        required: true
       archive_action_id:
         description: 已通过核验的 Xcode Cloud Archive 动作 ID
         type: string
@@ -53,10 +57,11 @@ jobs:
         env:
           PYTHONPATH: .github/scripts
         run: python3 .github/scripts/ios/bugly_dsym.py prepare
+      # 原归档的 CFBundleVersion 可能是工程默认值。暂存和审核后查找均使用 Apple 返回的构建号。
       - name: 暂存本次 Build 的主应用 dSYM
         uses: actions/upload-artifact@v7
         with:
-          name: ios-dsym-${{ inputs.build_id }}-${{ steps.symbols.outputs.version }}-${{ steps.symbols.outputs.build_number }}
+          name: ios-dsym-${{ inputs.build_id }}-${{ steps.symbols.outputs.version }}-${{ inputs.build_number }}
           path: ${{ runner.temp }}/symbols/
           if-no-files-found: error
           retention-days: 90
@@ -67,6 +72,7 @@ jobs:
           PYTHONPATH: .github/scripts
           BUGLY_IOS_APP_ID: ${{ vars.BUGLY_IOS_APP_ID }}
           BUGLY_IOS_APP_KEY: ${{ secrets.BUGLY_IOS_APP_KEY }}
+          ASC_BUILD_NUMBER: ${{ inputs.build_number }}
         run: python3 .github/scripts/ios/bugly_dsym.py upload
       - name: 提示手动补传
         if: failure()

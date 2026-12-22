@@ -32,7 +32,10 @@ def apply_ios_release(path: Path, tag: str) -> None:
     """只在 CI 临时检出中按发版标签设置版本，App、Widget 和 KMP 读取同一份 Gradle 属性。"""
     # 模拟器直接接收 PR 标签，Cloud 使用固定的归档标签，二者都只写入数字版本。
     tag = tag.removesuffix("-ios")
-    match = re.fullmatch(r"(?:v|ios-(?:release|fix)-pr-[1-9][0-9]*-)([0-9]+\.[0-9]+\.[0-9]+)-([1-9][0-9]*)", tag)
+    # 合入前的内测标签附带提交号，PR 更新后即使版本不变也不会移动旧标签。
+    match = re.fullmatch(
+        r"(?:v|ios-release-pr-[1-9][0-9]*-(?:internal-[0-9a-f]{40}-)?|ios-fix-pr-[1-9][0-9]*-)"
+        r"([0-9]+\.[0-9]+\.[0-9]+)-([1-9][0-9]*)", tag)
     if not match:
         raise ValueError("iOS 归档标签缺少有效的 PR 号、版本号或构建号")
     name, code = match.groups()

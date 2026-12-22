@@ -18,7 +18,7 @@ async function prepareTestNotes(buildId, locale) {
   }
 }
 
-/** 查找外测组里已有的 Build，重跑时避免重复关联。 */
+/** 查找测试组已有的 Build，重跑时避免重复关联。 */
 async function hasBuild(group, build) {
   const link = `${group.path}/relationships/builds`;
   let page = `${link}?limit=200`;
@@ -28,6 +28,16 @@ async function hasBuild(group, build) {
     page = result.links?.next;
   }
   return false;
+}
+
+/** 内测只填写测试说明并关联内部组，不修改外测通知或提交 Beta 审核。 */
+async function startInternalTesting(group, buildId, isCurrent) {
+  const build = { type: 'builds', id: buildId };
+  if (await hasBuild(group, build)) return '已在内部测试组中';
+  await prepareTestNotes(buildId, group.locale);
+  if (!await isCurrent()) return 'develop 已更新，跳过旧包内测';
+  await request(`${group.path}/relationships/builds`, { data: [build] });
+  return '已加入内部测试组';
 }
 
 /** 加组和显式送审都可能启动审核，每次操作前通过 isCurrent 检查 develop 是否仍指向该 Build。 */
@@ -73,4 +83,4 @@ async function startExternalTesting(group, buildId, isCurrent) {
   }
 }
 
-module.exports = { startExternalTesting };
+module.exports = { startInternalTesting, startExternalTesting };

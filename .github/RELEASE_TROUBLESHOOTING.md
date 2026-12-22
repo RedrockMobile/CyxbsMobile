@@ -97,7 +97,7 @@ flowchart TD
 | 4. 更新并合入 | 最后选择 **Update branch → Update with merge commit**。CI 测试更新前的修复提交，检查和审批通过后合入 |
 | 5. 看结果 | 标签 `ios-fix-pr-43-7.0.0-94` 固定了测过的修复提交。Cloud 跳过外测，直接补发。重新提审后在 #43 跟踪审核结果 |
 
-拒审期间，`develop` 暂停 iOS 新归档、外测和正式提审。模拟器测试及 Android 单端发布照常运行。若补发时同步失败，转到[同步冲突流程](#ios-修复同步冲突)。
+拒审期间，`develop` 暂停 iOS 新归档、内外测分发和正式提审。模拟器测试及 Android 单端发布照常运行。若补发时同步失败，转到[同步冲突流程](#ios-修复同步冲突)。
 
 ## iOS 修复同步冲突
 
@@ -135,13 +135,13 @@ flowchart TD
 | Android 签名 | 打开 `Android / Request Signature` 日志里的签名运行。确认 `release` 已有 [android-sign.yml](workflows/android-sign.yml)，核对 [App 权限、团队成员和签名配置](CI.md#android-签名接入)。修复后从原 PR 重跑请求，不要手动发起独立签名。临时附件过期时从编译开始重跑 |
 | Android 版本检查 | PR 汇总会显示官网与 GitHub Release 的构建号差异。先按评论恢复落后的一边，再重跑本 PR 的 **Android / Check Release Version** |
 | 模拟器测试 | 查看失败步骤和测试附件，按 [CI 测试说明](CI.md#双端自动化测试)复现 |
-| iOS 构建包复用（`iOS / Check Release Build Reuse`） | 没勾选日常外测、归档不可用或版本不同，合入后会按标题重新归档，无需先发外测。若候选记录与提交不符，请检查 [日常归档](workflows/ios-daily.yml) 和发版 PR。正式归档失败见[归档排障](#ios-归档失败)，提审失败只重跑 `iOS / Submit for App Review` |
+| iOS 构建包复用（`iOS / Check Release Build Reuse`） | 日常包不可用时，可以提前勾选[发版内测](CI.md#发版内测)。合入时没有可复用的包才重新归档。若候选记录与提交不符，请检查 [日常归档](workflows/ios-daily.yml) 和发版 PR。正式归档失败见[归档排障](#ios-归档失败)，提审失败只重跑 `iOS / Submit for App Review` |
 
 ## 发布任务失败
 
 | 失败位置 | 如何处理 |
 | --- | --- |
-| TestFlight 外测申请 | 检查测试资料、合规信息和上一包审核状态。只重跑 `iOS / Distribute via TestFlight`，已有更新提交时旧包跳过外测 |
+| TestFlight 分发失败 | 在 [iOS 发布配置](CI.md#ios-发布配置) 核对测试组 ID、组类型和自动分发设置。外测另查测试资料、合规信息和上一包审核状态。只重跑 `iOS / Distribute via TestFlight` 对应的 `internal` 或 `external` 任务，已有更新提交时跳过旧包 |
 | Apple 未接受提审 | 按日志补齐资料、协议或[密钥配置](CI.md#ios-发布配置)，重跑失败任务。若 Apple 已完成审核并拒绝，按[拒审流程](#ios-拒审后补发)处理 |
 | 审核通知 | 按[手动补查](#手动补查-ios-审核结果)恢复。若触发失败，核对默认分支和 `actions: write` 权限。超限后在 App Store Connect 跟进，Apple 的审核继续进行 |
 | Android 候选产物缺失或不匹配 | 比对原 PR、合并提交、候选工作流与附件保留状态。禁止换用其他 APK |
@@ -149,7 +149,7 @@ flowchart TD
 | GitHub Release 发布失败 | 按 [GitHub Release 发布中断](#github-release-发布中断)恢复原版本 |
 | Bugly mapping 补传失败 | 已发布的版本不受影响。核对密钥和日志，必要时从 GitHub Release 下载对应 mapping 手动补传 |
 | iOS 文案或 dSYM 补传失败 | 双端若缺少目标 Release，先恢复 Android 发布任务。CI 每隔 10 秒重试，最多重试 3 次。仍失败时，在目标 Release 核对并补齐提审评论中的 `## iOS` 段和 dSYM。缺少附件时，从原归档任务下载 `ios-dsym-构建ID-版本-Apple构建号`，按[附件示例](RELEASE.md#核对合入和发布)命名并上传。仅 iOS 若需手动建 Release，请使用原 `-ios` 标题和归档提交 |
-| iOS Bugly 符号上传失败 | 外测和提审不受影响。核对 [GitHub 环境配置](CI.md#ios-发布配置)，单独重跑日常外测的 `iOS / Save dSYM and Upload to Bugly` 或正式发布的 `iOS / Symbols / Save dSYM and Upload to Bugly`。补传时取同一次 Xcode Cloud 归档的 `dSYMs/*.app.dSYM` |
+| iOS Bugly 符号上传失败 | 内外测和提审不受影响。核对 [GitHub 环境配置](CI.md#ios-发布配置)，单独重跑日常归档的 `iOS / Save dSYM and Upload to Bugly` 或正式发布的 `iOS / Symbols / Save dSYM and Upload to Bugly`。补传时取同一次 Xcode Cloud 归档的 `dSYMs/*.app.dSYM` |
 
 ### GitHub Release 发布中断
 

@@ -9,7 +9,7 @@ flowchart LR
     PR["发起或更新 PR"] -->|目标为 develop 或 alpha/*| DAILY["生成下载包<br/>并行测试 Android 和 iOS"]
     PR -->|develop → release 且标题为 sync-release| SYNC["审批后只同步合并记录"]
     PR -->|目标为 release 且标题含版本号| RC["按标题选择平台<br/>生成候选包并测试"]
-    DAILY -->|PR 已勾选外测并合入 develop 后| DT["Xcode Cloud 构建并上传外测包"]
+    DAILY -->|PR 已勾选内测或外测并合入 develop 后| DT["Xcode Cloud 构建并上传 TestFlight 包"]
     RC -->|develop 含 iOS| TF["检查能否复用 TestFlight 包"]
     PUSH["推送到 develop"] --> WEB["部署 GitHub Pages"]
     PUSH --> CACHE["检查共享缓存，按需预热 Android 或 iOS"]
@@ -28,7 +28,8 @@ flowchart LR
 | [Shared Build Cache](workflows/shared-cache.yml) | 推送到 `develop` 或手动运行 | 检查共享缓存，按需预热，成功后清理旧快照 |
 | [Clean PR Caches](workflows/pr-cache-cleanup.yml) | 日常或发版 PR 关闭（含合入） | 仅清理该 PR 的缓存，保留构建附件 |
 | [Retry Unassigned Jobs](workflows/retry-unassigned.yml) | 日常 PR、发版 PR、共享缓存预热、PR 缓存清理、Web 部署或 iOS 审核查询失败 | 仅托管机器分配失败时，自动重跑受影响的任务和下游任务，最多重试 5 次 |
-| [ios-daily.yml](workflows/ios-daily.yml) | 推送到 `develop`，按合入提交查找本仓库日常 PR（跳过直接推送和 `sync/ios-fix/*` 同步） | 仅在合入前勾选外测时触发 Xcode Cloud 归档、上传并申请外测 |
+| [ios-daily.yml](workflows/ios-daily.yml) | 推送到 `develop`，按合入提交查找本仓库日常 PR（跳过直接推送和 `sync/ios-fix/*` 同步） | 合入前勾选内测或外测才会触发 Xcode Cloud 归档，按勾选范围分发同一个 Build |
+| [ios-release-internal.yml](workflows/ios-release-internal.yml) | iOS 发版候选检查通过后发布勾选入口，有写权限的成员勾选后启动 | 合入前复用或归档，仅加内部测试组 |
 | [ios-symbols.yml](workflows/ios-symbols.yml) | 日常、正式或补发归档成功后 | 核对主应用 UUID，暂存 dSYM 并独立上传到 Bugly |
 | [android-test.yml](workflows/android-test.yml) | 由日常或发版工作流调用 | 在 Android 模拟器上检查线上更新并执行 UI 测试 |
 | [ios-test.yml](workflows/ios-test.yml) | 由日常或发版工作流调用 | 在 iPhone 模拟器上执行 UI 测试 |
@@ -81,24 +82,25 @@ flowchart TD
     ANDROID --> AT["3 组并行测试"]
     IOS --> IT["2 组并行测试"]
     UPLOAD --> RESULT["Check PR Results<br/>汇总下载包和双端测试"]
-    RESULT -->|通过且合入 develop| ASK{"iOS / Check TestFlight Request<br/>合入前已勾选外测？"}
+    RESULT -->|通过且合入 develop| ASK{"iOS / Check TestFlight Request<br/>合入前已勾选内测或外测？"}
     ASK -->|否| END["不启动 Cloud"]
     ASK -->|是| CLOUD["iOS / Archive for TestFlight<br/>Xcode Cloud 真机归档、签名、上传"]
     CLOUD --> BUILD["核对上传结果并保留 Build 记录"]
     BUILD --> SYMBOLS["暂存 dSYM 并上传到 Bugly"]
     BUILD --> LATEST{"仍是 develop 最新提交？"}
-    LATEST -->|否| STOP["跳过旧包外测"]
-    LATEST -->|是| TF["分配给外测组，按 Apple 状态申请审核"]
+    LATEST -->|否| STOP["跳过旧包分发"]
+    LATEST -->|是，勾选内测| INTERNAL["加入内部测试组"]
+    LATEST -->|是，勾选外测| TF["加入外部测试组，按 Apple 状态申请审核"]
     AT --> RESULT
     IT --> RESULT
     RESULT --> LARK["飞书通知结果及可用的下载链接"]
 ```
 
-GitHub 并行生成 Android 下载包、运行 Android 和 iOS 模拟器测试。日常 PR 检查不需要 Apple 密钥。有写权限的成员可在合入 `develop` 前勾选机器人评论中的 **发起 TestFlight 外测**。合入后才会为通过检查的最新提交打包。直接推送、关闭未合入、`alpha/*`、fork 和手动运行都不触发日常上传。配置见 [iOS 发布配置](#ios-发布配置)。
+GitHub 并行生成 Android 下载包、运行 Android 和 iOS 模拟器测试。日常 PR 检查不需要 Apple 密钥。有写权限的成员可在合入 `develop` 前在机器人评论中勾选 **发起 TestFlight 内测** 或 **发起 TestFlight 外测**。两项都选时只归档一次，内外测共用同一个 Build。两项都不选时不打包。直接推送、关闭未合入、`alpha/*`、fork 和手动运行都不触发日常上传。配置见 [iOS 发布配置](#ios-发布配置)。
 
-**如果临近发版，必须等 `release` 发版 PR 合入并成功提交 App Store 审核后，才能勾选。**提前申请 TestFlight 外测可能导致正式版无法并行送审，延误发版。
+内测只向 App Store Connect 内部测试组分发，外测邀请链接可供测试员自行加入。**临近发版时，必须等 `release` 发版 PR 合入并成功提交 App Store 审核后，才能勾选外测。**提前申请 TestFlight 外测可能导致正式版无法并行送审，延误发版。
 
-连续合入时，已启动的 Cloud 归档会继续执行。CI 只向外部测试员分发最新提交。外测申请失败时，单独重跑 `iOS / Distribute via TestFlight` 即可，无需重新归档。
+连续合入时，已启动的 Cloud 归档会继续执行。CI 只分发最新提交。分发失败时，只需重跑 `iOS / Distribute via TestFlight` 中对应的 `internal` 或 `external` 任务。
 
 成员可以从 PR 评论、飞书消息或 Actions 运行页的 **Artifacts** 直接下载真机包。文件名末尾是打包完成时的北京时间，例如 `CyxbsMobile-test-20261219-1550.apk`。日常 CI 用同一份测试证书签名 `pro` ARM64 包和独立测试 APK。这两个包通过临时附件 `android-ui` 传给模拟器，保留 1 天。
 
@@ -133,13 +135,31 @@ flowchart TD
     SYNC --> REPORT
 ```
 
-双端发版时，GitHub 并行运行 Android 检查和 iOS 模拟器测试。发版 PR 全程不使用 Apple 密钥。模拟器按发版标题测试。版本相同才等待当前提交的日常归档，无需等待外测审核。PR 评论会列出复用的 Build 或合入后重打的原因。归档记录与来源不符时，检查失败。
+双端发版时，GitHub 并行运行 Android 检查和 iOS 模拟器测试。PR 检查不使用 Apple 密钥。模拟器按发版标题测试。版本相同才等待当前提交的日常归档，无需等待外测审核。PR 评论会列出可复用的 Build 或需要归档的原因。归档记录与来源不符时，检查失败。
 
 只有 `develop → release` 且包含 iOS 的 PR 才会运行 `iOS / Check Release Build Reuse`。没有可复用的包时，CI 会记录合入后重新打包的计划，检查也能通过。iOS 补发和 `release-test` 联调会跳过这项检查。如果发版范围包含 iOS，模拟器测试就会照常运行。`Check Merge Eligibility` 会阻止联调分支合入。
 
 标题决定发版平台。`Check Release Notes` 分别校验所选平台的文案，缺少任一必填段就停止。填写示例见[填写发版 PR](RELEASE.md#填写发版-pr)。
 
 双端发版时，GitHub Release 先展示 Android 文案。iOS 通过审核后，CI 上传 dSYM，再将提审记录中的 iOS 文案追加到同一条 Release。仅发 iOS 时，审核通过后才创建 Release。官网和更新 JSON 只写 Android 正文，Android 通过 GitHub API 查更新时只读取 `## Android` 段。
+
+### 发版内测
+
+仅本仓库 `develop → release` 且包含 iOS 的正式 PR 可用。检查通过后，有写权限的成员可以在合入前勾选。内测不触发外测申请或正式提审。
+
+```mermaid
+flowchart TD
+    CLICK["勾选发版内测"] --> CHECK["核对操作者、提交、版本和最新候选检查"]
+    CHECK --> REUSE{"有可复用的日常包或本次内测包？"}
+    REUSE -->|有| VERIFY["再次确认 PR 和勾选仍然有效"]
+    REUSE -->|无| BUILD["固定提交和版本，Cloud 归档并保存记录"] --> VERIFY
+    VERIFY -->|有效| GROUP["加入内部测试组"]
+    VERIFY -->|提交或版本已变| STOP["停止分发，等新检查通过后重新勾选"]
+```
+
+勾选事件在受保护的 `develop` 上运行。核验任务可创建标签，无法读取 Apple 私钥。归档与加组任务只读仓库，Apple 凭据仅传给调用 Apple 的步骤。内测标签为 `ios-release-pr-<PR号>-internal-<提交SHA>-<版本>-<构建号>`。
+
+更改代码、版本或构建号后，旧授权失效。GitHub 在下一次轮询时停止等待，Cloud 可能继续计费，已经分发的包不会撤回。只改文案保留勾选。合入时若同一提交正在归档，正式流程会等待并优先复用有效记录。内测未启动或无有效记录时，正式发版按原流程打包。
 
 ## 合入后发布
 
@@ -186,7 +206,7 @@ flowchart TD
 发布环境只允许指定的受保护分支。不要给 `refs/pull/*/merge` 开放密钥。
 
 - **iOS 归档中断**时，按[归档失败流程图](RELEASE_TROUBLESHOOTING.md#ios-归档失败)选择复用、重跑或修复。
-- **Apple 审核被拒**时，按[拒审处理流程图](RELEASE_TROUBLESHOOTING.md#ios-拒审后补发)判断是否需要换包。拒审期间暂停 `develop` 的 iOS 归档、外测和提审。
+- **Apple 审核被拒**时，按[拒审处理流程图](RELEASE_TROUBLESHOOTING.md#ios-拒审后补发)判断是否需要换包。拒审期间暂停 `develop` 的 iOS 归档、内外测分发和提审。
 - **补发后同步到 develop 冲突**时，按[同步冲突处理流程图](RELEASE_TROUBLESHOOTING.md#ios-修复同步冲突)解决冲突。Cloud 补发继续运行。
 
 `release` 上的 `iOS / Track App Store Review` 登记 Build，触发一次 `develop` 上的 `iOS App Store Review`。自动跟踪期间只产生一条运行记录。每个构建独立等待，只有仍待审的构建才进入下一轮。
@@ -377,9 +397,9 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 | [Xcode Cloud](../cyxbs-applications/pro/iosApp/XCODE_CLOUD.md) | 使用手动工作流 `GitHub Actions - iOS Distribution`，分发准备选 App Store Connect，关闭重复触发和自动分发 |
 | 手动验证打包 | 在 Xcode Cloud 的 `Manual - iOS Build Check` 中选择任意仓库分支，手动启动 iOS 归档。分发准备选「无」，不发外测、不提审。验证构建也会占用一个 Cloud 构建号 |
 | Cloud 工作流环境变量（可选） | 两条工作流可分别在 Environment 设置 `IOS_CLOUD_MAVEN_DOWNLOAD_CONCURRENCY`。包含下载代理的提交默认逐个下载 Maven 依赖，不限制 Gradle 编译并发 |
-| [TestFlight](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/) | 先建内部组，再建外部组，补齐测试资料、审核联系方式和出口合规信息。关闭外部组自动接收全部构建 |
+| [TestFlight](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/) | 先建内部组，再建外部组，补齐测试资料、审核联系方式和出口合规信息。关闭内外测组自动接收全部构建，按勾选范围添加构建 |
 | PR 公开邀请链接 | 日常 PR 的外测评论会展示完整邀请地址。同一外测组可以复用链接。更换链接时，更新[评论模板](scripts/ios/testflight_request.cjs)中的 `publicLink` |
-| [个人 API 密钥](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) | 在「用户和访问」进入有权启动 Cloud、管理外测和提审的账号，生成个人密钥，妥善保存只能下载一次的 `.p8` |
+| [个人 API 密钥](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) | 在「用户和访问」进入有权启动 Cloud、管理内外测和提审的账号，生成个人密钥，妥善保存只能下载一次的 `.p8` |
 | 审核等待环境 | **Settings → Environments → github-ios-review-delay** 只允许 `develop`，Wait timer 设为 60 分钟，留空密钥。等待不足 60 分钟时任务会报错，避免连续触发 |
 | GitHub 发布环境 | 在 **Settings → Environments → github-ios-distribution** 配置下表。只允许受保护的 `develop` 和 `release` 使用，禁止放行 PR 引用 |
 
@@ -390,6 +410,7 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 | Secret | `BUGLY_IOS_APP_KEY` | Bugly 的 iOS 产品 App Key，仅上传 dSYM 时使用。轮换时更新此 Secret，无需重新打包 |
 | Variable | `BUGLY_IOS_APP_ID` | Bugly 的 iOS 产品 App ID，须与正式应用初始化时使用的 ID 一致 |
 | Variable | `CYXBS_XCODE_CLOUD_WORKFLOW_ID` | 手动归档工作流 ID |
+| Variable | `CYXBS_TESTFLIGHT_INTERNAL_GROUP_ID` | TestFlight 内部测试组 ID，仅勾选内测时使用 |
 | Variable | `CYXBS_TESTFLIGHT_BETA_GROUP_ID` | TestFlight 外部测试组 ID |
 
 ## 目录结构

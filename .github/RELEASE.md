@@ -15,6 +15,9 @@ flowchart TD
     I --> PASS
     PASS -->|否| CHECKS["请查看《发版排障》<br/>PR 检查失败"]
     PASS -->|是| CONFIRM["核对 PR 评论里的版本、文案和测试包"]
+    CONFIRM -.->|可选，勾选 iOS 发版内测| INTERNAL["复用日常包或提前归档<br/>仅加入内部测试组"]
+    INTERNAL -->|提交或版本变化，重新勾选| PR
+    INTERNAL -->|确认发版| MERGE
     CONFIRM --> MERGE["至少 1 人审批后合入 release"]
     MERGE -->|含 Android| SITE["更新官网"]
     SITE -->|成功或失败| APK["发布 GitHub Release"]
@@ -74,7 +77,8 @@ flowchart LR
 | --- | --- |
 | 检查完成 | 查看 PR 的 **发版候选确认** 评论，核对标题、各端实际文案和检查结果。**构建产物** 表按所选平台列出大小和下载地址，iOS 模拟器应用只展示大小 |
 | Android 测试 | 从 PR 评论直接下载 ARM64 正式 `.Apk`、mapping 或路由表。三个文件名共用打包完成时的北京时间，发布时沿用。只有 UI 测试附件需要解压 |
-| iOS 测试 | 日常外测需在合入 `develop` 前勾选。临近发版时，请等 `release` PR 成功提审后再勾选，避免外测影响正式送审。正式发版无需提前外测 |
+| iOS 测试 | 日常内测和外测可在合入 `develop` 前分别勾选。临近发版时，请等 `release` PR 成功提审后再勾选外测，避免外测影响正式送审。正式发版无需提前外测 |
+| iOS 发版内测 | 本仓库 `develop → release` 的 iOS 发版检查通过后，可在机器人评论勾选 **发起本次发版的 TestFlight 内测**。勾选后立即处理，合入才提审。提交或版本变化后需重新勾选。[查看分发与复用规则](CI.md#发版内测) |
 | 合入 | 确认来源分支已跟上最新 `release`，审批通过后选择 **Create a merge commit** |
 | Android 发布后 | 从 GitHub Release 下载正式 `.Apk` 发到掌上重邮交流群，删除旧版群文件。CI 会同步下一版版本号 |
 | iOS 提审后 | 每隔 60 分钟查询，最多 168 次。审核通过后自动发布。CI 在原 PR @ 作者和合并人。查询中断时可[手动补查](RELEASE_TROUBLESHOOTING.md#手动补查-ios-审核结果) |

@@ -83,7 +83,7 @@ async function readDaily(sha) {
   return { daily, dailyRunId };
 }
 
-/** 不同版本不用等日常归档。未勾选外测或没有可复用记录时，只登记合入后重打的计划。 */
+/** 不同版本不用等日常归档。内外测均未勾选或没有可复用记录时，只登记合入后重打的计划。 */
 async function selectCandidate(pr, plan, sourceVersion, workflowRunId, load = readDaily) {
   const match = sourceVersion === plan.version && await load(pr.head.sha);
   if (match) {
