@@ -63,6 +63,10 @@ jobs:
       contents: write
       pull-requests: write
     uses: ./.github/workflows/ios-review-track.yml
+    # 复用工作流逐层列出需要的名称，实际值由查询任务绑定的发布环境提供。
+    secrets:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
     with:
       review: ${{ toJSON(matrix.review) }}
 
