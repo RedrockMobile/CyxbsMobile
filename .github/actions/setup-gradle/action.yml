@@ -1,0 +1,94 @@
+name: Gradle build cache
+description: 双端共用 Gradle 缓存策略，预热时保存完整依赖，PR 只保存本次构建缺少的依赖
+inputs:
+  warm:
+    description: 仅 develop 预热任务写入完整依赖快照
+    default: 'false'
+  force:
+    description: 手动预热时强制另存快照
+    default: 'false'
+  dependencies-only:
+    description: Android 发版候选只复用下载内容，禁用 Gradle 任务缓存的上传和恢复
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: 计算 Gradle 版本与依赖输入
+      id: keys
+      shell: bash
+      run: |
+        python3 .github/scripts/cache/keys.py gradle >> "$GITHUB_OUTPUT"
+        # 只选 Maven 依赖与元数据。禁止缓存工作区、build-logic/secret、Gradle 用户配置及任意下载资源。
+        cat >> "$GITHUB_OUTPUT" <<'PATHS'
+        paths<<END
+        ~/.gradle/caches/modules-2/files-2.1
+        ~/.gradle/caches/modules-2/metadata-*
+        END
+        PATHS
+
+    # 在 setup-gradle 之前将共享依赖移出 Gradle User Home，确保 PR 可写目录不含这份快照。
+    - name: 查找 develop 上兼容的依赖
+      if: inputs.warm != 'true'
+      id: shared
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ steps.keys.outputs.paths }}
+        key: cyxbs-gradle|${{ runner.os }}-${{ runner.arch }}|${{ steps.keys.outputs.wrapper }}|${{ steps.keys.outputs.dependencies }}|lookup
+        restore-keys: |
+          cyxbs-gradle|${{ runner.os }}-${{ runner.arch }}|${{ steps.keys.outputs.wrapper }}|${{ steps.keys.outputs.dependencies }}|
+          cyxbs-gradle|${{ runner.os }}-${{ runner.arch }}|${{ steps.keys.outputs.wrapper }}|
+    - name: 将共享快照设置为 Gradle 只读依赖目录
+      if: steps.shared.outputs.cache-matched-key != ''
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/gradle-shared"
+        mv "$HOME/.gradle/caches/modules-2" "$RUNNER_TEMP/gradle-shared/"
+        echo "GRADLE_RO_DEP_CACHE=$RUNNER_TEMP/gradle-shared" >> "$GITHUB_ENV"
+
+    # 发版候选只执行下方显式列出的下载缓存，跳过整个 Gradle 构建结果缓存插件。
+    - uses: gradle/actions/setup-gradle@v6
+      if: inputs.dependencies-only != 'true'
+      with:
+        cache-read-only: false
+        # 共享快照移走后仍留有空的 caches 目录，允许在托管构建机上继续恢复任务缓存。
+        cache-overwrite-existing: true
+        # 发行包与依赖单独管理。排除脚本缓存、签名文件和私钥，不保存用户目录下的配置。
+        gradle-home-cache-includes: caches
+        gradle-home-cache-excludes: |
+          caches/*/groovy-dsl
+          caches/modules-2
+          wrapper/dists
+          **/secret.gradle
+          **/secret.json
+          **/key-cyxbs
+          **/*.keystore
+          **/*.jks
+          **/*.p8
+          **/*.p12
+          **/*.pem
+          **/*.key
+    - name: 复用 Gradle 发行包
+      uses: ./.github/actions/build-cache
+      with:
+        path: ~/.gradle/wrapper/dists
+        scope: cyxbs-wrapper|${{ runner.os }}-${{ runner.arch }}
+        fingerprint: ${{ steps.keys.outputs.wrapper }}
+        force: ${{ inputs.force }}
+
+    - name: 预热 develop 完整依赖
+      if: inputs.warm == 'true' && github.ref == 'refs/heads/develop'
+      uses: ./.github/actions/build-cache
+      with:
+        path: ${{ steps.keys.outputs.paths }}
+        scope: cyxbs-gradle|${{ runner.os }}-${{ runner.arch }}|${{ steps.keys.outputs.wrapper }}
+        fingerprint: ${{ steps.keys.outputs.dependencies }}
+        force: ${{ inputs.force }}
+    - name: 复用当前 PR 的可写依赖目录
+      if: github.event_name == 'pull_request' && inputs.warm != 'true'
+      uses: actions/cache@v5
+      with:
+        path: ${{ steps.keys.outputs.paths }}
+        # test 和 pro 并行构建，分别保存增量。共享快照变化后不再恢复基于旧快照的增量。
+        # 首次没有共享快照时保存完整下载目录，仅供同一 PR 在缺少共享快照时复用。
+        key: cyxbs-pr|${{ runner.os }}-${{ runner.arch }}|${{ github.job }}|${{ steps.shared.outputs.cache-matched-key || steps.keys.outputs.wrapper }}|${{ steps.keys.outputs.dependencies }}
+        restore-keys: cyxbs-pr|${{ runner.os }}-${{ runner.arch }}|${{ github.job }}|${{ steps.shared.outputs.cache-matched-key || steps.keys.outputs.wrapper }}|

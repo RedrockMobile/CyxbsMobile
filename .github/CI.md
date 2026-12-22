@@ -1,6 +1,6 @@
 # 掌上重邮 CI 总览
 
-[项目介绍与编译指南](../README.md) · [移动端发版指南](RELEASE.md) · [查看 GitHub Actions 运行记录](https://github.com/RedrockMobile/CyxbsMobile/actions)
+[项目介绍与编译指南](../README.md) · [移动端发版指南](RELEASE.md) · [CI 缓存复用设计](CI_CACHE.md) · [查看 GitHub Actions 运行记录](https://github.com/RedrockMobile/CyxbsMobile/actions)
 
 ## 什么时候会触发 CI
 
@@ -12,6 +12,8 @@ flowchart LR
     DAILY -->|PR 已勾选外测并合入 develop 后| DT["Xcode Cloud 构建并上传外测包"]
     RC -->|develop 含 iOS| TF["检查能否复用 TestFlight 包"]
     PUSH["推送到 develop"] --> WEB["部署 GitHub Pages"]
+    PUSH --> CACHE["检查共享缓存，按需预热 Android 或 iOS"]
+    CLOSE["PR 合入或关闭"] --> CLEAN["清理该 PR 的缓存"]
     MERGE["develop 合入 release"] -->|含 Android| APK["发布到官网和 GitHub Release"]
     MERGE -->|含 iOS| STORE["提交 App Store 审核"]
     STORE -.-> RESULT["提审成功后启用每小时查询，通知作者和合并人后停用"]
@@ -20,6 +22,8 @@ flowchart LR
 | 工作流 | 触发条件 | 用途 |
 | --- | --- | --- |
 | [Development PR CI](workflows/main.yml) | 向 `develop` 或 `alpha/*` 发起 PR、追加提交、重新打开 PR，或手动运行 | 生成下载包，汇总双端测试结果 |
+| [Shared Build Cache](workflows/shared-cache.yml) | 推送到 `develop` 或手动运行 | 检查共享缓存，按需预热，成功后清理旧快照 |
+| [Clean PR Caches](workflows/pr-cache-cleanup.yml) | 日常或发版 PR 关闭（含合入） | 仅清理该 PR 的缓存，保留构建附件 |
 | [retry-unassigned.yml](workflows/retry-unassigned.yml) | 日常或发版 PR 首次检查失败 | GitHub 明确报告未分配托管机器时，自动重跑一次受影响的任务和下游检查 |
 | [ios-daily.yml](workflows/ios-daily.yml) | 推送到 `develop`，按合入提交查找本仓库日常 PR（跳过直接推送和 `sync/ios-fix/*` 同步） | 仅在合入前勾选外测时触发 Xcode Cloud 归档、上传并申请外测 |
 | [ios-symbols.yml](workflows/ios-symbols.yml) | 日常、正式或补发归档成功后 | 核对主应用 UUID，暂存 dSYM 并独立上传到 Bugly |
@@ -233,16 +237,13 @@ Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → andr
 
 接入临时后端的 iOS 模拟器关闭 Bugly 卡顿监控，由宿主机采集线程堆栈，保留崩溃和 Kotlin 异常上报。每段停顿只采一次，测试通过时只保留恢复前的采样。日志停顿也可能由模拟器负载引起，不能单凭采样判断应用死锁。应用进程尚未启动或已经退出时无法采样。
 
-同一 PR 后续提交或重跑时可以复用 GitHub Actions 缓存。其他 PR 无法读取该 PR 写入的缓存。
+### 构建缓存
 
-| 构建任务 | 缓存范围 |
-| --- | --- |
-| Android 日常 PR 的 `test` 和 `pro` 构建 | Gradle 依赖和构建结果，跳过 Groovy 脚本缓存 |
-| 发版 PR 的 `Android / Compile Candidate` | 仅下载的依赖和 Gradle 发行包，排除签名文件、编译脚本和任务输出 |
-| iOS 模拟器的 Kotlin 构建 | Gradle 依赖和可缓存的任务输出，以及 `~/.konan/dependencies` 下的 LLVM 和 libffi |
-| Kotlin/Native Release 依赖 | 仅 GitHub 模拟器构建启用。按架构、Xcode 构建版本和依赖版本表保存编译缓存。本地默认构建和 Cloud 真机归档保持原配置。 |
-| CocoaPods 下载 | 按 `Podfile.lock` 保存下载缓存。锁文件变化时复用已有依赖，每次仍执行 `pod install --deployment`，按目标平台切换依赖。 |
-| Swift 和 Clang 编译 | 只保存 `DerivedData/CompilationCache.noindex`。同一平台、架构和 Xcode 构建版本下，原生工程变化时从上次快照恢复，由编译器按输入决定哪些结果可复用。 |
+日常和发版 PR 复用 `develop` 的只读 Gradle 依赖。新增依赖保存在当前 PR 的可写目录，没有共享缓存时 PR 可独立构建。PR 合入或关闭后只清理该 PR 的缓存，保留构建附件。
+
+缓存范围、预热流程和手动刷新见 [CI 缓存复用设计](CI_CACHE.md)。
+
+### 发版候选包检查
 
 发版 PR 只构建一次 `pro`。模拟器、内部群测试和合入后发布共用同一份 ARM64 正式包。独立的 UI 测试 APK 只负责运行用例，与正式包使用同一签名。[校验脚本](scripts/android/verify_test_apks.py) 会先核对版本、来源提交、文案和两个 APK 的 SHA256。若双包临时附件已过期，请从 `Android / Compile Candidate` 重新运行。
 
@@ -357,10 +358,11 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 ```text
 .github/
 ├── workflows/                   # 上表中的工作流
-├── actions/                     # Android 构建环境准备
+├── actions/                     # 双端构建、缓存复用与发布操作
 ├── scripts/
 │   ├── android/                 # 签名、构建、模拟器环境检查和失败诊断
 │   │   └── publish/             # 官网发布、Bugly 上传
+│   ├── cache/                   # 缓存输入摘要、预热检查与快照清理
 │   ├── ios/                     # 编译统计、触发和核对 Xcode Cloud 归档、TestFlight、App Store 提审
 │   ├── release/                 # 标题、文案、版本及产物校验
 │   ├── runner/                  # 托管机器分配失败后的重跑

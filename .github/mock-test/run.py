@@ -164,6 +164,9 @@ def run_ios(args, derived_data, base_url=None, student=None, plan=None):
             "GRADLE_OPTS=-Dorg.gradle.project.kotlin.native.binary.enableReleaseBinaryCache=true "
             "-Dorg.gradle.project.kotlin.internal.native.enableReleaseBinaryCache=true",
         ])
+        # 显式传给 Xcode 的 Kotlin 构建阶段，避免脚本环境过滤掉宿主机的只读依赖目录。
+        if env.get("GRADLE_RO_DEP_CACHE"):
+            build_options.append(f"GRADLE_RO_DEP_CACHE={env['GRADLE_RO_DEP_CACHE']}")
     if args.action != "build-for-testing":
         # Xcode 将这些参数传给测试进程。测试计划在宿主机生成，避免模拟器冷启动时再请求一次。
         env["TEST_RUNNER_CYXBS_MOCK_TEST_BASE_URL"] = base_url
