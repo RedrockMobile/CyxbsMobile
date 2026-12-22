@@ -1,6 +1,13 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- 三组共用同签名的 pro 应用，只有 Mock 测试会注入临时后端地址。 -->
-    <application android:testOnly="true" />
+    <application android:testOnly="true">
+        <!-- 测试与正式包共进程，避免 OkHttp 引入的 Startup 再次注册初始化入口。 -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            tools:node="remove" />
+    </application>
     <instrumentation
         android:name="com.cyxbs.ci.mock.MockTestRunner"
         android:targetPackage="com.mredrock.cyxbs" />

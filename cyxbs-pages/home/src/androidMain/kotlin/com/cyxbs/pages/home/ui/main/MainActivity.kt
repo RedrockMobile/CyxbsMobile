@@ -7,13 +7,14 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.core.util.Consumer
+import com.cyxbs.components.account.api.IAccountService
 import com.cyxbs.components.base.ui.BaseActivity
 import com.cyxbs.components.config.compose.theme.AppTheme
 import com.cyxbs.components.config.route.MAIN_ENTRY
 import com.cyxbs.components.config.service.impl
 import com.cyxbs.components.navigation.AppNavDisplay
-import com.cyxbs.components.navigation.AppSnackbarCompose
 import com.cyxbs.components.navigation.AppScheme
+import com.cyxbs.components.navigation.AppSnackbarCompose
 import com.cyxbs.components.utils.extensions.launchByLifecycleScope
 import com.cyxbs.components.utils.extensions.logg
 import com.cyxbs.components.utils.utils.judge.RedrockNetwork
@@ -88,8 +89,11 @@ class MainActivity : BaseActivity() {
       }
   }
 
+  /** 有新版本时，未登录用户每次创建主 Activity 都提示，已登录用户按 12 小时间隔提醒。 */
   private fun initUpdate() {
-    IAppUpdateService::class.impl().tryNoticeUpdate()
+    IAppUpdateService::class.impl().tryNoticeUpdate(
+      needFrequency = IAccountService::class.impl().isLogin(),
+    )
   }
 
   private fun initPing() {

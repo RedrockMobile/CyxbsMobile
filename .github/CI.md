@@ -267,7 +267,7 @@ Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → andr
 <details>
 <summary>Android 线上更新检查与本地复现</summary>
 
-三组都由同一个测试 APK 执行。[更新用例](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/UpdateFlow.kt) 不启动临时后端，也不登录。它独立读取官网更新信息，触发应用的更新弹窗，逐字核对版本名和完整文案。点击“立即更新”后，用例在 30 秒内核对前台浏览器打开的完整地址，再读取下载文件的前 4 个字节检查 ZIP 文件头，不安装旧版。
+三组共用一个测试 APK。[更新用例](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/UpdateFlow.kt) 无需登录或启动临时后端。正式包自行选择线上更新源，测试检查弹窗里的版本名、更新文案和固定提示。点击“立即更新”后，测试监听这次跳转的 `ACTION_VIEW`，确认默认浏览器进入前台，再用实际链接优先通过 IPv4 读取前 4 个字节，检查 ZIP 文件头，不安装旧版。
 
 CI 在最新稳定 Android 主版本中，选择同时提供 SDK 和 `google_apis_ps16k` x86_64 镜像的最高小版本，并在 Actions 摘要中显示所选 API。若该主版本没有对应镜像，检查会失败。
 
