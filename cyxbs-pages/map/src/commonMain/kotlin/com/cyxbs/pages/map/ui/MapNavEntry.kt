@@ -501,16 +501,14 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
       .background(Color(0xFFA8BCF1))
   ) {
     viewmodel.mapInfo.value?.let { mapInfo ->
-      imageResult?.let { imageResult ->
-        MapWidgetCompose(
-          source = imageResult,
-          mapInfo = mapInfo,
-          mapWidgetState = viewmodel.mapWidgetState,
-          anchorItemState = viewmodel.anchorItemState,
-          anchorItemStateList = viewmodel.anchorItemStateList,
-          onImageDecodeError = { viewmodel.onImageDecodeError() },
-        )
-      }
+      MapWidgetCompose(
+        source = imageResult,
+        mapInfo = mapInfo,
+        mapWidgetState = viewmodel.mapWidgetState,
+        anchorItemState = viewmodel.anchorItemState,
+        anchorItemStateList = viewmodel.anchorItemStateList,
+        onImageDecodeError = { viewmodel.onImageDecodeError() },
+      )
     }
 
   }
