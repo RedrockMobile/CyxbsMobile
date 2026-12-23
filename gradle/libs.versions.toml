@@ -135,7 +135,7 @@ kmp-ktorfit = "2.7.5"
 # https://github.com/generalio/MultiWeb 多平台的WebView
 multiweb = "0.2.12"
 # https://github.com/generalio/TileStream 跨平台超大图分片渲染与流式下载缓存
-tilestream = "0.1.0"
+tilestream = "0.1.1"
 
 
 ####################################################################################################
