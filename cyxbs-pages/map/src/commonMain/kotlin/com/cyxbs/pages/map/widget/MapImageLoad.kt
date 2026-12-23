@@ -20,7 +20,10 @@ import kotlinx.coroutines.launch
  * @Date : 2025/11/11 21:18
  */
 
-private val MapSubsamplingConfig = SubsamplingConfig.Default.copy(preferRgb565 = true)
+private val MapSubsamplingConfig = SubsamplingConfig.Default.copy(
+  preferRgb565 = true,
+  thumbnailMaxDimension = 2048,
+)
 
 /**
  * 地图大图加载的主要组件
