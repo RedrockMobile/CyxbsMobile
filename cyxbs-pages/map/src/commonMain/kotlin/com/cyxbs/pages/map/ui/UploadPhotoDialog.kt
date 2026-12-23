@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -21,10 +22,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cyxbs.components.config.compose.theme.LocalAppColors
+import com.cyxbs.components.utils.compose.clickableNoIndicator
 import com.cyxbs.components.view.ui.ChooseDialogCompose
+import com.cyxbs.components.view.ui.Window
 import com.cyxbs.pages.map.viewmodel.MapComposeViewModel
 import io.github.vinceglb.filekit.dialogs.FileKitMode
 import io.github.vinceglb.filekit.dialogs.FileKitType
@@ -119,42 +121,51 @@ fun UploadPhotoResult(
 fun UploadingPhotoProgressDialog() {
   val viewmodel = viewModel(MapComposeViewModel::class)
   if (viewmodel.uploadingPhotoState.value) {
-    Dialog(
-      onDismissRequest = { viewmodel.uploadingPhotoState.value = false }
+    Window(
+      dismissOnBackPress = { viewmodel.uploadingPhotoState.value = false }
     ) {
       Box(
         modifier = Modifier
-          .width(314.dp)
-          .clip(RoundedCornerShape(16.dp))
-          .background(LocalAppColors.current.topBg)
+          .fillMaxSize()
+          .background(Color.Black.copy(alpha = 0.6f))
+          .clickableNoIndicator { viewmodel.uploadingPhotoState.value = false },
+        contentAlignment = Alignment.Center,
       ) {
-        Column(
-          horizontalAlignment = Alignment.CenterHorizontally,
-          modifier = Modifier.fillMaxWidth()
+        Box(
+          modifier = Modifier
+            .width(314.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(LocalAppColors.current.topBg)
+            .clickableNoIndicator { }
         ) {
-          Text(
-            text = "正在上传图片",
-            fontSize = 18.sp,
-            color = LocalAppColors.current.tvLv4,
-            modifier = Modifier.padding(top = 28.dp)
-          )
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(top = 24.dp, bottom = 24.dp, start = 37.dp, end = 37.dp)
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth()
           ) {
-            CircularProgressIndicator(
-              color = Color(0xFF4B44E5),
-              backgroundColor = Color(0xFFE7EFFD),
-              strokeCap = StrokeCap.Round
-            )
             Text(
-              text = "请稍后",
-              fontSize = 16.sp,
+              text = "正在上传图片",
+              fontSize = 18.sp,
               color = LocalAppColors.current.tvLv4,
-              modifier = Modifier.padding(start = 24.dp, end = 24.dp),
-              textAlign = TextAlign.Center
+              modifier = Modifier.padding(top = 28.dp)
             )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.Center,
+              modifier = Modifier.padding(top = 24.dp, bottom = 24.dp, start = 37.dp, end = 37.dp)
+            ) {
+              CircularProgressIndicator(
+                color = Color(0xFF4B44E5),
+                backgroundColor = Color(0xFFE7EFFD),
+                strokeCap = StrokeCap.Round
+              )
+              Text(
+                text = "请稍后",
+                fontSize = 16.sp,
+                color = LocalAppColors.current.tvLv4,
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp),
+                textAlign = TextAlign.Center
+              )
+            }
           }
         }
       }
