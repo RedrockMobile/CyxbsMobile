@@ -63,8 +63,8 @@ import com.cyxbs.components.utils.extensions.toast
 import com.cyxbs.pages.map.api.MapNavArgument
 import com.cyxbs.pages.map.util.InitialFocusGesturePolicy
 import com.cyxbs.pages.map.util.MapInitialFocusPolicy
-import com.cyxbs.pages.map.util.blockMapPointerEvents
 import com.cyxbs.pages.map.util.clickAnimation
+import com.cyxbs.pages.map.util.initialFocusGestureGuard
 import com.cyxbs.pages.map.util.clickCompass
 import com.cyxbs.pages.map.viewmodel.SearchViewModel
 import com.cyxbs.pages.map.viewmodel.MapNavEvent
@@ -502,17 +502,18 @@ fun MapCompose(
   )
   val imageResult = viewmodel.mapImageSource.value
   var isHoldingInitialFocus by remember { mutableStateOf(false) }
-  var initialFocusJob by remember { mutableStateOf<Job?>(null) }
+  val initialFocusJobHolder = remember { arrayOfNulls<Job>(1) }
   viewmodel.maxScale =
     if (getWindowScreenSize().height / getWindowScreenSize().width > 1.5f) 6f else 2f
-  val shouldBlockPointer =
-    initialFocusPolicy.gesturePolicy == InitialFocusGesturePolicy.BlockDuringHold &&
-      isHoldingInitialFocus
   Box(
     modifier = modifier
       .fillMaxSize()
       .background(Color(0xFFA8BCF1))
-      .blockMapPointerEvents(enabled = shouldBlockPointer)
+      .initialFocusGestureGuard(
+        policy = initialFocusPolicy.gesturePolicy,
+        active = isHoldingInitialFocus,
+        onUserInteraction = { initialFocusJobHolder[0]?.cancel() },
+      )
   ) {
     viewmodel.mapInfo.value?.let { mapInfo ->
       MapWidgetCompose(
@@ -532,7 +533,7 @@ fun MapCompose(
       var eventJob: Job? = null
       viewmodel.mapUiEvent.collect { event ->
         if (initialFocusPolicy.gesturePolicy == InitialFocusGesturePolicy.CancelOnUserInteraction) {
-          initialFocusJob?.cancel()
+          initialFocusJobHolder[0]?.cancel()
         }
         when (event) {
           is MapUiEvent.SearchToPlace -> showPlaceDetail(event.placeId, false)
@@ -564,7 +565,10 @@ fun MapCompose(
         }
       }
     }
-    initialFocusJob = launch {
+    if (argument.placeSearch == null && viewmodel.hasInitializedFocus) {
+      return@LaunchedEffect
+    }
+    initialFocusJobHolder[0] = launch {
       // 等画布容器与真实底图源均就绪后再开始 1x 停留，避免首次下载期间提前触发或把低清占位图直接拉大
       snapshotFlow { viewmodel.mapContainer.value to viewmodel.mapImageSource.value }
         .filter { (containerSize, source) -> containerSize != IntSize.Zero && source != null }

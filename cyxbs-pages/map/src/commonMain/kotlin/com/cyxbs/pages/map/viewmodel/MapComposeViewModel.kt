@@ -157,7 +157,8 @@ class MapComposeViewModel : BaseViewModel() {
   val anchorItemStateList = mutableStateListOf<AnchorItemState>()
   val mapInfo = mutableStateOf<MapInfo?>(MapDataRepository.mapInfoFlow.value)
   val buttonInfoItemList = mutableStateListOf<ButtonInfoItem>()
-  private var hasInitializedFocus = false
+  var hasInitializedFocus: Boolean = false
+    private set
 
   // 下载地图进度dialog相关信息
   val progressDialogState = mutableStateOf(false)

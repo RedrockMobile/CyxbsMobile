@@ -174,26 +174,36 @@ private fun SettingPage(argument: SettingNavArgument) {
         item(key = "debug_clear_map_data") {
           SettingArrowRow(text = "清除地图数据 (Debug)") {
             coroutineScope.launch {
-              val service = IMapDebugService::class.implOrNull()
-              if (service == null) {
-                toast("地图调试服务未就绪")
-                return@launch
+              try {
+                val service = IMapDebugService::class.implOrNull()
+                if (service == null) {
+                  toast("地图调试服务未就绪")
+                  return@launch
+                }
+                val cleared = service.clearMapData()
+                toast(if (cleared) "已清除地图数据" else "地图数据不存在")
+              } catch (throwable: Throwable) {
+                if (throwable is CancellationException) throw throwable
+                toast("清除地图数据失败，请重试")
               }
-              val cleared = service.clearMapData()
-              toast(if (cleared) "已清除地图数据" else "地图数据不存在")
             }
           }
         }
         item(key = "debug_map_info") {
           SettingArrowRow(text = "地图信息 (Debug)") {
             coroutineScope.launch {
-              val service = IMapDebugService::class.implOrNull()
-              if (service == null) {
-                toast("地图调试服务未就绪")
-                return@launch
+              try {
+                val service = IMapDebugService::class.implOrNull()
+                if (service == null) {
+                  toast("地图调试服务未就绪")
+                  return@launch
+                }
+                mapDebugInfo = service.getMapDebugInfo()
+                showMapDebugInfoDialog.value = true
+              } catch (throwable: Throwable) {
+                if (throwable is CancellationException) throw throwable
+                toast("读取地图信息失败，请重试")
               }
-              mapDebugInfo = service.getMapDebugInfo()
-              showMapDebugInfoDialog.value = true
             }
           }
         }

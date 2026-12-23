@@ -63,11 +63,17 @@ internal class BottomSheetNestedScrollConnection(
     val isBetweenAnchors = current > min && current < max
     val shouldExpandFromMin = current <= min && available.y < 0F
     if (!isBetweenAnchors && !shouldExpandFromMin) {
+      val wasDragging = bottomSheetState.motionState is BottomSheetMotionState.Dragging
       when {
         current >= max -> bottomSheetState.completeDrag(BottomSheetAnchor.Expanded)
-        current <= min -> bottomSheetState.completeDrag(
-          if (bottomSheetState.hideable) BottomSheetAnchor.Hidden else BottomSheetAnchor.Collapsed
-        )
+        current <= min -> {
+          bottomSheetState.completeDrag(
+            if (bottomSheetState.hideable) BottomSheetAnchor.Hidden else BottomSheetAnchor.Collapsed
+          )
+          if (wasDragging && bottomSheetState.requestDismissOnDrag) {
+            bottomSheetState.onDismissRequest.invoke(bottomSheetState)
+          }
+        }
       }
       return Velocity.Zero
     }

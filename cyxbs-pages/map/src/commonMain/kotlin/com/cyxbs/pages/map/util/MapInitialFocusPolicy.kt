@@ -46,16 +46,26 @@ data class MapInitialFocusPolicy(
 internal expect fun defaultInitialFocusHoldMillis(): Long
 
 /**
- * 仅在地图画布外层消费指针事件（不影响顶部搜索栏、返回按钮及弹窗），
- * 在 [enabled] 为 `true` 时于 `Initial` 阶段截断事件，避免下发给底层手势检测器。
+ * 根据 [policy] 在地图画布外层统一执行首次聚焦停留期的手势防护（不影响顶部搜索栏、返回按钮及弹窗）：
+ * - [InitialFocusGesturePolicy.BlockDuringHold]：在 `Initial` 阶段消费指针事件，阻止下发给底层画布；
+ * - [InitialFocusGesturePolicy.CancelOnUserInteraction]：在 `Initial` 阶段只读监听首次触摸/滚动事件（不消费）并触发 [onUserInteraction]；
+ * - [InitialFocusGesturePolicy.None]：不做额外处理。
  */
-internal fun Modifier.blockMapPointerEvents(enabled: Boolean): Modifier {
-  if (!enabled) return this
-  return pointerInput(Unit) {
+internal fun Modifier.initialFocusGestureGuard(
+  policy: InitialFocusGesturePolicy,
+  active: Boolean,
+  onUserInteraction: () -> Unit,
+): Modifier {
+  if (!active || policy == InitialFocusGesturePolicy.None) return this
+  return pointerInput(policy) {
     awaitPointerEventScope {
       while (true) {
         val event = awaitPointerEvent(PointerEventPass.Initial)
-        event.changes.forEach { it.consume() }
+        when (policy) {
+          InitialFocusGesturePolicy.BlockDuringHold -> event.changes.forEach { it.consume() }
+          InitialFocusGesturePolicy.CancelOnUserInteraction -> onUserInteraction()
+          InitialFocusGesturePolicy.None -> Unit
+        }
       }
     }
   }
