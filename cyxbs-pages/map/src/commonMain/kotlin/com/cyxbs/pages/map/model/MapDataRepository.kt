@@ -46,6 +46,13 @@ object MapDataRepository {
     _mapInfoFlow.value = null
   }
 
+  internal suspend fun clearMapInfo(): Boolean {
+    val existed = jsonSettings.getOrNull<MapInfo>(SETTING_KEY_MAP_INFO) != null
+    jsonSettings.remove(SETTING_KEY_MAP_INFO)
+    clearMemoryCache()
+    return existed
+  }
+
   suspend fun saveMapInfo(mapInfo: MapInfo): Boolean {
     val saved = jsonSettings.put(SETTING_KEY_MAP_INFO, mapInfo)
     if (saved) {

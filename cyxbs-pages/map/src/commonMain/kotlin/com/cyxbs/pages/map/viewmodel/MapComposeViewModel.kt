@@ -7,16 +7,16 @@ import androidx.compose.ui.unit.IntSize
 import com.cyxbs.components.account.api.IAccountService
 import com.cyxbs.components.base.ui.BaseViewModel
 import com.cyxbs.components.config.service.impl
-import com.cyxbs.components.view.subsampling.SubsamplingImageSource
+import io.github.tilestream.loader.TileImageLoadRequest
+import io.github.tilestream.loader.TileImageLoadResult
+import io.github.tilestream.loader.normalizeTileImageUrl
+import io.github.tilestream.subsampling.SubsamplingImageSource
 import com.cyxbs.pages.map.model.MapDataRepository
-import com.cyxbs.pages.map.model.MapImageLoadRequest
-import com.cyxbs.pages.map.model.MapImageLoadResult
-import com.cyxbs.pages.map.model.MapImageLoader
 import com.cyxbs.pages.map.model.MapRepository
+import com.cyxbs.pages.map.model.createMapTileImageLoader
 import com.cyxbs.pages.map.model.bean.ButtonInfoItem
 import com.cyxbs.pages.map.model.bean.MapInfo
 import com.cyxbs.pages.map.model.bean.PlaceItem
-import com.cyxbs.pages.map.model.normalizeMapImageUrl
 import com.cyxbs.pages.map.util.calculateClickBuildingInMap
 import com.cyxbs.pages.map.util.calculateClickTagInMap
 import com.cyxbs.pages.map.util.calculateOriginPosition
@@ -157,7 +157,8 @@ class MapComposeViewModel : BaseViewModel() {
   val anchorItemStateList = mutableStateListOf<AnchorItemState>()
   val mapInfo = mutableStateOf<MapInfo?>(MapDataRepository.mapInfoFlow.value)
   val buttonInfoItemList = mutableStateListOf<ButtonInfoItem>()
-  private var hasInitializedFocus = false
+  var hasInitializedFocus: Boolean = false
+    private set
 
   // 下载地图进度dialog相关信息
   val progressDialogState = mutableStateOf(false)
@@ -173,7 +174,7 @@ class MapComposeViewModel : BaseViewModel() {
   val mapImageSource = mutableStateOf<SubsamplingImageSource?>(null)
   private val _mapImageState = MutableStateFlow<MapImageUiState>(MapImageUiState.Idle)
   val mapImageState: StateFlow<MapImageUiState> = _mapImageState.asStateFlow()
-  private val mapImageLoader = MapImageLoader()
+  private val mapImageLoader = createMapTileImageLoader()
   private var loadedImageKey: MapImageKey? = null
   private var userCancelledKey: MapImageKey? = null
   private var imageLoadGeneration = 0L
@@ -275,7 +276,7 @@ class MapComposeViewModel : BaseViewModel() {
   }
 
   private fun syncMapImage(info: MapInfo) {
-    val targetKey = MapImageKey(normalizeMapImageUrl(info.mapUrl), info.pictureVersion)
+    val targetKey = MapImageKey(normalizeTileImageUrl(info.mapUrl), info.pictureVersion)
     if (targetKey == userCancelledKey) return
     if (targetKey == loadedImageKey && (imageLoadJob?.isActive == true || mapImageSource.value != null)) {
       return
@@ -319,7 +320,7 @@ class MapComposeViewModel : BaseViewModel() {
     forceDownload: Boolean,
     invalidateBeforeLoad: Boolean = false,
   ) {
-    val targetKey = MapImageKey(normalizeMapImageUrl(info.mapUrl), info.pictureVersion)
+    val targetKey = MapImageKey(normalizeTileImageUrl(info.mapUrl), info.pictureVersion)
     val generation = ++imageLoadGeneration
     loadedImageKey = targetKey
     imageLoadJob?.cancel()
@@ -333,7 +334,7 @@ class MapComposeViewModel : BaseViewModel() {
           }
         }
         when (val result = mapImageLoader.load(
-          request = MapImageLoadRequest(
+          request = TileImageLoadRequest(
             url = info.mapUrl,
             version = info.pictureVersion,
             forceDownload = forceDownload,
@@ -358,7 +359,7 @@ class MapComposeViewModel : BaseViewModel() {
             }
           },
         )) {
-          is MapImageLoadResult.Success -> {
+          is TileImageLoadResult.Success -> {
             if (generation != imageLoadGeneration) return@launchByViewModelScope
             userCancelledKey = null
             mapImageSource.value = result.source
@@ -371,7 +372,7 @@ class MapComposeViewModel : BaseViewModel() {
               updateMapDialogState.value = true
             }
           }
-          is MapImageLoadResult.Failure -> {
+          is TileImageLoadResult.Failure -> {
             if (generation != imageLoadGeneration) return@launchByViewModelScope
             progressDialogState.value = false
             val fallback = result.fallbackSource ?: mapImageSource.value

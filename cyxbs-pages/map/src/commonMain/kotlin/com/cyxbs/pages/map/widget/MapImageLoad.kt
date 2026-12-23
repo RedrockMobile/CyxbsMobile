@@ -7,12 +7,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntSize
-import com.cyxbs.components.view.subsampling.SubsamplingConfig
-import com.cyxbs.components.view.subsampling.SubsamplingImageSource
-import com.cyxbs.components.view.subsampling.gesture.SubsamplingTransformCanvas
-import com.cyxbs.components.view.subsampling.gesture.detectSubsamplingGestures
-import com.cyxbs.components.view.subsampling.gesture.detectSubsamplingScrollGestures
+import cyxbsmobile.cyxbs_pages.map.generated.resources.Res
+import cyxbsmobile.cyxbs_pages.map.generated.resources.map_ic_placeholder
+import io.github.tilestream.subsampling.SubsamplingConfig
+import io.github.tilestream.subsampling.SubsamplingImageSource
+import io.github.tilestream.subsampling.gesture.SubsamplingTransformCanvas
+import io.github.tilestream.subsampling.gesture.detectSubsamplingGestures
+import io.github.tilestream.subsampling.gesture.detectSubsamplingScrollGestures
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.imageResource
 
 /**
  * @Desc : 加载Map组件
@@ -20,7 +23,10 @@ import kotlinx.coroutines.launch
  * @Date : 2025/11/11 21:18
  */
 
-private val MapSubsamplingConfig = SubsamplingConfig.Default.copy(preferRgb565 = true)
+private val MapSubsamplingConfig = SubsamplingConfig.Default.copy(
+  preferRgb565 = true,
+  thumbnailMaxDimension = 2048,
+)
 
 /**
  * 地图大图加载的主要组件
@@ -46,10 +52,12 @@ fun MapImageLoad(
   anchorContent: @Composable () -> Unit
 ) {
   val flingScope = rememberCoroutineScope()
+  val placeholder = imageResource(Res.drawable.map_ic_placeholder)
   SubsamplingTransformCanvas(
     source = source,
     transform = mapWidgetState.transform,
     config = MapSubsamplingConfig,
+    placeholder = placeholder,
     onContentSizeChanged = onMapContainerChange,
     onError = onError,
     modifier = Modifier

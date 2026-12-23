@@ -2,13 +2,9 @@ package com.cyxbs.pages.schoolcar.ui
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.cyxbs.components.view.subsampling.SubsamplingImageSource
 import com.cyxbs.pages.schoolcar.mapcompose.MapImageContainer
-import com.cyxbs.pages.schoolcar.utils.cachedImageSource
 import com.cyxbs.pages.schoolcar.viewmodel.SchoolCarViewModel
 
 /**  
@@ -21,15 +17,9 @@ import com.cyxbs.pages.schoolcar.viewmodel.SchoolCarViewModel
 @Composable
 fun SchoolCarMapCompose() {
 	val viewModel = viewModel(SchoolCarViewModel::class)
-	val imageResult by produceState<SubsamplingImageSource?>(
-		null,
-		viewModel.downProgressDialogState.value
-	) {
-		value = cachedImageSource()
-	}
 	MapImageContainer(
 		modifier = Modifier.fillMaxSize(),
-		source = imageResult,
+		source = viewModel.mapImageSource.value,
 		mapState = viewModel.mapState,
 		cameraEventFlow = viewModel.cameraEventFlow,
 		onMapEvent = viewModel::handleMapEvent

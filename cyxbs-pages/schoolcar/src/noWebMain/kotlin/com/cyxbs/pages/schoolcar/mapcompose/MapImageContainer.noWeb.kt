@@ -8,10 +8,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.toSize
-import com.cyxbs.components.view.subsampling.SubsamplingImageSource
-import com.cyxbs.components.view.subsampling.gesture.SubsamplingTransformCanvas
-import com.cyxbs.components.view.subsampling.gesture.detectSubsamplingGestures
-import com.cyxbs.components.view.subsampling.gesture.detectSubsamplingScrollGestures
+import io.github.tilestream.subsampling.SubsamplingImageSource
+import io.github.tilestream.subsampling.gesture.SubsamplingTransformCanvas
+import io.github.tilestream.subsampling.gesture.detectSubsamplingGestures
+import io.github.tilestream.subsampling.gesture.detectSubsamplingScrollGestures
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 

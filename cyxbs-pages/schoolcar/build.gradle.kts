@@ -17,6 +17,7 @@ kotlin {
 			implementation(projects.cyxbsComponents.utils)
 			implementation(projects.cyxbsComponents.config)
 			implementation(libs.okio)
+			implementation(libs.tilestream)
 			implementation(libs.filekit.core)
 		}
 		androidMain.dependencies {

@@ -28,6 +28,7 @@ import androidx.compose.material.SwitchDefaults
 import androidx.compose.material.Text
 import androidx.compose.material.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cyxbs.components.account.api.IAccountEditService
 import com.cyxbs.components.config.compose.theme.LocalAppColors
+import com.cyxbs.components.config.isDebug
 import com.cyxbs.components.config.login.rememberLoginDialogState
 import com.cyxbs.components.config.res.ConfigRes
 import com.cyxbs.components.config.service.impl
@@ -60,6 +62,8 @@ import com.cyxbs.components.utils.utils.judge.RedrockNetwork
 import com.cyxbs.components.view.ui.ChooseDialogCompose
 import com.cyxbs.pages.home.api.HomeNavArgument
 import com.cyxbs.pages.login.api.LoginNavArgument
+import com.cyxbs.pages.map.api.IMapDebugService
+import com.cyxbs.pages.map.api.MapDebugInfo
 import cyxbsmobile.cyxbs_pages.mine.generated.resources.Res
 import cyxbsmobile.cyxbs_pages.mine.generated.resources.mine_ic_arrow_right
 import kotlinx.coroutines.CancellationException
@@ -97,6 +101,8 @@ private fun SettingPage(argument: SettingNavArgument) {
   val showMaxWeekDialog = remember { mutableStateOf(false) }
   val showLogoutDialog = remember { mutableStateOf(false) }
   val showLogoutWarningDialog = remember { mutableStateOf(false) }
+  val showMapDebugInfoDialog = remember { mutableStateOf(false) }
+  var mapDebugInfo by remember { mutableStateOf<MapDebugInfo?>(null) }
   var maxWeekText by remember { mutableStateOf((platform?.courseMaxWeek ?: 22).toString()) }
   // 条目定义和平台能力在页面生命周期内不变；回调操作的是已 remember 的页面状态。
   val settingItems = remember(platform) {
@@ -159,6 +165,44 @@ private fun SettingPage(argument: SettingNavArgument) {
                 }
               } else {
                 onClick()
+              }
+            }
+          }
+        }
+      }
+      if (isDebug()) {
+        item(key = "debug_clear_map_data") {
+          SettingArrowRow(text = "清除地图数据 (Debug)") {
+            coroutineScope.launch {
+              try {
+                val service = IMapDebugService::class.implOrNull()
+                if (service == null) {
+                  toast("地图调试服务未就绪")
+                  return@launch
+                }
+                val cleared = service.clearMapData()
+                toast(if (cleared) "已清除地图数据" else "地图数据不存在")
+              } catch (throwable: Throwable) {
+                if (throwable is CancellationException) throw throwable
+                toast("清除地图数据失败，请重试")
+              }
+            }
+          }
+        }
+        item(key = "debug_map_info") {
+          SettingArrowRow(text = "地图信息 (Debug)") {
+            coroutineScope.launch {
+              try {
+                val service = IMapDebugService::class.implOrNull()
+                if (service == null) {
+                  toast("地图调试服务未就绪")
+                  return@launch
+                }
+                mapDebugInfo = service.getMapDebugInfo()
+                showMapDebugInfoDialog.value = true
+              } catch (throwable: Throwable) {
+                if (throwable is CancellationException) throw throwable
+                toast("读取地图信息失败，请重试")
               }
             }
           }
@@ -231,6 +275,72 @@ private fun SettingPage(argument: SettingNavArgument) {
       performLogout(platform)
     },
   )
+  if (isDebug()) {
+    MapDebugInfoDialog(
+      showState = showMapDebugInfoDialog,
+      info = mapDebugInfo,
+    )
+  }
+}
+
+@Composable
+private fun MapDebugInfoDialog(
+  showState: MutableState<Boolean>,
+  info: MapDebugInfo?,
+) {
+  ChooseDialogCompose(
+    showState = showState,
+    positiveBtnText = "关闭",
+    onClickPositiveBtn = { showState.value = false },
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 20.dp, vertical = 20.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(
+        text = "地图调试信息",
+        color = LocalAppColors.current.tvLv1,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+      )
+      Text(
+        text = "接口版本号：${info?.pictureVersion ?: "无"}",
+        color = LocalAppColors.current.tvLv2,
+        fontSize = 13.sp,
+      )
+      Text(
+        text = "接口地址：${info?.mapUrl ?: "无"}",
+        color = LocalAppColors.current.tvLv2,
+        fontSize = 13.sp,
+      )
+      Text(
+        text = "本地图片缓存：${if (info?.hasLocalCache == true) "已缓存" else "无"}",
+        color = LocalAppColors.current.tvLv2,
+        fontSize = 13.sp,
+      )
+      if (info?.hasLocalCache == true) {
+        Text(
+          text = "缓存版本号：${info.cachedVersion}",
+          color = LocalAppColors.current.tvLv2,
+          fontSize = 13.sp,
+        )
+        Text(
+          text = "缓存地址：${info.cachedUrl}",
+          color = LocalAppColors.current.tvLv2,
+          fontSize = 13.sp,
+        )
+        info.cachedFilePath?.let { path ->
+          Text(
+            text = "缓存路径：$path",
+            color = LocalAppColors.current.tvLv4,
+            fontSize = 12.sp,
+          )
+        }
+      }
+    }
+  }
 }
 
 /** 绘制设置页标题栏。 */

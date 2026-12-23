@@ -24,6 +24,7 @@ kotlin {
       implementation(projects.cyxbsPages.notification.api)
       implementation(projects.cyxbsPages.home.api)
       implementation(projects.cyxbsPages.widget.api)
+      implementation(projects.cyxbsPages.map.api)
     }
     androidMain.dependencies {
       implementation(projects.libCommon) // TODO common 模块不再使用，新模块请依赖 base 和 utils 模块
