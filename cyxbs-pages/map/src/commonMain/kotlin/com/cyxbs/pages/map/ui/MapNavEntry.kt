@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,9 @@ import com.cyxbs.components.utils.compose.dark
 import com.cyxbs.components.utils.compose.getWindowScreenSize
 import com.cyxbs.components.utils.extensions.toast
 import com.cyxbs.pages.map.api.MapNavArgument
+import com.cyxbs.pages.map.util.InitialFocusGesturePolicy
+import com.cyxbs.pages.map.util.MapInitialFocusPolicy
+import com.cyxbs.pages.map.util.blockMapPointerEvents
 import com.cyxbs.pages.map.util.clickAnimation
 import com.cyxbs.pages.map.util.clickCompass
 import com.cyxbs.pages.map.viewmodel.SearchViewModel
@@ -484,7 +488,11 @@ fun SymbolListCompose(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
+fun MapCompose(
+  argument: MapNavArgument,
+  modifier: Modifier = Modifier,
+  initialFocusPolicy: MapInitialFocusPolicy = MapInitialFocusPolicy.Default,
+) {
   val viewmodel = viewModel(MapComposeViewModel::class)
   val mapUiController = rememberMapUiController(
     mapWidgetState = viewmodel.mapWidgetState,
@@ -493,12 +501,18 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
     mapContainer = viewmodel.mapContainer
   )
   val imageResult = viewmodel.mapImageSource.value
+  var isHoldingInitialFocus by remember { mutableStateOf(false) }
+  var initialFocusJob by remember { mutableStateOf<Job?>(null) }
   viewmodel.maxScale =
     if (getWindowScreenSize().height / getWindowScreenSize().width > 1.5f) 6f else 2f
+  val shouldBlockPointer =
+    initialFocusPolicy.gesturePolicy == InitialFocusGesturePolicy.BlockDuringHold &&
+      isHoldingInitialFocus
   Box(
     modifier = modifier
       .fillMaxSize()
       .background(Color(0xFFA8BCF1))
+      .blockMapPointerEvents(enabled = shouldBlockPointer)
   ) {
     viewmodel.mapInfo.value?.let { mapInfo ->
       MapWidgetCompose(
@@ -517,6 +531,9 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
     launch {
       var eventJob: Job? = null
       viewmodel.mapUiEvent.collect { event ->
+        if (initialFocusPolicy.gesturePolicy == InitialFocusGesturePolicy.CancelOnUserInteraction) {
+          initialFocusJob?.cancel()
+        }
         when (event) {
           is MapUiEvent.SearchToPlace -> showPlaceDetail(event.placeId, false)
           is MapUiEvent.FocusOnPlace -> showPlaceDetail(event.placeId, false)
@@ -547,12 +564,21 @@ fun MapCompose(argument: MapNavArgument, modifier: Modifier = Modifier) {
         }
       }
     }
-    launch {
-      snapshotFlow { viewmodel.mapContainer.value }
-        .filter { it != IntSize.Zero }
+    initialFocusJob = launch {
+      // 等画布容器与真实底图源均就绪后再开始 1x 停留，避免首次下载期间提前触发或把低清占位图直接拉大
+      snapshotFlow { viewmodel.mapContainer.value to viewmodel.mapImageSource.value }
+        .filter { (containerSize, source) -> containerSize != IntSize.Zero && source != null }
         .take(1)
         .collect {
-          delay(16)
+          val holdMs = initialFocusPolicy.holdDurationMillis
+          if (holdMs > 0L) {
+            isHoldingInitialFocus = true
+            try {
+              delay(holdMs)
+            } finally {
+              isHoldingInitialFocus = false
+            }
+          }
           viewmodel.mapInfo.value?.let {
             argument.placeSearch?.let { placeSearch ->
               viewmodel.placeSearch(placeSearch)
