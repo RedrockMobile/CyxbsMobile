@@ -77,10 +77,10 @@ flowchart TD
     PR --> START["Notify CI Start"]
     PR -->|符合条件的 develop PR| REQUEST["iOS / Post TestFlight Request"]
     PR --> ANDROID["Android / Build Release APK (pro)"]
-    PR --> IOS["iOS / Build Release Simulator App"]
+    PR --> IOS["iOS / Build and Test Release Simulator App"]
     APK --> UPLOAD["上传下载包，保留 15 天"]
     ANDROID --> AT["3 组并行测试"]
-    IOS --> IT["2 组并行测试"]
+    IOS --> IT["停止 Gradle 后，在同一台 Mac 上并行运行两个模拟器"]
     UPLOAD --> RESULT["Check PR Results<br/>汇总下载包和双端测试"]
     RESULT -->|通过且合入 develop| ASK{"iOS / Check TestFlight Request<br/>合入前已勾选内测或外测？"}
     ASK -->|否| END["不启动 Cloud"]
@@ -244,7 +244,7 @@ flowchart LR
 | 平台 | 运行环境 | 构建产物如何复用 |
 | --- | --- | --- |
 | Android | Ubuntu，Medium Phone（1080×2400，420 dpi），Google APIs 16 KB x86_64 镜像 | 每组下载同一份 ARM64 包，[UI Automator](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/AppFlowTest.kt) 使用配套测试 APK |
-| iOS | GitHub macOS，正式工程的 `CyxbsMockTests` Scheme | [XCUITest](../cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOSUITests/) 通过 `ios-ui` 附件复用应用、测试程序和 `xctestrun`，保留 1 天。启动模拟器的同时下载并解包 |
+| iOS | GitHub macOS，正式工程的 `CyxbsMockTests` Scheme | 日常 PR 在构建机上直接复用应用、[测试程序](../cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOSUITests/) 和 `xctestrun`。发版 PR 的两台测试机通过 `ios-ui` 附件复用产物，保留 1 天 |
 
 CI 将每组临时模拟器的系统语言设为简体中文，地区设为中国。Android 的 16 KB 兼容提示同时支持中英文。收起课表时，Android 使用系统返回并等待底栏停稳，iOS 从标题栏下拉并确认首页清单标题重新出现。
 
@@ -274,7 +274,9 @@ Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → andr
 
 模拟器启动失败或 adb 断开时，可能只有部分文件。此时先查看 Actions 中模拟器步骤的日志。
 
-`iOS / Build Release Simulator App` 用 `build-for-testing` 编译一次 Release 应用和 UI 测试包。构建成功后，两组 iOS 测试并行启动，各自在独立模拟器上用 `test-without-building` 执行本组用例。本地和 GitHub CI 的模拟器都只编译 ARM64。真机归档使用 Xcode Cloud 的环境和依赖，不读取 GitHub 缓存。
+iOS 用 `build-for-testing` 编译一次 Release 应用和 UI 测试包。构建成功后，两组 iOS 测试并行启动，各自在独立模拟器上用 `test-without-building` 执行本组用例。本地和 GitHub CI 的模拟器都只编译 ARM64。真机归档使用 Xcode Cloud 的环境和依赖，不读取 GitHub 缓存。
+
+日常 CI 在同一台 Mac 上先执行 `./gradlew --stop`，再启动两台模拟器。每组独立运行 Mock 服务并保存日志、结果和失败截图。任一组失败时另一组继续，重跑该任务会重新构建并执行两组。Actions 摘要列出编译守护进程退出前后的内存占用、测试耗时和每 10 秒采样的系统内存及交换空间峰值。
 
 日常和发版 PR 的 Actions 摘要列出 Gradle 总耗时、Kotlin/Native 链接耗时、模拟器 Kotlin 编译任务和 Xcode 编译缓存的命中情况。到 **Artifacts** 下载构建日志 `ios-simulator-build` 和分组日志 `ios-simulator-courses`、`ios-simulator-schedules`，保留 7 天。构建失败时只上传已生成的部分。
 
