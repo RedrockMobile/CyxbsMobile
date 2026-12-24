@@ -3,7 +3,7 @@ const checkboxes = {
   internal: '- [ ] 发起 TestFlight 内测',
   external: '- [ ] 发起 TestFlight 外测',
 };
-// 同一外测组的各个构建共用公开邀请链接，单独一行方便复制。
+// 同一外测组的各个构建共用公开邀请链接，评论直接展示完整地址，方便复制。
 const publicLink = 'https://testflight.apple.com/join/2H9yMzxe';
 
 /** 只查当前 PR 中机器人创建的专用评论，普通成员复制的内容不能作为授权。 */
@@ -23,7 +23,7 @@ async function postRequest(client) {
     checkboxes.internal, '  分发给 App Store Connect 内部测试组。', '',
     checkboxes.external, '  **临近发版时，必须等 `release` 发版 PR 合入并成功提交 App Store 审核后，才能勾选外测。**',
     '  提前申请外测可能导致正式版无法并行送审，延误发版。', '',
-    'TestFlight 外测邀请链接，可自行加入外测组。', '', publicLink].join('\n');
+    `TestFlight 外测邀请链接：${publicLink}`].join('\n');
   if (!comment) {
     await github.rest.issues.createComment({
       ...context.repo, issue_number: context.payload.pull_request.number, body,

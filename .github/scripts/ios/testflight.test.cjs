@@ -687,7 +687,7 @@ test('日常 PR 可单选或双选内外测，只接受合入前有写权限的�
   assert.deepEqual(await approvedTargets(client), []);
   await postRequest(client);
   const original = comments[0].body;
-  assert.match(original, /发起 TestFlight 外测[\s\S]+外测邀请链接，可自行加入外测组。\n\nhttps:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9]+$/);
+  assert.match(original, /发起 TestFlight 外测[\s\S]+TestFlight 外测邀请链接：https:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9]+$/);
   assert.match(original, /成功提交 App Store 审核后，才能勾选外测/);
   assert.match(comments[0].body, /无法并行送审，延误发版/);
   assert.deepEqual(await approvedTargets(client), []);
