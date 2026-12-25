@@ -52,10 +52,13 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: python3 .github/scripts/release/version.py ios --release-tag "$RELEASE_TAG"
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
+      - name: 使用 macOS 镜像预装的 JDK 21
+        # 固定使用 ARM64 镜像自带的 JDK，避免构建前依赖 Adoptium 的版本查询接口。
+        run: |
+          jdk="${JAVA_HOME_21_arm64:?macOS 镜像缺少预装的 JDK 21}"
+          "$jdk/bin/java" -version
+          echo "JAVA_HOME=$jdk" >> "$GITHUB_ENV"
+          echo "$jdk/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/setup-gradle
         with:
           warm: ${{ inputs.cache_only }}

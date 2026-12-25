@@ -1,7 +1,9 @@
 package com.cyxbs.ci.mock
 
 import android.content.Intent
+import android.graphics.Rect
 import android.net.Uri
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.intent.IntentCallback
 import androidx.test.runner.intent.IntentMonitorRegistry
@@ -93,20 +95,32 @@ internal class UpdateFlow(private val phone: Phone) {
     check(browser.isNotEmpty() && browser != "android" && browser != context.packageName) {
       "未找到默认浏览器：$resolved"
     }
-    val skipped = mutableSetOf<String>()
+    val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    val dismissIds = listOf("signin_fre_dismiss_button", "terms_accept", "negative_button")
+    var previousButton: Pair<String, Rect>? = null
     val resumed = Regex("""(?:topResumedActivity=|mResumedActivity:\s*|ResumedActivity:\s*)ActivityRecord\{\S+ u\d+ (\S+)""")
     var component = ""
     check(device.wait(Condition<UiDevice, Boolean> {
       val dump = device.executeShellCommand("dumpsys activity activities")
       component = resumed.find(dump)?.groupValues?.get(1).orEmpty()
+      val previous = previousButton
+      previousButton = null
       if (!component.startsWith("$browser/")) return@Condition false
       if (browser == "com.android.chrome" && component.contains("firstrun", ignoreCase = true)) {
-        for (id in listOf("signin_fre_dismiss_button", "terms_accept", "negative_button")) {
-          if (id in skipped) continue
-          val button = device.findObject(By.res(browser, id)) ?: continue
-          button.click()
-          skipped.add(id)
-          break
+        // 引导页动画可能吞掉首次点击。连续两次看到同一按钮停稳才点击，仍未退出时重新确认。
+        val root = automation.rootInActiveWindow ?: return@Condition false
+        val button = dismissIds.firstNotNullOfOrNull { id ->
+          root.findAccessibilityNodeInfosByViewId("$browser:id/$id")
+            .firstOrNull { it.isVisibleToUser && it.isEnabled && it.isClickable }
+        } ?: return@Condition false
+        val bounds = Rect().also(button::getBoundsInScreen)
+        if (bounds.isEmpty) return@Condition false
+        val current = button.viewIdResourceName to bounds
+        if (current == previous) {
+          // 只操作当前 Chrome 节点，页面切换时不向下一页的同一坐标发送触摸。
+          button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } else {
+          previousButton = current
         }
         return@Condition false
       }
