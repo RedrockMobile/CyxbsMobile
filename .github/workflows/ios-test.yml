@@ -11,7 +11,7 @@ on:
         value: ${{ jobs.build.outputs.cache_generation }}
     inputs:
       single_runner:
-        description: 构建完成后在同一台 Mac 上并行运行两个模拟器
+        description: 在构建机上用一台模拟器串行运行全部场景
         type: boolean
         default: false
       cache_only:
@@ -153,25 +153,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true
-      - name: 释放编译内存并并行测试登录和课表、事务和清单
+      - name: 释放编译内存并在同一台模拟器串行测试登录、课表、清单和事务
         if: inputs.single_runner && !inputs.cache_only
-        id: parallel
+        id: serial
         timeout-minutes: 30
-        run: python3 -u .github/scripts/ios/parallel_simulators.py
-      # 两组各自上传日志和诊断文件，单组失败仍然保留另一组的结果。
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.parallel.outcome != 'skipped' && inputs.single_runner }}
+        run: python3 -u .github/scripts/ios/serial_simulator.py
+      - name: 保存完整测试日志和失败现场
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.serial.outcome != 'skipped' && inputs.single_runner }}
         with:
-          name: ios-simulator-courses
-          path: ${{ runner.temp }}/ios-courses/
-          if-no-files-found: ignore
-          retention-days: 7
-          overwrite: true
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.parallel.outcome != 'skipped' && inputs.single_runner }}
-        with:
-          name: ios-simulator-schedules
-          path: ${{ runner.temp }}/ios-schedules/
+          name: ios-simulator-all
+          path: ${{ runner.temp }}/ios-all/
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true

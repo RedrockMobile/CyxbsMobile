@@ -4,7 +4,7 @@ import random
 from collections import defaultdict
 
 
-# 每组都从首次登录开始。同步跨进程保留本地数据，必须是日程组最后一个场景。
+# 每次运行只在开头做首次登录。同步跨进程保留本地数据，必须放在最后。
 SUITES = {
     "courses": ["relogin", "courses"],
     "schedules": ["todo", "affair", "sync"],
@@ -13,7 +13,7 @@ SUITES["all"] = SUITES["courses"] + SUITES["schedules"]
 
 
 def make_plan(responses, seed, suite):
-    """CI 每组独立运行，本地默认串行跑全套。随机种子只决定长按选区。"""
+    """日常 iOS CI 和本地默认串行跑全套，发版 CI 按组运行。随机种子只决定长按选区。"""
     rng = random.Random(seed)
     body = responses["POST /magipoke-jwzx/kebiao"]["body"]
     weeks = defaultdict(list)

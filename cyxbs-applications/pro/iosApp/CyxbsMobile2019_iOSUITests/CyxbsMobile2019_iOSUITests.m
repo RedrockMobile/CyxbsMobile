@@ -83,7 +83,7 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
 #endif
 }
 
-/// 账号组验证退出重登，日程组使用自己的全新模拟器登录一次即可。
+/// 完整测试从这里退出并重新登录，后续课表和日程场景共用重登后的会话。
 - (void)relogin {
     [self tapWhenReady:[self element:@"home_nav_mine" type:XCUIElementTypeAny]];
     // 共用「我的」页标识，避免用固定坐标点到转场前的页面。
