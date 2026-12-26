@@ -1,21 +1,28 @@
 name: iOS App Store Review
 
 on:
-  schedule:
-    # 避开整点高峰，每小时第 17 分钟检查一次。
-    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 发版 PR 编号，留空补查全部待审构建
+        required: false
+        type: string
+  issue_comment:
+    types: [edited]
 
 permissions:
   contents: read
   pull-requests: read
 
-concurrency:
-  group: ios-app-store-review
-  queue: max
-
 jobs:
   pending:
     name: iOS / Find Pending Review
+    # 评论只接受机器人发出的补查选项。脚本继续核对编辑人和勾选前后的差异。
+    if: >-
+      github.ref == 'refs/heads/develop' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.issue.pull_request && github.event.comment.user.login == 'github-actions[bot]' &&
+        contains(github.event.comment.body, '- [x] 立即补查 iOS 审核并恢复跟踪')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -31,63 +38,54 @@ jobs:
         with:
           script: |
             const { pendingReviews } = require('./.github/scripts/ios/review.cjs');
-            const reviews = await pendingReviews({ github, context });
-            if (reviews.length) core.setOutput('reviews', reviews);
+            const { retryTarget, reviewStep } = require('./.github/scripts/ios/review_delay.cjs');
+            const client = { github, context };
+            const target = context.eventName === 'issue_comment'
+              ? await retryTarget(client) : context.payload.inputs?.target?.trim() || '';
+            if (target === undefined) return;
+            const reviews = await pendingReviews(client, target);
+            if (!reviews.length) return core.info('没有匹配的待审构建，或本轮查询已被更新的补查替代。');
+            // 提审登记传入 PR/Build/次数。手动输入、留空和勾选评论都跳过首次等待。
+            const waitFrom = target.split('/').length === 3 ? Date.now() : 0;
+            core.setOutput('reviews', reviews.map(review => reviewStep(review, waitFrom)));
 
-  notify:
-    name: 'iOS / Check Review · PR #${{ matrix.review.number }} · ${{ matrix.review.buildId }}'
+  track:
+    name: 'iOS / PR #${{ matrix.review.number }} · ${{ matrix.review.buildId }}'
     needs: pending
-    # 没有待审记录时不进入发布环境，也不读取 Apple 密钥。
     if: needs.pending.outputs.reviews != ''
     strategy:
-      # 某个构建查询失败或附件尚未生成时，其余构建继续处理。
+      # 手动补查全部时各构建独立计时、独立结束。
       fail-fast: false
       matrix:
         review: ${{ fromJSON(needs.pending.outputs.reviews) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    environment: github-ios-distribution
     permissions:
       actions: read
       contents: write
+      pull-requests: write
+    uses: ./.github/workflows/ios-review-track.yml
+    # 复用工作流逐层列出需要的名称，实际值由查询任务绑定的发布环境提供。
+    secrets:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+    with:
+      review: ${{ toJSON(matrix.review) }}
+
+  # 还没有查到具体构建时，按自动触发传入的编号查找原 PR。
+  report_failure:
+    needs: pending
+    if: failure() && github.event_name == 'workflow_dispatch' && inputs.target != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
       pull-requests: write
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts/ios
-      - name: 查询 App Store 正式审核结果并通知 PR 作者和合并人
-        id: check
-        uses: actions/github-script@v9
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-          REVIEW: ${{ toJSON(matrix.review) }}
+      - uses: actions/github-script@v9
         with:
           script: |
-            const { notifyReview } = require('./.github/scripts/ios/review.cjs');
-            return await notifyReview({ github, context }, JSON.parse(process.env.REVIEW));
-
-  # 首次部署没有待审记录时自行停用。查询或通知失败则保留下一轮重试。
-  stop:
-    name: iOS / Stop Review Tracking
-    needs: [pending, notify]
-    if: ${{ !cancelled() && needs.pending.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/scripts/ios
-      - name: 确认没有新的待审构建后停用定时查询
-        uses: actions/github-script@v9
-        with:
-          retries: 3
-          script: |
-            const { stopIfIdle } = require('./.github/scripts/ios/review.cjs');
-            await stopIfIdle({ github, context });
+            const { reportReviewFailure } = require('./.github/scripts/ios/review_delay.cjs');
+            await reportReviewFailure({ github, context }, context.payload.inputs.target);

@@ -14,7 +14,10 @@ CHECKS = {
     "android_test": "Android 自动化",
     "ios_test": "iOS 自动化",
 }
-STATUS = {"success": "通过", "failure": "失败", "cancelled": "已取消", "skipped": "已跳过"}
+STATUS = {
+    "success": "通过", "failure": "失败", "cancelled": "已取消", "skipped": "已跳过",
+    "abandoned": "任务未能执行，请查看运行记录",
+}
 
 
 def post(path, payload, token=None):
@@ -44,7 +47,8 @@ def build_message(pr, run_url, results):
         title = "掌邮 CI 全部通过" if passed else "掌邮 CI 未通过"
         for key, name in CHECKS.items():
             state = results[key]["result"]
-            lines.append([{"tag": "text", "text": f"{name}  {STATUS[state]}"}])
+            # 未识别的状态保留 GitHub 原值，避免某一项异常导致整条通知丢失。
+            lines.append([{"tag": "text", "text": f"{name}  {STATUS.get(state, state)}"}])
         apk_url = results["build_android_download"]["outputs"].get("apk_url")
         if apk_url:
             lines.append([{"tag": "a", "text": "下载 Android 测试包（15 天内有效）", "href": apk_url}])

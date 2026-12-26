@@ -30,6 +30,10 @@ jobs:
   # 复用日常包时不创建标签。重新归档和补发都固定通过测试的源提交。
   pin_source:
     name: Pin Release Source
+    # 发布前等待同一 PR 同一提交的内测记录落盘，不能取消已启动的正式发布。
+    concurrency:
+      group: ios-release-build-${{ fromJSON(inputs.pr).number }}-${{ fromJSON(inputs.pr).head.sha }}
+      queue: max
     if: >-
       github.ref == 'refs/heads/release' &&
       ((github.event_name == 'push' && fromJSON(inputs.pr).merge_commit_sha == github.sha) ||
@@ -168,6 +172,7 @@ jobs:
     with:
       archive_action_id: ${{ needs.archive.outputs.archive_action_id }}
       build_id: ${{ fromJSON(needs.archive.outputs.candidate).buildId }}
+      build_number: ${{ fromJSON(needs.archive.outputs.candidate).buildNumber }}
     secrets:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
@@ -203,7 +208,7 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: node .github/scripts/ios/publish.cjs
 
-  # 登记评论或启用失败时可单独重跑，不会再次提审，也不需要 Apple 密钥。
+  # 登记评论或创建倒计时失败时可单独重跑，不会再次提审，也不需要 Apple 密钥。
   track:
     name: Track App Store Review
     needs: publish
@@ -214,9 +219,9 @@ jobs:
       contents: read
       pull-requests: write
       actions: write
-    # 与定时查询共用队列，防止上一版关停任务时覆盖新版的启用请求。
+    # 同一构建的登记和实际查询串行修改评论，等待任务使用独立队列。
     concurrency:
-      group: ios-app-store-review
+      group: ios-app-store-review-${{ fromJSON(inputs.pr).number }}-${{ fromJSON(needs.publish.outputs.review || '{}').buildId }}
       queue: max
     steps:
       - uses: actions/checkout@v7
@@ -235,14 +240,19 @@ jobs:
             context.payload.pull_request = JSON.parse(process.env.MERGED_PR);
             const { recordReview } = require('./.github/scripts/ios/review.cjs');
             return await recordReview({ github, context }, JSON.parse(process.env.REVIEW));
-      - name: 启用 App Store 审核查询
+      - name: 安排首次审核查询
         if: steps.record.outputs.result == 'true'
         uses: actions/github-script@v9
+        env:
+          REVIEW: ${{ needs.publish.outputs.review }}
+          MERGED_PR: ${{ inputs.pr }}
         with:
-          # 只对幂等的启用请求重试，避免重复评论。
-          retries: 3
+          retries: 2
           script: |
-            await github.rest.actions.enableWorkflow({ ...context.repo, workflow_id: 'ios-review.yml' });
+            const { scheduleReview } = require('./.github/scripts/ios/review_delay.cjs');
+            const { number } = JSON.parse(process.env.MERGED_PR);
+            const { buildId } = JSON.parse(process.env.REVIEW);
+            await scheduleReview({ github, context }, number + '/' + buildId);
 
   # 即使归档任务超时退出也能通知原 PR。明确构建失败时，建分支任务已发送修复指引。
   notify_failure:
@@ -267,6 +277,7 @@ jobs:
         env:
           MERGED_PR: ${{ inputs.pr }}
           FAILED_STAGE: ${{ needs.pin_source.result == 'failure' && 'pin' || needs.archive.result == 'failure' && 'archive' || needs.publish.result == 'failure' && 'publish' || 'track' }}
+          REVIEW: ${{ needs.publish.outputs.review }}
           CLOUD_BUILD: ${{ needs.archive.outputs.cloud_build || github.event.inputs.cloud_build }}
           CLOUD_FAILED: ${{ needs.archive.outputs.cloud_failed }}
         with:
@@ -274,6 +285,7 @@ jobs:
             const { notifyFailure } = require('./.github/scripts/ios/publish_failure.cjs');
             await notifyFailure({ github, context, core }, JSON.parse(process.env.MERGED_PR), {
               stage: process.env.FAILED_STAGE, cloudBuild: process.env.CLOUD_BUILD,
+              buildId: process.env.REVIEW && JSON.parse(process.env.REVIEW).buildId,
               cloudFailed: process.env.CLOUD_FAILED === 'true',
               recovery: context.eventName === 'workflow_dispatch',
             });

@@ -1,7 +1,7 @@
 /** 按失败阶段给出最小恢复步骤。日志和评论共用同一份指引，避免误重跑已完成的归档。 */
 function failureGuide(number, { stage, cloudBuild, cloudFailed, recovery }) {
   if (stage === 'track') {
-    return 'Apple 已接受提审。请只重跑 Track App Store Review，恢复审核通知和通过后的 dSYM 补传。';
+    return 'Apple 已接受提审。若原 PR 已有提审记录，可立即补查并恢复跟踪。若没有记录，请只重跑 Track App Store Review，勿再次提审。';
   }
   if (stage === 'publish') {
     return '请在 App Store Connect 核对版本和已选 Build。按失败日志处理后，只重跑 Submit for App Review，无需重新归档。';
@@ -35,10 +35,21 @@ async function notifyFailure({ github, context, core }, pr, failure) {
   const mentions = [...new Set([pr.user.login, pr.merged_by.login])].map(login => `@${login}`).join(' ');
   const guide = failureGuide(pr.number, failure);
   core.error(guide);
+  // 登记成功但首次倒计时启动失败时，使用和后续查询相同的勾选恢复入口。
+  if (failure.stage === 'track' && failure.buildId) {
+    const { reportReviewFailure } = require('./review_delay.cjs');
+    try {
+      if (await reportReviewFailure({ github, context }, `${pr.number}/${failure.buildId}`)) return;
+    } catch {
+      core.warning('无法读取审核记录，将在原 PR 提供登记任务和手动补查链接。');
+    }
+  }
   const body = [
     marker, `${mentions} [iOS 发布流程中断](${root}/actions/runs/${context.runId})`, '',
     guide, '',
-    `[打开 Release Publish](${root}/actions/workflows/release-publish.yml) · [发版排障](${root}/blob/develop/.github/RELEASE_TROUBLESHOOTING.md#ios-归档失败)`,
+    failure.stage === 'track'
+      ? `[打开审核查询](${root}/actions/workflows/ios-review.yml) → Run workflow → develop → 填写 \`${pr.number}\`。无提审记录时[打开原运行](${root}/actions/runs/${context.runId}) 重跑登记任务。`
+      : `[打开 Release Publish](${root}/actions/workflows/release-publish.yml) · [发版排障](${root}/blob/develop/.github/RELEASE_TROUBLESHOOTING.md#ios-归档失败)`,
   ].join('\n');
   const params = { ...context.repo, issue_number: pr.number };
   const comments = await github.paginate(github.rest.issues.listComments, params);

@@ -2,10 +2,13 @@ package com.cyxbs.pages.map.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +21,8 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import com.cyxbs.components.config.compose.theme.AppColor
 import com.cyxbs.components.config.compose.theme.LocalAppColors
@@ -55,10 +60,10 @@ class MapSheetInteractionTest {
           ) {
             CompositionLocalProvider(LocalBottomSheetScope provides this) {
               PlaceDetailSheetFrame {
-                Box(Modifier.fillMaxWidth().testTag("sheet")) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("sheet")) {
                   val height = contentHeight.value
                   if (height == null) Text("正在加载地点信息…")
-                  else Box(Modifier.height(height.dp))
+                  else Box(Modifier.fillMaxWidth().height(height.dp))
                 }
               }
             }
@@ -113,5 +118,19 @@ class MapSheetInteractionTest {
     val shortHeight = sheet.fetchSemanticsNode().boundsInRoot.height
     assertTrue(shortHeight < tallHeight)
     compose.runOnIdle { assertTrue(sheetState.isSettledAt(BottomSheetAnchor.Expanded)) }
+  }
+
+  @Test
+  fun collapsedScrollableHideableSheetCanBeSwipedDownToHidden() {
+    showSheet()
+    compose.runOnIdle { sheetState.collapseAsync() }
+    compose.waitForIdle()
+    compose.runOnIdle { assertTrue(sheetState.isSettledAt(BottomSheetAnchor.Collapsed)) }
+
+    compose.onNodeWithTag("sheet", useUnmergedTree = true).performTouchInput {
+      swipeDown(startY = centerY, endY = bottom + 200f, durationMillis = 150)
+    }
+    compose.waitForIdle()
+    compose.runOnIdle { assertTrue(sheetState.isSettledAt(BottomSheetAnchor.Hidden)) }
   }
 }

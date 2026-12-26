@@ -1,0 +1,137 @@
+name: iOS Review · Track Build
+on:
+  workflow_call:
+    secrets:
+      ASC_KEY_ID:
+        required: true
+      ASC_PRIVATE_KEY:
+        required: true
+    inputs:
+      review:
+        type: string
+        required: true
+
+# GitHub Actions 需要预先声明依赖。14 组各 12 轮覆盖 168 次上限，实际次数以提审评论为准。
+jobs:
+  block_1:
+    uses: ./.github/workflows/ios-review-block.yml
+    # 仅转交查询所需的两个名称，后续轮次复用相同配置。
+    secrets: &reviewCredentials
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+    with:
+      review: ${{ inputs.review }}
+  block_2:
+    needs: block_1
+    if: needs.block_1.outputs.next != ''
+    uses: ./.github/workflows/ios-review-block.yml
+    secrets: *reviewCredentials
+    with:
+      review: ${{ needs.block_1.outputs.next }}
+  block_3:
+    needs: block_2
+    if: needs.block_2.outputs.next != ''
+    uses: ./.github/workflows/ios-review-block.yml
+    secrets: *reviewCredentials
+    with:
+      review: ${{ needs.block_2.outputs.next }}
+  block_4:
+    needs: block_3
+    if: needs.block_3.outputs.next != ''
+    uses: ./.github/workflows/ios-review-block.yml
+    secrets: *reviewCredentials
+    with:
+      review: ${{ needs.block_3.outputs.next }}
+  block_5:
+    needs: block_4
+    if: needs.block_4.outputs.next != ''
+    uses: ./.github/workflows/ios-review-block.yml
+    secrets: *reviewCredentials
+    with:
+      review: ${{ needs.block_4.outputs.next }}
+  block_6:
+    needs: block_5
+    if: needs.block_5.outputs.next != ''
+    uses: ./.github/workflows/ios-review-block.yml
+    secrets: *reviewCredentials
+    with:
+      review: ${{ needs.block_5.outputs.next }}
+  block_7:
+    needs: block_6
+    if: needs.block_6.outputs.next != ''
+    uses: ./.github/workflows/ios-review-block.yml
+    secrets: *reviewCredentials
+    with:
+      review: ${{ needs.block_6.outputs.next }}
+  block_8:
+    needs: block_7
+    if: needs.block_7.outputs.next != ''
+    uses: ./.github/workflows/ios-review-block.yml
+    secrets: *reviewCredentials
+    with:
+      review: ${{ needs.block_7.outputs.next }}
+  block_9:
+    needs: block_8
+    if: needs.block_8.outputs.next != ''
+    uses: ./.github/workflows/ios-review-block.yml
+    secrets: *reviewCredentials
+    with:
+      review: ${{ needs.block_8.outputs.next }}
+  block_10:
+    needs: block_9
+    if: needs.block_9.outputs.next != ''
+    uses: ./.github/workflows/ios-review-block.yml
+    secrets: *reviewCredentials
+    with:
+      review: ${{ needs.block_9.outputs.next }}
+  block_11:
+    needs: block_10
+    if: needs.block_10.outputs.next != ''
+    uses: ./.github/workflows/ios-review-block.yml
+    secrets: *reviewCredentials
+    with:
+      review: ${{ needs.block_10.outputs.next }}
+  block_12:
+    needs: block_11
+    if: needs.block_11.outputs.next != ''
+    uses: ./.github/workflows/ios-review-block.yml
+    secrets: *reviewCredentials
+    with:
+      review: ${{ needs.block_11.outputs.next }}
+  block_13:
+    needs: block_12
+    if: needs.block_12.outputs.next != ''
+    uses: ./.github/workflows/ios-review-block.yml
+    secrets: *reviewCredentials
+    with:
+      review: ${{ needs.block_12.outputs.next }}
+  block_14:
+    needs: block_13
+    if: needs.block_13.outputs.next != ''
+    uses: ./.github/workflows/ios-review-block.yml
+    secrets: *reviewCredentials
+    with:
+      review: ${{ needs.block_13.outputs.next }}
+
+  # 等待环境或查询任务失败时，为当前构建提供恢复入口，不干扰同时补查的其他构建。
+  report_failure:
+    needs: block_14
+    if: failure() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - uses: actions/github-script@v9
+        env:
+          REVIEW: ${{ inputs.review }}
+        with:
+          script: |
+            const { reportReviewFailure } = require('./.github/scripts/ios/review_delay.cjs');
+            const { number, buildId } = JSON.parse(process.env.REVIEW);
+            await reportReviewFailure({ github, context }, number + '/' + buildId);

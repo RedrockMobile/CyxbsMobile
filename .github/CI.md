@@ -1,6 +1,6 @@
 # 掌上重邮 CI 总览
 
-[项目介绍与编译指南](../README.md) · [移动端发版指南](RELEASE.md) · [查看 GitHub Actions 运行记录](https://github.com/RedrockMobile/CyxbsMobile/actions)
+[项目介绍与编译指南](../README.md) · [移动端发版指南](RELEASE.md) · [CI 缓存复用设计](CI_CACHE.md) · [查看 GitHub Actions 运行记录](https://github.com/RedrockMobile/CyxbsMobile/actions)
 
 ## 什么时候会触发 CI
 
@@ -9,18 +9,27 @@ flowchart LR
     PR["发起或更新 PR"] -->|目标为 develop 或 alpha/*| DAILY["生成下载包<br/>并行测试 Android 和 iOS"]
     PR -->|develop → release 且标题为 sync-release| SYNC["审批后只同步合并记录"]
     PR -->|目标为 release 且标题含版本号| RC["按标题选择平台<br/>生成候选包并测试"]
-    DAILY -->|PR 已勾选外测并合入 develop 后| DT["Xcode Cloud 构建并上传外测包"]
+    DAILY -->|PR 已勾选内测或外测并合入 develop 后| DT["Xcode Cloud 构建并上传 TestFlight 包"]
     RC -->|develop 含 iOS| TF["检查能否复用 TestFlight 包"]
     PUSH["推送到 develop"] --> WEB["部署 GitHub Pages"]
+    PUSH --> CACHE["检查共享缓存，按需预热 Android 或 iOS"]
+    CLOSE["PR 合入或关闭"] --> CLEAN["清理该 PR 的缓存"]
     MERGE["develop 合入 release"] -->|含 Android| APK["发布到官网和 GitHub Release"]
     MERGE -->|含 iOS| STORE["提交 App Store 审核"]
-    STORE -.-> RESULT["提审成功后启用每小时查询，通知作者和合并人后停用"]
+    STORE -.-> RESULT["提审后每隔 60 分钟查审核结果，结束时通知作者和合并人"]
 ```
 
 | 工作流 | 触发条件 | 用途 |
 | --- | --- | --- |
 | [Development PR CI](workflows/main.yml) | 向 `develop` 或 `alpha/*` 发起 PR、追加提交、重新打开 PR，或手动运行 | 生成下载包，汇总双端测试结果 |
-| [ios-daily.yml](workflows/ios-daily.yml) | 推送到 `develop`，按合入提交查找本仓库日常 PR（跳过直接推送和 `sync/ios-fix/*` 同步） | 仅在合入前勾选外测时触发 Xcode Cloud 归档、上传并申请外测 |
+| [CI Security Review](workflows/ci-security-review.yml) | 创建、更新、重开 PR、更换目标分支或收到评审信号 | 标记 CI 改动，维护安全提醒和当前提交的审批状态 |
+| [CI Approval Event](workflows/ci-approval-event.yml) | 提交或撤销 PR 评审 | 只传 PR 编号，通知受信工作流复核 |
+| [CI Team Approval](workflows/ci-team-approval.yml) | CI 改动需要核对团队审批 | 在受保护的 `release` 查询成员身份和当前提交的评审记录 |
+| [Shared Build Cache](workflows/shared-cache.yml) | 推送到 `develop` 或手动运行 | 检查共享缓存，按需预热，成功后清理旧快照 |
+| [Clean PR Caches](workflows/pr-cache-cleanup.yml) | 日常或发版 PR 关闭（含合入） | 仅清理该 PR 的缓存，保留构建附件 |
+| [Retry Unassigned Jobs](workflows/retry-unassigned.yml) | 日常 PR、发版 PR、共享缓存预热、PR 缓存清理、Web 部署或 iOS 审核查询失败 | 仅托管机器分配失败时，自动重跑受影响的任务和下游任务，最多重试 5 次 |
+| [ios-daily.yml](workflows/ios-daily.yml) | 推送到 `develop`，按合入提交查找本仓库日常 PR（跳过直接推送和 `sync/ios-fix/*` 同步） | 合入前勾选内测或外测才会触发 Xcode Cloud 归档，按勾选范围分发同一个 Build |
+| [ios-release-internal.yml](workflows/ios-release-internal.yml) | iOS 发版候选检查通过后发布勾选入口，有写权限的成员勾选后启动 | 合入前复用或归档，仅加内部测试组 |
 | [ios-symbols.yml](workflows/ios-symbols.yml) | 日常、正式或补发归档成功后 | 核对主应用 UUID，暂存 dSYM 并独立上传到 Bugly |
 | [android-test.yml](workflows/android-test.yml) | 由日常或发版工作流调用 | 在 Android 模拟器上检查线上更新并执行 UI 测试 |
 | [ios-test.yml](workflows/ios-test.yml) | 由日常或发版工作流调用 | 在 iPhone 模拟器上执行 UI 测试 |
@@ -31,10 +40,32 @@ flowchart LR
 | [android-publish.yml](workflows/android-publish.yml) | 发布入口选中 Android | 复用正式 APK，发布并回写版本 |
 | [ios-publish.yml](workflows/ios-publish.yml) | 发布入口选中 iOS | 复用匹配的日常包，或按标题重新归档并提审。Cloud 归档失败时自动建修复分支。补发与同步到 `develop` 并行 |
 | [ios-fix-branch.yml](workflows/ios-fix-branch.yml) | 在原 PR 勾选创建修复分支 | 验证操作者写权限和拒审记录，从原归档 SHA 创建修复分支，如 `ios-fix/pr42_7.0.0_94` |
-| [ios-review.yml](workflows/ios-review.yml) | 提审成功后启用，每小时第 17 分钟运行 | 逐个跟踪已提审的 Build，通过后补传 dSYM。无待办时停用 |
-| [deploy-compose-wasm.yml](workflows/deploy-compose-wasm.yml) | 推送到 `develop` 或手动运行 | 构建 Compose Wasm 并部署到 [GitHub Pages](https://redrockmobile.github.io/CyxbsMobile/) |
+| [ios-review.yml](workflows/ios-review.yml) | 提审成功、勾选失败评论或在 `develop` [手动补查](RELEASE_TROUBLESHOOTING.md#手动补查-ios-审核结果) | 在同一条运行记录中每隔 60 分钟查询 Apple。补查跳过首次等待，通过后补充文案和 dSYM |
+| [deploy-compose-wasm.yml](workflows/deploy-compose-wasm.yml) | 推送到 `develop` 或手动运行 | 每次独立构建 Compose Wasm 并部署到 [GitHub Pages](https://redrockmobile.github.io/CyxbsMobile/)，不读写 Actions 的 Gradle 缓存 |
 
 日常和发版 PR 都没有按文件路径过滤。同一个 PR 触发新一轮检查时，GitHub 会取消上一轮尚未完成的检查。修改发版 PR 的标题或正文也会触发重跑。
+
+仅当任务尚未执行任何步骤，且 GitHub 明确标注未分配到托管机器时，CI 才会在原工作流结束后立即重新申请机器。每次申请仍需排队，最多重试 5 次，含首次执行共 6 次。人工重跑也计入尝试次数。
+
+重跑前会复核运行状态。已关闭或更新的 PR 跳过检查，重新打开的 PR 跳过缓存清理。共享缓存和 Web 仅重跑 `develop` 最新提交的最新运行。iOS 审核按原构建继续跟踪，不重新提审。手动取消、编译错误和业务用例失败不会触发重试。多项未分配且另有业务失败时，请在 Actions 中单独重跑对应任务。
+
+## CI 安全审查
+
+PR 改动 `.github/workflows/`、`.github/actions/`、`.github/scripts/`、`.github/mock-test/` 或正式 iOS 工程的 `ci_scripts/` 时，机器人会添加红色 **CI 安全审查** 标签。撤回全部相关改动后，机器人会移除标签并更新原评论。
+
+| 合入 `develop` 或 `release` 的 PR | CI 安全审批 |
+| --- | --- |
+| 无 CI 改动 | 自动通过 |
+| `multiplatform` 成员修改 CI | 提醒，团队身份核验通过即可 |
+| 非成员修改 CI | 至少 2 名不同的团队成员在 Files changed → Review changes → Approve 批准当前提交，同一人只计一次 |
+
+追加提交需要重新审批。撤销批准或要求修改后会重新核对。若复核未触发，在 Actions → CI Team Approval → Run workflow 中选择 `release`，输入 PR 编号。此操作只重新读取实际审批记录。原有的 CI、审批数量和绕过规则照常适用。
+
+安全提醒通过 GitHub API 读取变更，只分析代码里引用的 Secret 名称和环境变量映射，不读取或展示对应的密钥值。评论会单独列出被修改的工作流原有的其他凭据名称。动态引用、整组传递、间接调用和缺失的差异都需要人工核对。
+
+团队核验在受保护的 `release` 上运行，使用 `github-release-app` 环境签发的成员只读令牌。核验任务只接收 PR 编号，自行读取作者、改动和评审记录，不执行 PR 中的代码。
+
+同仓库 PR 的任务可能在合入前就使用仓库级密钥，例如飞书通知。审查人应核对带密钥的任务会执行哪些代码，检查日志、缓存、附件和外部请求，尤其注意修改了工作流权限或发布环境的 PR。
 
 ## 日常 PR
 
@@ -46,29 +77,30 @@ flowchart TD
     PR --> START["Notify CI Start"]
     PR -->|符合条件的 develop PR| REQUEST["iOS / Post TestFlight Request"]
     PR --> ANDROID["Android / Build Release APK (pro)"]
-    PR --> IOS["iOS / Build Release Simulator App"]
+    PR --> IOS["iOS / Build and Test Release Simulator App"]
     APK --> UPLOAD["上传下载包，保留 15 天"]
     ANDROID --> AT["3 组并行测试"]
-    IOS --> IT["2 组并行测试"]
+    IOS --> IT["停止 Gradle 后，用一台模拟器串行测试全部场景"]
     UPLOAD --> RESULT["Check PR Results<br/>汇总下载包和双端测试"]
-    RESULT -->|通过且合入 develop| ASK{"iOS / Check TestFlight Request<br/>合入前已勾选外测？"}
+    RESULT -->|通过且合入 develop| ASK{"iOS / Check TestFlight Request<br/>合入前已勾选内测或外测？"}
     ASK -->|否| END["不启动 Cloud"]
     ASK -->|是| CLOUD["iOS / Archive for TestFlight<br/>Xcode Cloud 真机归档、签名、上传"]
     CLOUD --> BUILD["核对上传结果并保留 Build 记录"]
     BUILD --> SYMBOLS["暂存 dSYM 并上传到 Bugly"]
     BUILD --> LATEST{"仍是 develop 最新提交？"}
-    LATEST -->|否| STOP["跳过旧包外测"]
-    LATEST -->|是| TF["分配给外测组，按 Apple 状态申请审核"]
+    LATEST -->|否| STOP["跳过旧包分发"]
+    LATEST -->|是，勾选内测| INTERNAL["加入内部测试组"]
+    LATEST -->|是，勾选外测| TF["加入外部测试组，按 Apple 状态申请审核"]
     AT --> RESULT
     IT --> RESULT
     RESULT --> LARK["飞书通知结果及可用的下载链接"]
 ```
 
-GitHub 并行生成 Android 下载包、运行 Android 和 iOS 模拟器测试。日常 PR 检查不需要 Apple 密钥。有写权限的成员可在合入 `develop` 前勾选机器人评论中的 **发起 TestFlight 外测**。合入后才会为通过检查的最新提交打包。直接推送、关闭未合入、`alpha/*`、fork 和手动运行都不触发日常上传。配置见 [iOS 发布配置](#ios-发布配置)。
+GitHub 并行生成 Android 下载包、运行 Android 和 iOS 模拟器测试。日常 PR 检查不需要 Apple 密钥。有写权限的成员可在合入 `develop` 前在机器人评论中勾选 **发起 TestFlight 内测** 或 **发起 TestFlight 外测**。两项都选时只归档一次，内外测共用同一个 Build。两项都不选时不打包。直接推送、关闭未合入、`alpha/*`、fork 和手动运行都不触发日常上传。配置见 [iOS 发布配置](#ios-发布配置)。
 
-**如果临近发版，必须等 `release` 发版 PR 合入并成功提交 App Store 审核后，才能勾选。**提前申请 TestFlight 外测可能导致正式版无法并行送审，延误发版。
+内测只向 App Store Connect 内部测试组分发，外测邀请链接可供测试员自行加入。**临近发版时，必须等 `release` 发版 PR 合入并成功提交 App Store 审核后，才能勾选外测。**提前申请 TestFlight 外测可能导致正式版无法并行送审，延误发版。
 
-连续合入时，已启动的 Cloud 归档会继续执行。CI 只向外部测试员分发最新提交。外测申请失败时，单独重跑 `iOS / Distribute via TestFlight` 即可，无需重新归档。
+连续合入时，已启动的 Cloud 归档会继续执行。CI 只分发最新提交。分发失败时，只需重跑 `iOS / Distribute via TestFlight` 中对应的 `internal` 或 `external` 任务。
 
 成员可以从 PR 评论、飞书消息或 Actions 运行页的 **Artifacts** 直接下载真机包。文件名末尾是打包完成时的北京时间，例如 `CyxbsMobile-test-20261219-1550.apk`。日常 CI 用同一份测试证书签名 `pro` ARM64 包和独立测试 APK。这两个包通过临时附件 `android-ui` 传给模拟器，保留 1 天。
 
@@ -103,13 +135,31 @@ flowchart TD
     SYNC --> REPORT
 ```
 
-双端发版时，GitHub 并行运行 Android 检查和 iOS 模拟器测试。发版 PR 全程不使用 Apple 密钥。模拟器按发版标题测试。版本相同才等待当前提交的日常归档，无需等待外测审核。PR 评论会列出复用的 Build 或合入后重打的原因。归档记录与来源不符时，检查失败。
+双端发版时，GitHub 并行运行 Android 检查和 iOS 模拟器测试。PR 检查不使用 Apple 密钥。模拟器按发版标题测试。版本相同才等待当前提交的日常归档，无需等待外测审核。PR 评论会列出可复用的 Build 或需要归档的原因。归档记录与来源不符时，检查失败。
 
 只有 `develop → release` 且包含 iOS 的 PR 才会运行 `iOS / Check Release Build Reuse`。没有可复用的包时，CI 会记录合入后重新打包的计划，检查也能通过。iOS 补发和 `release-test` 联调会跳过这项检查。如果发版范围包含 iOS，模拟器测试就会照常运行。`Check Merge Eligibility` 会阻止联调分支合入。
 
 标题决定发版平台。`Check Release Notes` 分别校验所选平台的文案，缺少任一必填段就停止。填写示例见[填写发版 PR](RELEASE.md#填写发版-pr)。
 
 双端发版时，GitHub Release 先展示 Android 文案。iOS 通过审核后，CI 上传 dSYM，再将提审记录中的 iOS 文案追加到同一条 Release。仅发 iOS 时，审核通过后才创建 Release。官网和更新 JSON 只写 Android 正文，Android 通过 GitHub API 查更新时只读取 `## Android` 段。
+
+### 发版内测
+
+仅本仓库 `develop → release` 且包含 iOS 的正式 PR 可用。检查通过后，有写权限的成员可以在合入前勾选。内测不触发外测申请或正式提审。
+
+```mermaid
+flowchart TD
+    CLICK["勾选发版内测"] --> CHECK["核对操作者、提交、版本和最新候选检查"]
+    CHECK --> REUSE{"有可复用的日常包或本次内测包？"}
+    REUSE -->|有| VERIFY["再次确认 PR 和勾选仍然有效"]
+    REUSE -->|无| BUILD["固定提交和版本，Cloud 归档并保存记录"] --> VERIFY
+    VERIFY -->|有效| GROUP["加入内部测试组"]
+    VERIFY -->|提交或版本已变| STOP["停止分发，等新检查通过后重新勾选"]
+```
+
+勾选事件在受保护的 `develop` 上运行。核验任务可创建标签，无法读取 Apple 私钥。归档与加组任务只读仓库，Apple 凭据仅传给调用 Apple 的步骤。内测标签为 `ios-release-pr-<PR号>-internal-<提交SHA>-<版本>-<构建号>`。
+
+更改代码、版本或构建号后，旧授权失效。GitHub 在下一次轮询时停止等待，Cloud 可能继续计费，已经分发的包不会撤回。只改文案保留勾选。合入时若同一提交正在归档，正式流程会等待并优先复用有效记录。内测未启动或无有效记录时，正式发版按原流程打包。
 
 ## 合入后发布
 
@@ -140,11 +190,15 @@ flowchart TD
     SYNC -->|冲突| MANUAL["从 release 合并提交创建独立同步分支，提醒作者和合并人处理冲突"]
     SYNC -.->|推送到 develop| WEB
     REVIEW --> STORE["审核通过后自动上架"]
-    REVIEW -.-> POLL["提审成功后启用每小时查询"]
+    REVIEW -.-> DELAY["等待 60 分钟"]
+    DELAY --> POLL["查询审核结果"]
+    RETRY_REVIEW["勾选失败评论或手动补查"] --> POLL
+    POLL -->|仍在审核| DELAY
+    DELAY -.->|调度失败| GUIDE["查看发版排障 · 手动补查"]
+    POLL -.->|请求失败| GUIDE
     POLL -->|通过| SYMBOLS["立即上传 dSYM 到 GitHub Release<br/>失败后每隔 10 秒重试，最多重试 3 次"]
     POLL -->|被拒、撤回、换包或查满 168 次| COMMENT["在原 PR 提醒作者和合并人"]
     SYMBOLS -->|成功或次数用尽| COMMENT
-    COMMENT -->|所有构建均已结束| STOP["停用审核查询"]
 ```
 
 合入后由目标分支的 `push` 触发。CI 按本次提交查找同仓库已合入的 PR，双端发版时并行执行。`sync-release` 只同步合并记录。关闭未合入的 PR 不触发发布。
@@ -152,10 +206,14 @@ flowchart TD
 发布环境只允许指定的受保护分支。不要给 `refs/pull/*/merge` 开放密钥。
 
 - **iOS 归档中断**时，按[归档失败流程图](RELEASE_TROUBLESHOOTING.md#ios-归档失败)选择复用、重跑或修复。
-- **Apple 审核被拒**时，按[拒审处理流程图](RELEASE_TROUBLESHOOTING.md#ios-拒审后补发)判断是否需要换包。拒审期间暂停 `develop` 的 iOS 归档、外测和提审。
+- **Apple 审核被拒**时，按[拒审处理流程图](RELEASE_TROUBLESHOOTING.md#ios-拒审后补发)判断是否需要换包。拒审期间暂停 `develop` 的 iOS 归档、内外测分发和提审。
 - **补发后同步到 develop 冲突**时，按[同步冲突处理流程图](RELEASE_TROUBLESHOOTING.md#ios-修复同步冲突)解决冲突。Cloud 补发继续运行。
 
-`iOS / Track App Store Review` 在原 PR 的机器人评论里记录 Build 和次数。每小时并行处理各个 Build，新建或关闭其他 PR 不影响已提审的版本。重跑沿用原计数，查询异常也算一次。超过 30 天的登记记录退出自动跟踪。手动在 Apple 后台重新提交后，请在后台跟进结果。
+`release` 上的 `iOS / Track App Store Review` 登记 Build，触发一次 `develop` 上的 `iOS App Store Review`。自动跟踪期间只产生一条运行记录。每个构建独立等待，只有仍待审的构建才进入下一轮。
+
+手动补查会新开一条运行记录，立即查询。仍待审时，从这次补查结束后重新计时，旧任务失效。查询 Apple 失败时，间隔 10 秒重试，最多共 3 次尝试，合计消耗一轮。每个 Build 自动和手动共用 168 次上限，超过 30 天的登记记录退出自动跟踪。手动在 Apple 后台重新提交后，请在后台跟进结果。
+
+在 Actions 中，[`block_1` 到 `block_14`](workflows/ios-review-track.yml) 各包含 [12 轮](workflows/ios-review-block.yml) [等待和查询](workflows/ios-review-round.yml)。审核结束后剩余任务显示为跳过。
 
 | 阶段 | 次数用完后的处理 |
 | --- | --- |
@@ -168,7 +226,7 @@ flowchart TD
 
 ## 双端自动化测试
 
-日常和发版 PR 共用下面的流程。每端只构建一次，每组使用独立模拟器。某一组失败时，其他组继续跑完。
+每端只构建一次。Android 三组始终并行，iOS 日常 PR 串行执行，发版 PR 分两组并行执行。
 
 ```mermaid
 flowchart LR
@@ -178,17 +236,19 @@ flowchart LR
         A --> AS["清单、事务与离线同步"]
     end
     subgraph iOS
-        I["Release 模拟器应用<br/>+ XCUITest"] --> IC["登录、重登与课表"]
-        I --> IS["清单、事务与离线同步"]
+        I["Release 模拟器应用<br/>+ XCUITest"] -->|日常 PR| ALL["登录、重登与课表"]
+        ALL -->|沿用登录状态| NEXT["清单、事务与离线同步"]
+        I -->|发版 PR| IC["登录、重登与课表"]
+        I -->|发版 PR| IS["登录、清单、事务与离线同步"]
     end
 ```
 
 | 平台 | 运行环境 | 构建产物如何复用 |
 | --- | --- | --- |
 | Android | Ubuntu，Medium Phone（1080×2400，420 dpi），Google APIs 16 KB x86_64 镜像 | 每组下载同一份 ARM64 包，[UI Automator](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/AppFlowTest.kt) 使用配套测试 APK |
-| iOS | GitHub macOS，正式工程的 `CyxbsMockTests` Scheme | [XCUITest](../cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOSUITests/) 通过 `ios-ui` 附件复用应用、测试程序和 `xctestrun`，保留 1 天。启动模拟器的同时下载并解包 |
+| iOS | GitHub macOS，正式工程的 `CyxbsMockTests` Scheme | 日常 PR 在构建机上直接复用应用、[测试程序](../cyxbs-applications/pro/iosApp/CyxbsMobile2019_iOSUITests/) 和 `xctestrun`。发版 PR 的两台测试机通过 `ios-ui` 附件复用产物，保留 1 天 |
 
-CI 将每组临时模拟器的系统语言设为简体中文，地区设为中国。Android 的 16 KB 兼容提示同时支持中英文。收起课表时，Android 使用系统返回并等待底栏停稳，iOS 从标题栏下拉并确认首页清单标题重新出现。
+CI 将临时模拟器的系统语言设为简体中文，地区设为中国。Android 的 16 KB 兼容提示同时支持中英文。收起课表时，Android 使用系统返回并等待底栏停稳，iOS 从标题栏下拉并确认首页清单标题重新出现。
 
 仅 Android 更新组访问线上更新接口。其他组从首次登录开始，各自启动[临时 HTTP 后端](mock-test/run.py)，共用[课表数据](mock-test/fixtures/course.json)。iOS 模拟器注入本地后端地址时跳过阿里云 HTTPDNS，真机和普通模拟器构建保留线上解析。关联操作在同一设备上按顺序执行。
 
@@ -216,9 +276,11 @@ Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → andr
 
 模拟器启动失败或 adb 断开时，可能只有部分文件。此时先查看 Actions 中模拟器步骤的日志。
 
-`iOS / Build Release Simulator App` 用 `build-for-testing` 编译一次 Release 应用和 UI 测试包。构建成功后，两组 iOS 测试并行启动，各自在独立模拟器上用 `test-without-building` 执行本组用例。本地和 GitHub CI 的模拟器都只编译 ARM64。真机归档使用 Xcode Cloud 的环境和依赖，不读取 GitHub 缓存。
+iOS 用 `build-for-testing` 编译一次 Release 应用和 UI 测试包，再用 `test-without-building` 运行测试。本地和 GitHub CI 的模拟器都只编译 ARM64。真机归档使用 Xcode Cloud 的环境和依赖，不读取 GitHub 缓存。
 
-日常和发版 PR 的 Actions 摘要列出 Gradle 总耗时、Kotlin/Native 链接耗时、模拟器 Kotlin 编译任务和 Xcode 编译缓存的命中情况。到 **Artifacts** 下载构建日志 `ios-simulator-build` 和分组日志 `ios-simulator-courses`、`ios-simulator-schedules`，保留 7 天。构建失败时只上传已生成的部分。
+日常 CI 在构建机上执行 `./gradlew --stop`，再启动一台模拟器，使用 `--suite all` 和同一个 Mock 后端跑完全程。课表测试后直接进入清单，不重装应用。业务用例失败时停止后续场景并保存现场。Actions 摘要列出编译守护进程退出前后的内存占用、模拟器启动和测试耗时、每 10 秒采样的系统内存及交换空间峰值。
+
+日常和发版 PR 的 Actions 摘要列出 Gradle 总耗时、Kotlin/Native 链接耗时、模拟器 Kotlin 编译任务和 Xcode 编译缓存的命中情况。到 **Artifacts** 下载构建日志 `ios-simulator-build`。日常测试日志为 `ios-simulator-all`，发版测试日志为 `ios-simulator-courses`、`ios-simulator-schedules`，均保留 7 天。构建失败时只上传已生成的部分。
 
 | 文件 | 排查用途 |
 | --- | --- |
@@ -234,16 +296,13 @@ Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → andr
 
 接入临时后端的 iOS 模拟器关闭 Bugly 卡顿监控，由宿主机采集线程堆栈，保留崩溃和 Kotlin 异常上报。每段停顿只采一次，测试通过时只保留恢复前的采样。日志停顿也可能由模拟器负载引起，不能单凭采样判断应用死锁。应用进程尚未启动或已经退出时无法采样。
 
-同一 PR 后续提交或重跑时可以复用 GitHub Actions 缓存。其他 PR 无法读取该 PR 写入的缓存。
+### 构建缓存
 
-| 构建任务 | 缓存范围 |
-| --- | --- |
-| Android 日常 PR 的 `test` 和 `pro` 构建 | Gradle 依赖和构建结果，跳过 Groovy 脚本缓存 |
-| 发版 PR 的 `Android / Compile Candidate` | 仅下载的依赖和 Gradle 发行包，排除签名文件、编译脚本和任务输出 |
-| iOS 模拟器的 Kotlin 构建 | Gradle 依赖和可缓存的任务输出，以及 `~/.konan/dependencies` 下的 LLVM 和 libffi |
-| Kotlin/Native Release 依赖 | 仅 GitHub 模拟器构建启用。按架构、Xcode 构建版本和依赖版本表保存编译缓存。本地默认构建和 Cloud 真机归档保持原配置。 |
-| CocoaPods 下载 | 按 `Podfile.lock` 保存下载缓存。锁文件变化时复用已有依赖，每次仍执行 `pod install --deployment`，按目标平台切换依赖。 |
-| Swift 和 Clang 编译 | 只保存 `DerivedData/CompilationCache.noindex`。同一平台、架构和 Xcode 构建版本下，原生工程变化时从上次快照恢复，由编译器按输入决定哪些结果可复用。 |
+日常和发版 PR 复用 `develop` 的只读 Gradle 依赖。新增依赖保存在当前 PR 的可写目录，没有共享缓存时 PR 可独立构建。PR 合入或关闭后只清理该 PR 的缓存，保留构建附件。
+
+缓存范围、预热流程和手动刷新见 [CI 缓存复用设计](CI_CACHE.md)。
+
+### 发版候选包检查
 
 发版 PR 只构建一次 `pro`。模拟器、内部群测试和合入后发布共用同一份 ARM64 正式包。独立的 UI 测试 APK 只负责运行用例，与正式包使用同一签名。[校验脚本](scripts/android/verify_test_apks.py) 会先核对版本、来源提交、文案和两个 APK 的 SHA256。若双包临时附件已过期，请从 `Android / Compile Candidate` 重新运行。
 
@@ -255,7 +314,7 @@ Android 模拟器用例失败后，到 Actions 运行页的 **Artifacts → andr
 <details>
 <summary>Android 线上更新检查与本地复现</summary>
 
-三组都由同一个测试 APK 执行。[更新用例](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/UpdateFlow.kt) 不启动临时后端，也不登录。它独立读取官网更新信息，触发应用的更新弹窗，逐字核对版本名和完整文案。点击“立即更新”后，用例在 30 秒内核对前台浏览器打开的完整地址，再读取下载文件的前 4 个字节检查 ZIP 文件头，不安装旧版。
+三组共用一个测试 APK。[更新用例](mock-test/android/src/main/kotlin/com/cyxbs/ci/mock/UpdateFlow.kt) 无需登录或启动临时后端。正式包自行选择线上更新源，测试检查弹窗里的版本名、更新文案和固定提示。点击“立即更新”后，测试监听这次跳转的 `ACTION_VIEW`，确认默认浏览器进入前台，再用实际链接优先通过 IPv4 读取前 4 个字节，检查 ZIP 文件头，不安装旧版。
 
 CI 在最新稳定 Android 主版本中，选择同时提供 SDK 和 `google_apis_ps16k` x86_64 镜像的最高小版本，并在 Actions 摘要中显示所选 API。若该主版本没有对应镜像，检查会失败。
 
@@ -311,7 +370,9 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 
 **切换发布 App 私钥时**，先把新工作流合入 `develop`，再用 `sync-release` 部署并确认自动回写成功。随后在[组织的 Registered GitHub Apps](https://github.com/organizations/RedrockMobile/settings/apps)选择发布 App，在 **Credentials → Key pairs** 撤销旧私钥，再删除仓库 Secret `RELEASE_APP_PRIVATE_KEY`。最后开启 App 的组织成员 **Members / Read-only** 权限，请组织管理员批准安装权限变更。
 
-`develop` 的[必需状态检查规则](https://github.com/RedrockMobile/CyxbsMobile/settings/rules/30027933)只要求 GitHub Actions 的 **Check PR Results**，仓库管理员和发布 App 可绕过。原有 PR 审批数量保持不变。
+`develop` 的[必需状态检查规则](https://github.com/RedrockMobile/CyxbsMobile/settings/rules/30027933)保留 GitHub Actions 的 **Check PR Results**，仓库管理员和发布 App 可绕过。原有 PR 审批数量保持不变。
+
+**首次启用 CI 安全审批**时，先合入 `develop`，再用 `sync-release` 同步到 `release`。确认两个分支的 PR 能收到实际提交状态后，分别在原规则中追加 GitHub Actions 的 `CI Security Approval (develop)` 和 `CI Security Approval (release)`。配置必需检查后，等待团队审批才会阻止正常合入。不要把只负责更新标签的任务设为必需检查。
 
 等新工作流合入 `develop` 后，再到 [release 规则集](https://github.com/RedrockMobile/CyxbsMobile/settings/rules/23976526) 替换以下必需检查，来源均选 GitHub Actions。提前切换会让旧工作流一直等待新检查。
 
@@ -340,8 +401,10 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 | [Xcode Cloud](../cyxbs-applications/pro/iosApp/XCODE_CLOUD.md) | 使用手动工作流 `GitHub Actions - iOS Distribution`，分发准备选 App Store Connect，关闭重复触发和自动分发 |
 | 手动验证打包 | 在 Xcode Cloud 的 `Manual - iOS Build Check` 中选择任意仓库分支，手动启动 iOS 归档。分发准备选「无」，不发外测、不提审。验证构建也会占用一个 Cloud 构建号 |
 | Cloud 工作流环境变量（可选） | 两条工作流可分别在 Environment 设置 `IOS_CLOUD_MAVEN_DOWNLOAD_CONCURRENCY`。包含下载代理的提交默认逐个下载 Maven 依赖，不限制 Gradle 编译并发 |
-| [TestFlight](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/) | 先建内部组，再建外部组，补齐测试资料、审核联系方式和出口合规信息。关闭外部组自动接收全部构建 |
-| [个人 API 密钥](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) | 在「用户和访问」进入有权启动 Cloud、管理外测和提审的账号，生成个人密钥，妥善保存只能下载一次的 `.p8` |
+| [TestFlight](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/) | 先建内部组，再建外部组，补齐测试资料、审核联系方式和出口合规信息。关闭内外测组自动接收全部构建，按勾选范围添加构建 |
+| PR 公开邀请链接 | 日常 PR 的外测评论会展示完整邀请地址。同一外测组可以复用链接。更换链接时，更新[评论模板](scripts/ios/testflight_request.cjs)中的 `publicLink` |
+| [个人 API 密钥](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) | 在「用户和访问」进入有权启动 Cloud、管理内外测和提审的账号，生成个人密钥，妥善保存只能下载一次的 `.p8` |
+| 审核等待环境 | **Settings → Environments → github-ios-review-delay** 只允许 `develop`，Wait timer 设为 60 分钟，留空密钥。等待不足 60 分钟时任务会报错，避免连续触发 |
 | GitHub 发布环境 | 在 **Settings → Environments → github-ios-distribution** 配置下表。只允许受保护的 `develop` 和 `release` 使用，禁止放行 PR 引用 |
 
 | 类型 | 名称 | 内容 |
@@ -351,6 +414,7 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 | Secret | `BUGLY_IOS_APP_KEY` | Bugly 的 iOS 产品 App Key，仅上传 dSYM 时使用。轮换时更新此 Secret，无需重新打包 |
 | Variable | `BUGLY_IOS_APP_ID` | Bugly 的 iOS 产品 App ID，须与正式应用初始化时使用的 ID 一致 |
 | Variable | `CYXBS_XCODE_CLOUD_WORKFLOW_ID` | 手动归档工作流 ID |
+| Variable | `CYXBS_TESTFLIGHT_INTERNAL_GROUP_ID` | TestFlight 内部测试组 ID，仅勾选内测时使用 |
 | Variable | `CYXBS_TESTFLIGHT_BETA_GROUP_ID` | TestFlight 外部测试组 ID |
 
 ## 目录结构
@@ -358,12 +422,14 @@ python3 .github/mock-test/run.py ios --action test-without-building --suite cour
 ```text
 .github/
 ├── workflows/                   # 上表中的工作流
-├── actions/                     # Android 构建环境准备
+├── actions/                     # 双端构建、缓存复用与发布操作
 ├── scripts/
 │   ├── android/                 # 签名、构建、模拟器环境检查和失败诊断
 │   │   └── publish/             # 官网发布、Bugly 上传
+│   ├── cache/                   # 缓存输入摘要、预热检查与快照清理
 │   ├── ios/                     # 编译统计、触发和核对 Xcode Cloud 归档、TestFlight、App Store 提审
 │   ├── release/                 # 标题、文案、版本及产物校验
+│   ├── runner/                  # 托管机器分配失败后的重跑
 │   └── notifications/           # 飞书通知和 PR 评论
 ├── mock-test/
 │   ├── run.py                   # 临时后端和双端测试入口

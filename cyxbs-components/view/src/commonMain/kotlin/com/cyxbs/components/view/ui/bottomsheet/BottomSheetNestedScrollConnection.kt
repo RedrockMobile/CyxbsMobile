@@ -14,9 +14,13 @@ internal class BottomSheetNestedScrollConnection(
   private val flingBehavior: BottomSheetFlingBehavior,
 ) : NestedScrollConnection {
 
+  /** 允许手势拖动到达的最小高度：可隐藏时允许拖至 0F（Hidden），否则停在折叠高度。 */
+  private val minHeightPx: Float
+    get() = if (bottomSheetState.hideable) 0F else bottomSheetState.peekHeightUpdater.peekHeightPx
+
   override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
     if (!bottomSheetState.userScrollEnabled.value) return super.onPreScroll(available, source)
-    val min = bottomSheetState.peekHeightUpdater.peekHeightPx
+    val min = minHeightPx
     val max = bottomSheetState.showMaxHeight.floatValue
     val old = bottomSheetState.showHeight.floatValue
     // 先消耗手指向上的滑动
@@ -36,7 +40,7 @@ internal class BottomSheetNestedScrollConnection(
     source: NestedScrollSource
   ): Offset {
     if (!bottomSheetState.userScrollEnabled.value) return super.onPostScroll(consumed, available, source)
-    val min = bottomSheetState.peekHeightUpdater.peekHeightPx
+    val min = minHeightPx
     val max = bottomSheetState.showMaxHeight.floatValue
     val old = bottomSheetState.showHeight.floatValue
     // 只接管用户手指产生的剩余位移；列表的 SideEffect 惯性应在 onPostFling 以剩余速度一次性交接，
@@ -53,15 +57,23 @@ internal class BottomSheetNestedScrollConnection(
 
   override suspend fun onPreFling(available: Velocity): Velocity {
     if (!bottomSheetState.userScrollEnabled.value) return super.onPreFling(available)
-    val min = bottomSheetState.peekHeightUpdater.peekHeightPx
+    val min = minHeightPx
     val max = bottomSheetState.showMaxHeight.floatValue
     val current = bottomSheetState.showHeight.floatValue
     val isBetweenAnchors = current > min && current < max
-    val shouldExpandFromCollapsed = current <= min && available.y < 0F
-    if (!isBetweenAnchors && !shouldExpandFromCollapsed) {
+    val shouldExpandFromMin = current <= min && available.y < 0F
+    if (!isBetweenAnchors && !shouldExpandFromMin) {
+      val wasDragging = bottomSheetState.motionState is BottomSheetMotionState.Dragging
       when {
         current >= max -> bottomSheetState.completeDrag(BottomSheetAnchor.Expanded)
-        current <= min -> bottomSheetState.completeDrag(BottomSheetAnchor.Collapsed)
+        current <= min -> {
+          bottomSheetState.completeDrag(
+            if (bottomSheetState.hideable) BottomSheetAnchor.Hidden else BottomSheetAnchor.Collapsed
+          )
+          if (wasDragging && bottomSheetState.requestDismissOnDrag) {
+            bottomSheetState.onDismissRequest.invoke(bottomSheetState)
+          }
+        }
       }
       return Velocity.Zero
     }
@@ -75,7 +87,7 @@ internal class BottomSheetNestedScrollConnection(
 
   override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
     if (!bottomSheetState.userScrollEnabled.value) return super.onPostFling(consumed, available)
-    val min = bottomSheetState.peekHeightUpdater.peekHeightPx
+    val min = minHeightPx
     val max = bottomSheetState.showMaxHeight.floatValue
     val current = bottomSheetState.showHeight.floatValue
 

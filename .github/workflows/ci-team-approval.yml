@@ -1,0 +1,47 @@
+name: CI Team Approval
+run-name: CI approval for PR ${{ inputs.pr_number }}
+
+# PR 只能提供编号。成员查询凭据保留在仅允许 release 的环境中。
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 需要复核 CI 改动及团队审批的 PR 编号
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  verify:
+    name: Verify CI Team Approval
+    if: github.ref == 'refs/heads/release' && github.repository == 'RedrockMobile/CyxbsMobile'
+    concurrency:
+      group: ci-team-approval-${{ inputs.pr_number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: github-release-app
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/notifications
+      - uses: actions/create-github-app-token@v3
+        id: team
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_ENV_PRIVATE_KEY }}
+          permission-members: read
+      - uses: actions/github-script@v9
+        env:
+          TEAM_TOKEN: ${{ steps.team.outputs.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        with:
+          script: |
+            const { verifyApproval } = require('./.github/scripts/notifications/ci_approval.cjs');
+            await verifyApproval({ github, context }, process.env.PR_NUMBER);

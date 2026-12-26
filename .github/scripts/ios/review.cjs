@@ -3,7 +3,7 @@ const { request } = require('./app_store_connect.cjs');
 const { rejectionReasons } = require('./rejection.cjs');
 const { publishSymbols } = require('./release_symbols.cjs');
 
-// 每小时调度一次。按 Build 单独计数，接口异常也消耗预算，避免重复请求失效版本。
+// 按 Build 单独计数，手动和自动查询共用上限，接口异常也消耗一次预算。
 const maxChecks = 168;
 const symbolRetries = 3;
 const iosTitle = /^v(\d+\.\d+\.\d+)-([1-9]\d*)(?:-ios)?$/;
@@ -53,6 +53,8 @@ function submissionBody(review) {
   return [
     `<!-- cyxbs-ios-review ${versionId} ${buildId} ${appId} ${title} ${sourceSha} -->`,
     `<!-- cyxbs-ios-progress ${buildNumber} ${releaseTag} ${symbolsRunId} ${checks} ${outcome}${review.recoverySha ? ' ' + review.recoverySha : ''} -->`,
+    // 独立一行记录本轮运行，保留现有提审评论的版本、归档来源和计数格式。
+    ...(review.checkedBy ? [`<!-- cyxbs-ios-checked-by ${review.checkedBy} -->`] : []),
     `**iOS ${title.slice(1).split('-')[0]} (${buildNumber})** ${status}`,
     // 将文案与具体的 Apple Build 一起保存，每轮更新审核状态时原样带回。
     ...(review.githubNotes ? ['', review.githubNotes] : []),
@@ -69,7 +71,8 @@ async function reviewRecords(client, pr) {
     const [, versionId, buildId, appId, title, sourceSha] = marker;
     if (!iosTitle.test(title)) continue;
     const review = { number: pr.number, versionId, buildId, appId, title, sourceSha };
-    const progress = comment.body.split(/\r?\n/)[1]?.match(
+    const lines = comment.body.split(/\r?\n/, 3);
+    const progress = lines[1]?.match(
       /^<!-- cyxbs-ios-progress (\d+(?:\.\d+){0,2}) (\S+) (\d+) (\d+) (pending|uploaded|manual|replaced|DEVELOPER_REJECTED|METADATA_REJECTED|INVALID_BINARY|REJECTED)(?: ([a-f0-9]{40}))? -->$/,
     );
     if (progress) {
@@ -77,6 +80,8 @@ async function reviewRecords(client, pr) {
       if (recoverySha) review.recoverySha = recoverySha;
       if (releaseTag !== title && releaseTag !== title.replace(/-ios$/, '')) continue;
       Object.assign(review, { buildNumber, releaseTag, symbolsRunId, checks: Number(checks), outcome });
+      const checkedBy = lines[2]?.match(/^<!-- cyxbs-ios-checked-by (\d+) -->$/);
+      if (checkedBy) review.checkedBy = Number(checkedBy[1]);
       review.githubNotes = comment.body.replaceAll('\r\n', '\n').match(/^## iOS\n[\s\S]+/m)?.[0].trim();
     }
     const result = comments.find(c => c.body.startsWith(resultMarker(review)))?.body;
@@ -105,34 +110,40 @@ async function recordReview(client, review) {
   return true;
 }
 
-/** 按最近活动分页，提审/计数都会更新 PR。30 天窗口避免历史发版和失效评论造成永久空转。 */
-async function pendingReviews(client) {
+/** 只读取已合入的本仓库发版 PR。定向补查与全量补查共用相同的来源和有效期限制。 */
+async function pendingForPr(client, pr) {
+  const { owner, repo } = client.context.repo;
+  if (!pr.merged_at || pr.base.ref !== 'release' || pr.head.repo?.full_name !== `${owner}/${repo}`
+      || !(pr.head.ref === 'develop' || pr.head.ref.startsWith('ios-fix/'))) return [];
+  const since = Date.now() - 30 * 86400_000;
+  return (await reviewRecords(client, pr))
+    .filter(({ result, createdAt }) => !result && !(Date.parse(createdAt) < since))
+    .map(({ review }) => review);
+}
+
+/** 留空时扫描最近 30 天。自动查询带上启动时的次数，手动补查后到期的旧任务自动失效。 */
+async function pendingReviews(client, target = '') {
   const { github, context } = client;
-  const { owner, repo } = context.repo;
+  if (target) {
+    const match = /^#?([1-9]\d*)(?:\/([\w-]+)(?:\/(\d+))?)?$/.exec(target);
+    if (!match) throw new Error('请填写发版 PR 编号，或留空补查全部待审构建。');
+    const [, number, buildId, checks] = match;
+    const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: Number(number) });
+    return (await pendingForPr(client, pr)).filter(review =>
+      (!buildId || review.buildId === buildId) && (checks === undefined || review.checks === Number(checks)));
+  }
   const pages = github.paginate.iterator(github.rest.pulls.list, {
-    owner, repo, base: 'release', state: 'closed', sort: 'updated', direction: 'desc', per_page: 100,
+    ...context.repo, base: 'release', state: 'closed', sort: 'updated', direction: 'desc', per_page: 100,
   });
   const pending = [];
   const since = Date.now() - 30 * 86400_000;
   for await (const { data } of pages) {
     for (const pr of data) {
       if (Date.parse(pr.updated_at) < since) return pending;
-      if (!pr.merged_at || pr.head.repo?.full_name !== `${owner}/${repo}`
-          || !(pr.head.ref === 'develop' || pr.head.ref.startsWith('ios-fix/'))) continue;
-      for (const { review, result, createdAt } of await reviewRecords(client, pr)) {
-        if (!result && !(Date.parse(createdAt) < since)) pending.push(review);
-      }
+      pending.push(...await pendingForPr(client, pr));
     }
   }
   return pending;
-}
-
-/** 与登记任务共用串行队列，所有构建都已结束时才关闭整个定时工作流。 */
-async function stopIfIdle(client) {
-  if ((await pendingReviews(client)).length) return;
-  await client.github.rest.actions.disableWorkflow({
-    ...client.context.repo, workflow_id: 'ios-review.yml',
-  });
 }
 
 /** 等待中的状态不发评论。审核通过和实际可下载分开表述。 */
@@ -236,14 +247,28 @@ async function finishReview({ github, context }, pr, review, message, state) {
   });
 }
 
-/** 每次运行重读计数，避免手动重跑使用过期快照。先记次再请求，超时或进程中断也不会无限重试。 */
-async function notifyReview(client, target, readApple = request, upload = publishSymbols, wait = sleep) {
+/** 只对查询 Apple 的只读请求做短暂重试，三次尝试合计消耗一轮，避免重放发布操作。 */
+async function readReviewStatus(path, read = request, wait = sleep) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await read(path);
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await wait(10_000);
+    }
+  }
+}
+
+/** 每轮重读计数。只在仍需跟踪时返回已记次的审核记录，过期、重复或已结束时不再续查。 */
+async function notifyReview(client, target, readApple = readReviewStatus, upload = publishSymbols, wait = sleep) {
   const { github, context } = client;
   const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: target.number });
   const record = (await reviewRecords(client, pr)).find(({ review }) =>
     review.versionId === target.versionId && review.buildId === target.buildId);
-  if (!record || record.result) return;
+  if (!record || record.result || Date.parse(record.createdAt) < Date.now() - 30 * 86400_000) return;
   const { review, commentId } = record;
+  // 手动补查会更新次数，之前等待的任务即使同时到期，也不能重复查询或补传。
+  if (review.checks !== target.checks) return;
   const finish = (message, state) => finishReview(client, pr, review, message, state);
   const save = () => github.rest.issues.updateComment({
     ...context.repo, comment_id: commentId, body: submissionBody(review),
@@ -261,6 +286,7 @@ async function notifyReview(client, target, readApple = request, upload = publis
   if (review.outcome !== 'pending') return finish(reviewResult(review.outcome), review.outcome);
   if (review.checks >= maxChecks) return expired();
   review.checks++;
+  review.checkedBy = context.runId;
   await save();
   let result;
   try {
@@ -270,7 +296,7 @@ async function notifyReview(client, target, readApple = request, upload = publis
     console.warn(error.message);
     return expired();
   }
-  if (!result.message) return review.checks >= maxChecks ? expired() : undefined;
+  if (!result.message) return review.checks >= maxChecks ? expired() : review;
   if (!result.approved) {
     // 先保存拒审等最终结论，避免最后一次查询后评论失败，重跑时误报超时。
     review.outcome = result.state;
@@ -299,4 +325,4 @@ async function notifyReview(client, target, readApple = request, upload = publis
   return url ? finish(`✅ App Store 审核已通过。[下载 dSYM](${url})`) : manual();
 }
 
-module.exports = { recordReview, pendingReviews, notifyReview, stopIfIdle, readReview, reviewSource, createFixLabel, fixBranchName, fixSourceNumber };
+module.exports = { recordReview, pendingReviews, notifyReview, readReviewStatus, readReview, reviewSource, createFixLabel, fixBranchName, fixSourceNumber, maxChecks };

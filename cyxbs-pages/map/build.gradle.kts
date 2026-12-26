@@ -26,6 +26,7 @@ kotlin {
       implementation(projects.cyxbsComponents.utils)
       implementation(projects.cyxbsComponents.config)
       implementation(libs.okio)
+      implementation(libs.tilestream)
       implementation(libs.filekit.core)
       implementation(libs.filekit.dialogs.compose)
       implementation(projects.cyxbsComponents.account.api)

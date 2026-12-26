@@ -85,7 +85,8 @@ def publish(apk: Path, metadata: dict, notes: str, token: str,
         response = session.post(
             f"{BASE_URL}/upload_apk",
             files={"file": (upload_name, source, "application/octet-stream")},
-            timeout=(30, 18000),
+            # urllib3 在发完请求体后才切换到读取超时。给 APK 写入留 10 分钟，避免慢速上传在 30 秒时中断。
+            timeout=(600, 18000),
         )
     response.raise_for_status()
     uploaded = response.json()

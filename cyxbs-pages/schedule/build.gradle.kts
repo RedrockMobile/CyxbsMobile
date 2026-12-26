@@ -31,7 +31,8 @@ kotlin {
     noWebMain.dependencies {
       implementation(libs.filekit.dialogs.compose)
     }
-    webMain.dependencies {
+    // 只给已启用的平台添加依赖，避免为关闭的目标创建孤立源集。
+    findByName("webMain")?.dependencies {
       implementation(libs.filekit.core)
     }
     androidMain.dependencies {
@@ -40,7 +41,7 @@ kotlin {
       implementation(libs.ktor.client.okhttp)
     }
     // Desktop durable Room owner 以 FileKit filesDir 固定业务数据库位置，不依赖 cwd 或临时目录。
-    desktopMain.dependencies {
+    findByName("desktopMain")?.dependencies {
       implementation(libs.filekit.core)
       implementation(libs.ktor.client.okhttp)
     }

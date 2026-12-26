@@ -1,8 +1,20 @@
 name: Android CI
 description: 安装 Android 构建所需的 JDK、Python 和 Gradle 缓存工具
+inputs:
+  warm:
+    description: 为 develop 生成完整的 Android 依赖缓存
+    default: 'false'
+  force:
+    description: 仅在 develop 手动刷新下载缓存时启用
+    default: 'false'
 runs:
   using: composite
   steps:
+    - name: 仅启用 Android 构建目标
+      shell: bash
+      # 日常、发版和预热共用同一配置。仅影响当前任务后续的 Gradle 调用。
+      run: |
+        echo "GRADLE_OPTS=${GRADLE_OPTS:-} -Dorg.gradle.project.cyxbs.multiplatform.ios=false -Dorg.gradle.project.cyxbs.multiplatform.web=false -Dorg.gradle.project.cyxbs.multiplatform.desktop=false" >> "$GITHUB_ENV"
     - uses: actions/setup-java@v6
       with:
         distribution: temurin
@@ -10,19 +22,9 @@ runs:
     - uses: actions/setup-python@v7
       with:
         python-version: '3.11'
-    - uses: gradle/actions/setup-gradle@v6
+    - uses: ./.github/actions/setup-gradle
       with:
-        # 日常 PR 复用构建结果，跳过包含测试签名配置的 Groovy 脚本缓存。
-        cache-read-only: false
-        gradle-home-cache-excludes: caches/*/groovy-dsl
-        # 发版候选构建会注入客户端 SDK 配置，只缓存下载的依赖和 Gradle 发行包。
-        cache-disabled: ${{ github.base_ref == 'release' }}
-    - name: 复用 Android 发版依赖和 Gradle 发行包
-      if: github.base_ref == 'release'
-      uses: actions/cache@v5
-      with:
-        # 排除工作区签名文件、编译后的脚本和可能含正式配置的任务输出。
-        path: |
-          ~/.gradle/caches/modules-2
-          ~/.gradle/wrapper/dists
-        key: android-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
+        warm: ${{ inputs.warm }}
+        force: ${{ inputs.force }}
+        # 发版候选会注入客户端 SDK 参数，不缓存编译脚本和任务输出。
+        dependencies-only: ${{ github.base_ref == 'release' }}

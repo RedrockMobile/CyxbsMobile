@@ -1,0 +1,34 @@
+name: Build cache
+description: 精确命中时沿用原快照，输入变化时从兼容的旧快照补齐
+inputs:
+  path:
+    description: 仅包含可共享的构建缓存
+    required: true
+  scope:
+    description: 缓存类别和兼容的工具链
+    required: true
+  fingerprint:
+    description: 当前构建输入摘要
+    required: true
+  force:
+    description: 手动刷新时另存一份，旧快照留到构建成功后清理
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    # 先只查同一份输入，在 PR 的旧快照与 develop 的精确命中间优先选后者。
+    - uses: actions/cache/restore@v5
+      id: lookup
+      if: inputs.force != 'true'
+      with:
+        path: ${{ inputs.path }}
+        lookup-only: true
+        key: ${{ inputs.scope }}|${{ inputs.fingerprint }}|lookup
+        restore-keys: ${{ inputs.scope }}|${{ inputs.fingerprint }}|
+    - uses: actions/cache@v5
+      with:
+        path: ${{ inputs.path }}
+        # 命中时使用实际键，避免每个 PR 都另存全量副本。未命中时仅在任务成功后保存。
+        key: ${{ steps.lookup.outputs.cache-matched-key || format('{0}|{1}|{2}.{3}', inputs.scope, inputs.fingerprint, github.run_id, github.run_attempt) }}
+        # PR 内的宽泛匹配会先于默认分支的精确匹配。已定位到原键时不要回退到其他版本。
+        restore-keys: ${{ steps.lookup.outputs.cache-matched-key || format('{0}|', inputs.scope) }}

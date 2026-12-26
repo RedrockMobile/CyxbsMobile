@@ -1,0 +1,85 @@
+name: iOS Review · Check
+on:
+  workflow_call:
+    secrets:
+      ASC_KEY_ID:
+        required: true
+      ASC_PRIVATE_KEY:
+        required: true
+    inputs:
+      review:
+        type: string
+        required: true
+    outputs:
+      next:
+        value: ${{ jobs.notify.outputs.next }}
+
+jobs:
+  wait:
+    name: iOS / Wait 60 min
+    if: fromJSON(inputs.review).waitFrom > 0
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # 新补查可以替换旧等待，重试中的旧任务不能反过来取消新补查。查询前还会核对原构建和计数。
+    concurrency:
+      group: ios-review-delay-${{ fromJSON(inputs.review).number }}/${{ fromJSON(inputs.review).buildId }}
+      cancel-in-progress: ${{ github.run_attempt == 1 }}
+    environment:
+      name: github-ios-review-delay
+      deployment: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 核实本轮已等待满 60 分钟
+        uses: actions/github-script@v9
+        env:
+          WAIT_FROM: ${{ fromJSON(inputs.review).waitFrom }}
+        with:
+          script: |
+            const { verifyReviewDelay } = require('./.github/scripts/ios/review_delay.cjs');
+            verifyReviewDelay(Number(process.env.WAIT_FROM));
+
+  notify:
+    name: iOS / Check Review
+    needs: wait
+    # 仅手动补查首轮允许跳过等待。取消或计时失败时不接触 Apple 密钥。
+    if: >-
+      !cancelled() && (needs.wait.result == 'success' ||
+      (needs.wait.result == 'skipped' && fromJSON(inputs.review).waitFrom == 0))
+    concurrency:
+      group: ios-app-store-review-${{ fromJSON(inputs.review).number }}-${{ fromJSON(inputs.review).buildId }}
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: github-ios-distribution
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    outputs:
+      next: ${{ steps.check.outputs.next }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ios
+      - name: 查询 App Store 正式审核结果并通知 PR 作者和合并人
+        id: check
+        uses: actions/github-script@v9
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          REVIEW: ${{ inputs.review }}
+        with:
+          script: |
+            // 缺少环境配置时立即失败，不消耗查询次数，交给上层任务提供补查入口。
+            const { required } = require('./.github/scripts/ios/app_store_connect.cjs');
+            required('ASC_KEY_ID');
+            required('ASC_PRIVATE_KEY');
+            const { runReviewRound } = require('./.github/scripts/ios/review_delay.cjs');
+            const next = await runReviewRound({ github, context, core }, JSON.parse(process.env.REVIEW));
+            if (next) core.setOutput('next', next);

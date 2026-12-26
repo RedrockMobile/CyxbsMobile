@@ -25,7 +25,8 @@ kotlin {
         api(it)
       }
     }
-    desktopMain.dependencies {
+    // CI 可单独关闭 Desktop，此时 Gradle 不会生成 desktopMain 访问器。
+    findByName("desktopMain")?.dependencies {
       implementation(libs.filekit.core)
     }
     findByName("webMain")?.dependencies {

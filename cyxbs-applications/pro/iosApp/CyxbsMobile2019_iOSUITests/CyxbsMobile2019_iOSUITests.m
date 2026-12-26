@@ -83,7 +83,7 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
 #endif
 }
 
-/// 账号组验证退出重登，日程组使用自己的全新模拟器登录一次即可。
+/// 完整测试从这里退出并重新登录，后续课表和日程场景共用重登后的会话。
 - (void)relogin {
     [self tapWhenReady:[self element:@"home_nav_mine" type:XCUIElementTypeAny]];
     // 共用「我的」页标识，避免用固定坐标点到转场前的页面。
@@ -249,12 +249,29 @@ static NSString *const LoginAgreementTimeout = @"等待隐私确认按钮超时"
     [self waitForExpectations:@[visible] timeout:AppFlowTimeout];
 }
 
-/// 抽屉标题栏自带展开动作，摘要内容随日程变化时仍能准确定位。
+/// 先确认课表已展开，再按实际标题决定是否回到测试计划的本周。
 - (void)openWeek {
     [self waitForHomeNav];
-    [self tapWhenReady:[self element:@"home_course_header" type:XCUIElementTypeAny]];
-    if (![self.app.staticTexts[@"第六周"] waitForExistenceWithTimeout:8]) [self tapWhenReady:[self button:@"回到本周"]];
-    [self text:@"第六周"];
+    XCUIElement *header = [self readyToTap:[self element:@"home_course_header" type:XCUIElementTypeAny]];
+    // 折叠时网格仍在无障碍树中。完整匹配内层标题，排除首页的「第六周 周六」等日期。
+    NSArray<NSString *> *titles = [self weekTitles];
+    NSString *current = titles[[self.plan[@"current"] unsignedIntegerValue]];
+    NSPredicate *week = [NSPredicate predicateWithFormat:@"label IN %@", titles];
+    XCUIElement *title = [self.app.staticTexts matchingPredicate:week].firstMatch;
+    CGFloat collapsedY = CGRectGetMinY(header.frame);
+    [header tap];
+    if (![title waitForExistenceWithTimeout:8]) {
+        // 只有标题栏仍停在收起位置时才补点一次，避免在展开动画中误触其他控件。
+        [self readyToTap:header];
+        if (fabs(CGRectGetMinY(header.frame) - collapsedY) <= 1 && !title.exists) {
+            NSLog(@"课表仍收起，重新点击标题栏");
+            [header tap];
+        }
+    }
+    XCTAssertTrue([self waitForStableElement:title requireHittable:NO timeout:AppFlowTimeout],
+                  @"课表未展开或周次标题未停稳");
+    if (![title.label isEqualToString:current]) [self tapWhenReady:[self button:@"回到本周"]];
+    [self text:current];
     [self waitForLayout:[self text:@"周三"]];
 }
 

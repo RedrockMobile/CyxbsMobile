@@ -111,11 +111,11 @@ module.exports = async function postReleaseSummary({ github, context, core }) {
       if (process.env.IOS_BUILD_REUSE_RESULT === 'success' && process.env.IOS_REBUILD_FROM) {
         const source = process.env.IOS_REBUILD_FROM;
         const reason = source === plan.version ? '当前提交没有可复用的日常包' : `develop 版本 ${source} 与目标版本不同`;
-        lines.push(`${reason}。合入 release 后，Xcode Cloud 将按当前提交构建 **${plan.version}**，直接提交 App Store 审核，不申请外测。`);
+        lines.push(`${reason}。勾选发版内测可提前构建 **${plan.version}**。合入后优先复用同一提交的内测包，无可用包时再打包提审。`);
       } else if (process.env.IOS_BUILD_REUSE_RESULT === 'success') {
         const dailyUrl = `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${process.env.IOS_DAILY_RUN_ID}`;
-        lines.push(`可以复用 **${iosVersion}**。外测开放后，在 **TestFlight → 掌上重邮** 安装，或在「之前的构建版本」中按编号选择。`,
-          `暂时找不到这个包时，请查看 [develop 的外测任务](${dailyUrl}) 和 Apple 审核状态。`);
+        lines.push(`可以复用 **${iosVersion}**。勾选发版内测后，内部测试员可在 **TestFlight → 掌上重邮** 按编号安装。`,
+          `[查看 develop 的归档和分发记录](${dailyUrl})`);
       } else {
         lines.push('尚未确认能否复用 TestFlight 包，请查看 `iOS / Check Release Build Reuse` 日志。');
       }

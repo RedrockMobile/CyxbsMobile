@@ -1,0 +1,64 @@
+name: Retry Unassigned Jobs
+
+on:
+  workflow_run:
+    workflows:
+      - Development PR CI
+      - Release Candidate
+      - Shared Build Cache
+      - Clean PR Caches
+      - Deploy Compose WASM to GitHub Pages
+      - iOS App Store Review
+    types: [completed]
+
+jobs:
+  plan:
+    name: Check Runner Allocation
+    # 第一次执行加五次重试。第六次执行失败后不再申请机器，主动取消也不触发。
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt <= 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    outputs:
+      plan: ${{ steps.check.outputs.plan }}
+    steps:
+      # 检查和重试都固定使用同一份默认分支脚本，不执行 PR 的代码。
+      - &checkout-runner
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/runner
+      - id: check
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { planRetry } = require('./.github/scripts/runner/retry.cjs');
+            const plan = await planRetry({ github, context, core });
+            if (plan) core.setOutput('plan', plan);
+
+  retry:
+    name: Retry Unassigned Jobs
+    needs: plan
+    # 分配失败后直接申请，不额外计时。仅重试任务持有 Actions 写权限。
+    if: needs.plan.outputs.plan != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - *checkout-runner
+      - uses: actions/github-script@v9
+        env:
+          RETRY_PLAN: ${{ needs.plan.outputs.plan }}
+        with:
+          script: |
+            const { retryUnassigned } = require('./.github/scripts/runner/retry.cjs');
+            await retryUnassigned({ github, context, core }, JSON.parse(process.env.RETRY_PLAN));

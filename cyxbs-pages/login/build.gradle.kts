@@ -23,7 +23,8 @@ kotlin {
     commonTest.dependencies {
       implementation(kotlin("test"))
     }
-    desktopTest.dependencies {
+    // 移动端 CI 不创建 Desktop 测试源集。
+    findByName("desktopTest")?.dependencies {
       implementation(libs.kotlinx.coroutines.test)
     }
     androidMain.dependencies {

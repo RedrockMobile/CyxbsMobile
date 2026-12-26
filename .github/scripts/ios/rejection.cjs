@@ -18,7 +18,7 @@ async function checkDistribution(appId, fix, read = request) {
   if (data.length > 1 || links?.next) throw new Error('存在多个被拒的 iOS 版本，请核对 App Store Connect。');
   const [version] = data;
   if (!fix) {
-    if (version) throw new Error(`iOS ${version.attributes.versionString} 被拒，暂停 develop 归档、外测和正式提审。请处理原发版 PR 的拒审通知。`);
+    if (version) throw new Error(`iOS ${version.attributes.versionString} 被拒，暂停 develop 归档、内外测分发和正式提审。请处理原发版 PR 的拒审通知。`);
     return;
   }
   if (appId !== fix.appId || !version || version.id !== fix.versionId || version.attributes.versionString !== fix.version
