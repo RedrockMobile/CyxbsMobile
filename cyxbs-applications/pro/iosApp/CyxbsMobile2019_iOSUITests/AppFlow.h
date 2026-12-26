@@ -32,6 +32,8 @@ static const NSTimeInterval AppFlowTimeout = 30;
 
 /// 按下发节次、周次和重叠关系检查网格。
 @interface CyxbsMobile2019_iOSUITests (Courses)
+/// 课表页标题按页码排列，第 0 页是整学期。展开判断与翻页校验共用。
+- (NSArray<NSString *> *)weekTitles;
 - (void)verifyCourses;
 @end
 

@@ -1,0 +1,135 @@
+name: iOS Release Internal Testing
+
+# 两种事件都只从默认分支运行。PR 工作流和评论都不能指定要执行的脚本。
+on:
+  workflow_run:
+    workflows: [Release Candidate]
+    types: [completed]
+  issue_comment:
+    types: [edited]
+
+permissions: {}
+
+jobs:
+  request:
+    name: iOS / Post Internal Testing Request
+    if: >-
+      github.event_name == 'workflow_run' && github.ref == 'refs/heads/develop' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == 'develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/ios
+            .github/scripts/release
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const { postRequest } = require('./.github/scripts/ios/release_internal.cjs');
+            await postRequest({ github, context });
+
+  confirm:
+    name: iOS / Verify Internal Testing Request
+    if: >-
+      github.event_name == 'issue_comment' && github.ref == 'refs/heads/develop' &&
+      github.event.issue.pull_request && github.event.comment.user.login == 'github-actions[bot]' &&
+      startsWith(github.event.comment.body, '<!-- cyxbs-release-internal ') &&
+      contains(github.event.comment.body, '- [x] 发起本次发版的 TestFlight 内测')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # 创建固定标签的权限仅供此任务使用，不接触 Apple 密钥。
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    outputs:
+      target: ${{ steps.verify.outputs.target }}
+    steps:
+      - *checkout
+      - id: verify
+        uses: actions/github-script@v9
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          script: |
+            const { prepareInternal } = require('./.github/scripts/ios/release_internal.cjs');
+            const target = await prepareInternal({ github, context });
+            if (target) core.setOutput('target', target);
+            else core.info('勾选已失效，请等待最新候选检查通过后重新勾选。');
+
+  internal:
+    name: iOS / Distribute Release to Internal Testers
+    needs: confirm
+    if: needs.confirm.outputs.target != ''
+    # 与正式发版共用同一把锁。合入时如果内测仍在归档，先等记录保存再决定是否重打。
+    concurrency:
+      group: ios-release-build-${{ github.event.issue.number }}-${{ github.sha }}
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    environment: github-ios-distribution
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - *checkout
+      - id: select
+        name: 查找可复用的日常包和发版内测包
+        uses: actions/github-script@v9
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ needs.confirm.outputs.target }}
+        with:
+          script: |
+            const { selectInternalBuild } = require('./.github/scripts/ios/release_internal.cjs');
+            const plan = await selectInternalBuild({ github, context }, JSON.parse(process.env.TARGET));
+            if (plan) core.setOutput('plan', plan);
+            else core.info('请求已失效，跳过本次内测。');
+      - id: build
+        if: steps.select.outputs.plan != ''
+        name: 核对已有构建或按发版标题归档
+        uses: actions/github-script@v9
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          XCODE_CLOUD_WORKFLOW_ID: ${{ vars.CYXBS_XCODE_CLOUD_WORKFLOW_ID }}
+          PLAN: ${{ steps.select.outputs.plan }}
+          TESTFLIGHT_INTERNAL_GROUP_ID: ${{ vars.CYXBS_TESTFLIGHT_INTERNAL_GROUP_ID }}
+        with:
+          script: |
+            const { buildInternal } = require('./.github/scripts/ios/release_internal.cjs');
+            const build = await buildInternal({ github, context, core }, JSON.parse(process.env.PLAN));
+            if (build) core.setOutput('build', build);
+            else core.info('请求已失效，停止等待，不分发旧包。');
+      - uses: actions/upload-artifact@v7
+        if: steps.build.outputs.artifact != ''
+        with:
+          name: ${{ steps.build.outputs.artifact }}
+          path: ${{ runner.temp }}/internal-build.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+      - name: 复核 PR 后仅加入内部测试组
+        if: steps.build.outputs.build != ''
+        uses: actions/github-script@v9
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          TESTFLIGHT_INTERNAL_GROUP_ID: ${{ vars.CYXBS_TESTFLIGHT_INTERNAL_GROUP_ID }}
+          BUILD_RECORD: ${{ steps.build.outputs.build }}
+        with:
+          script: |
+            const { distributeInternal } = require('./.github/scripts/ios/release_internal.cjs');
+            await distributeInternal({ github, context, core }, JSON.parse(process.env.BUILD_RECORD));

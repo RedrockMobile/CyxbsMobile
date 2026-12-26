@@ -12,6 +12,12 @@ android {
     targetSdk = libs.versions.android.targetSdk.get().toInt()
   }
 
+  // 与正式包共进程时，必须裁掉测试 APK 未使用的 Startup 类，避免覆盖正式包的初始化实现。
+  buildTypes.named("debug") {
+    isMinifyEnabled = true
+    proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+  }
+
   compileOptions {
     val javaVersion = JavaVersion.toVersion(libs.versions.javaTarget.get())
     sourceCompatibility = javaVersion
@@ -20,9 +26,9 @@ android {
 }
 
 dependencies {
-  // 仅保留 Runner 和 UI Automator，避免测试 APK 带入 App 已有的协程实现。
   implementation(libs.androidx.test.runner)
-  implementation("androidx.test.uiautomator:uiautomator:2.3.0")
+  implementation(libs.androidx.test.uiautomator)
+  implementation(libs.okhttp)
 }
 
 // Android 要求跨 APK 的 instrumentation 与被测 Release 应用使用同一证书。

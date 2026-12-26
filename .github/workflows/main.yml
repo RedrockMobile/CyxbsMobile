@@ -128,6 +128,9 @@ jobs:
   ios_test:
     name: iOS
     uses: ./.github/workflows/ios-test.yml
+    with:
+      # 日常检查只申请一次 Mac。发版候选继续使用独立测试机。
+      single_runner: true
 
   pr_checks:
     name: Check PR Results

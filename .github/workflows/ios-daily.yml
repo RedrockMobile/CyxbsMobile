@@ -18,7 +18,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      requested: ${{ steps.check.outputs.result }}
+      targets: ${{ steps.check.outputs.result }}
       pr: ${{ steps.merge.outputs.pr }}
     steps:
       - uses: actions/checkout@v7
@@ -28,7 +28,7 @@ jobs:
           sparse-checkout: |
             .github/scripts/ios
             .github/scripts/release
-      # 自动回写、普通 push 和修复同步均不触发外测。
+      # 自动回写、普通 push 和修复同步均不触发 TestFlight 分发。
       - id: merge
         name: 核对 develop 合入提交
         env:
@@ -44,19 +44,20 @@ jobs:
         with:
           script: |
             context.payload.pull_request = JSON.parse(process.env.MERGED_PR);
-            const { approved } = require('./.github/scripts/ios/testflight_request.cjs');
-            return await approved({ github, context });
+            const { approvedTargets } = require('./.github/scripts/ios/testflight_request.cjs');
+            return await approvedTargets({ github, context });
 
   archive:
     name: iOS / Archive for TestFlight
     needs: confirm
-    if: needs.confirm.outputs.requested == 'true'
+    if: needs.confirm.outputs.targets != '' && needs.confirm.outputs.targets != '[]'
     runs-on: ubuntu-latest
     # Cloud 最多等待 4 小时，Apple 处理 Build 最多 30 分钟，另留 30 分钟给前后步骤。
     timeout-minutes: 300
     environment: github-ios-distribution
     outputs:
       build_id: ${{ steps.archive.outputs.build_id }}
+      build_number: ${{ steps.archive.outputs.build_number }}
       archive_action_id: ${{ steps.archive.outputs.archive_action_id }}
     steps:
       - uses: actions/checkout@v7
@@ -97,7 +98,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  # 上传符号与外测并行，发版复用同一包时，无需再次上传。
+  # 上传符号与分发并行，发版复用同一包时，无需再次上传。
   bugly:
     name: iOS
     needs: archive
@@ -106,16 +107,22 @@ jobs:
     with:
       archive_action_id: ${{ needs.archive.outputs.archive_action_id }}
       build_id: ${{ needs.archive.outputs.build_id }}
+      build_number: ${{ needs.archive.outputs.build_number }}
     secrets:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
       BUGLY_IOS_APP_KEY: ${{ secrets.BUGLY_IOS_APP_KEY }}
 
-  # 外测失败可单独重跑。正式发版只等 archive，不依赖测试组配置和外测审核。
+  # 两组共用一个 Build 和测试说明，依次分发避免重复创建说明。任一组失败可单独重跑。
   distribute:
-    name: iOS / Distribute via TestFlight
+    name: iOS / Distribute via TestFlight (${{ matrix.target }})
     needs: [confirm, archive]
     if: needs.archive.outputs.build_id != ''
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        target: ${{ fromJSON(needs.confirm.outputs.targets) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: github-ios-distribution
@@ -125,12 +132,14 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: .github/scripts/ios
-      - name: 仅为当前 develop 提交申请 TestFlight 外测
+      - name: 仅向勾选的测试组分发当前 develop 提交
         env:
           GH_TOKEN: ${{ github.token }}
           MERGED_PR: ${{ needs.confirm.outputs.pr }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          TESTFLIGHT_TARGET: ${{ matrix.target }}
+          TESTFLIGHT_INTERNAL_GROUP_ID: ${{ vars.CYXBS_TESTFLIGHT_INTERNAL_GROUP_ID }}
           TESTFLIGHT_BETA_GROUP_ID: ${{ vars.CYXBS_TESTFLIGHT_BETA_GROUP_ID }}
           TESTFLIGHT_BUILD_ID: ${{ needs.archive.outputs.build_id }}
         run: node .github/scripts/ios/testflight.cjs distribute

@@ -1,9 +1,12 @@
 """验证共享快照失效和删除范围，不访问 GitHub。"""
 
+import json
+import os
 import unittest
+from unittest.mock import patch
 
 from keys import native_versions
-from shared import ANDROID, IOS, REF, missing, obsolete
+from shared import ANDROID, IOS, REF, main, missing, obsolete
 
 
 def entry(key, number=1, ref=REF, size=100):
@@ -67,3 +70,19 @@ class SharedCacheTest(unittest.TestCase):
         self.assertEqual(obsolete(entries, "2.1", ANDROID), [1])
         self.assertEqual(obsolete(entries, "2.1", IOS), [2])
         self.assertEqual(obsolete(entries, "2.1", ANDROID | IOS), [1, 2])
+
+    def test_retried_cleanup_uses_each_build_attempt(self):
+        """单独重跑清理时只认各平台成功预热的编号，没有成功输出则跳过该平台。"""
+        entries = [
+            entry("cyxbs-gradle|Linux-X64|w|a|1.1", 1),
+            entry("cyxbs-gradle|macOS-ARM64|w|a|1.1", 2),
+            entry("cyxbs-gradle|Linux-X64|w|b|2.1", 3),
+            entry("cyxbs-gradle|macOS-ARM64|w|b|2.2", 4),
+        ]
+        data = "\n".join(map(json.dumps, entries))
+        for ios, deleted in [("2.2", ["1", "2"]), ("", ["1"])]:
+            with patch.dict(os.environ, GITHUB_REPOSITORY="team/app", ANDROID_GENERATION="2.1", IOS_GENERATION=ios), \
+                    patch("sys.argv", ["shared.py", "cleanup"]), \
+                    patch("subprocess.check_output", return_value=data), patch("subprocess.run") as run:
+                main()
+                self.assertEqual([call.args[0][-1].split("/")[-1] for call in run.call_args_list], deleted)

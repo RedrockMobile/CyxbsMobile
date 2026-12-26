@@ -1,0 +1,16 @@
+name: CI Approval Event
+# 只传 PR 编号。评审结果、成员身份以及提交号都由受保护工作流通过 API 重新读取。
+run-name: ${{ github.event.pull_request.number }}
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+jobs:
+  signal:
+    name: Notify CI Security Review
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo '通知受保护工作流复核当前 PR 的审批。'

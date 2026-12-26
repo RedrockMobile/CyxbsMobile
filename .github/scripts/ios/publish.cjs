@@ -6,6 +6,7 @@ const { request, required } = require('./app_store_connect.cjs');
 const { checkDistribution, rejectionReasons } = require('./rejection.cjs');
 const { fixSourceNumber } = require('./review.cjs');
 const { isDailyBuildExpired } = require('./release_candidate.cjs');
+const { readInternalBuild } = require('./release_internal_build.cjs');
 const { archiveVersion, cloudBuildId, readBuildDetails } = require('./xcode_cloud_candidate.cjs');
 
 const automaticRelease = 'AFTER_APPROVAL';
@@ -15,6 +16,13 @@ const candidateArtifact = 'ios-release-candidate';
 /** 恢复入口允许 release 已前进，检查过程中仍只执行本次受保护分支上的脚本。 */
 function recovering() {
   return process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' && process.env.GITHUB_REF === 'refs/heads/release';
+}
+
+/** 内测与正式发布都按仓库统一规则解析 PR。标题和文案只通过标准输入传递。 */
+function releasePlan(pr) {
+  return JSON.parse(execFileSync('python3', ['-m', 'release.pr'], {
+    cwd: join(__dirname, '..'), input: JSON.stringify(pr), encoding: 'utf8',
+  }));
 }
 
 /** 读取合入 PR 的发版范围；选中 iOS 时核对源码树与 Cloud 归档提交一致。 */
@@ -30,12 +38,7 @@ function readMergedRelease() {
       || !/^[0-9a-f]{40}$/.test(source) || !/^[0-9a-f]{40}$/.test(merge)) {
     throw new Error('iOS 提审要求本仓库正式发版或补发 PR 已合入 release。');
   }
-  // 在脚本根目录加载双端共用的 PR 解析器，主进程仍在仓库根目录核对提交。
-  const plan = JSON.parse(execFileSync('python3', ['-m', 'release.pr'], {
-    cwd: join(__dirname, '..'),
-    input: JSON.stringify(pr),
-    encoding: 'utf8',
-  }));
+  const plan = releasePlan(pr);
   if (plan.ios === null) return { pr, plan };
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   const parents = git('rev-list', '--parents', '-n', '1', merge).split(' ');
@@ -93,7 +96,7 @@ function readCandidate(pr, plan, fix) {
         || candidate.version !== plan.version || candidate.releaseTag !== plan.tag
         || candidate.releaseNotesSha256 !== notesHash
         || candidate.workflowRunId !== String(latest.id)) {
-      throw new Error('iOS 归档计划与合并 PR 的编号、提交、版本或文案不一致。');
+      throw new Error('iOS 归档计划与 PR 的编号、提交、版本或文案不一致。');
     }
     if (candidate.rebuild === true) {
       // 恢复时 Android 可能已经预增版本，只读取原提交的版本文件，不检出旧发布脚本。
@@ -106,6 +109,7 @@ function readCandidate(pr, plan, fix) {
     } else if (!candidate.dailyRunId || !candidate.cloudRunId || !candidate.buildId || !candidate.buildNumber) {
       throw new Error('缺少已核验的日常构建记录。');
     }
+    // 候选附件只描述发版计划，不能指定受保护工作流用于复用的内测归档。
     return candidate;
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -113,8 +117,7 @@ function readCandidate(pr, plan, fix) {
 }
 
 /** 用轻量标签固定 PR 已测源码，避免 Android 同步下一版本或 develop 新合入改变 Cloud 构建内容。 */
-async function pinRelease({ github, context }, pr, plan) {
-  const tag = `ios-release-pr-${pr.number}-${plan.tag.slice(1).replace(/-ios$/, '')}`;
+async function pinRelease({ github, context }, pr, plan, tag = `ios-release-pr-${pr.number}-${plan.tag.slice(1).replace(/-ios$/, '')}`) {
   const ref = `tags/${tag}`;
   const sha = pr.head.sha;
   const { data } = await github.rest.git.listMatchingRefs({ ...context.repo, ref });
@@ -136,7 +139,10 @@ async function planReleaseArchive(client, pr, plan, candidate) {
 /** 合入后先核对 PR 与候选清单，再决定是否提交独立归档。 */
 async function prepareRelease(client) {
   const { pr, plan } = readMergedRelease();
-  return planReleaseArchive(client, pr, plan, readCandidate(pr, plan));
+  const target = await planReleaseArchive(client, pr, plan, readCandidate(pr, plan));
+  // 日常包无法复用时，先查同一版本、同一提交已完成的内测归档。
+  if (target) target.internalBuild = await readInternalBuild(client, pr, plan.version);
+  return target;
 }
 
 /** 重打时只允许使用本次独立归档的同提交、同版本 Build，重跑提审不再触发 Cloud。 */
@@ -365,4 +371,5 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { resubmitFix, prepareRelease, pinRelease, planReleaseArchive, resolveBuild, readMergedRelease, readVerifiedApp };
+module.exports = { resubmitFix, prepareRelease, pinRelease, planReleaseArchive, resolveBuild, readMergedRelease, readVerifiedApp,
+  releasePlan, readCandidate };

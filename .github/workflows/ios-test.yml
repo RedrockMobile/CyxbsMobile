@@ -6,7 +6,14 @@ on:
       app_size:
         description: Release 模拟器应用大小，含 Widget
         value: ${{ jobs.build.outputs.app_size }}
+      cache_generation:
+        description: 实际生成共享缓存的运行编号和尝试次数
+        value: ${{ jobs.build.outputs.cache_generation }}
     inputs:
+      single_runner:
+        description: 在构建机上用一台模拟器串行运行全部场景
+        type: boolean
+        default: false
       cache_only:
         description: 仅预热共享缓存，不上传测试包或运行模拟器
         type: boolean
@@ -29,11 +36,12 @@ permissions:
 
 jobs:
   build:
-    name: Build Release Simulator App
+    name: ${{ inputs.single_runner && 'Build and Test Release Simulator App' || 'Build Release Simulator App' }}
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: ${{ inputs.single_runner && 150 || 120 }}
     outputs:
       app_size: ${{ steps.size.outputs.app_size }}
+      cache_generation: ${{ github.run_id }}.${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -44,10 +52,13 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: python3 .github/scripts/release/version.py ios --release-tag "$RELEASE_TAG"
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
+      - name: 使用 macOS 镜像预装的 JDK 21
+        # 固定使用 ARM64 镜像自带的 JDK，避免构建前依赖 Adoptium 的版本查询接口。
+        run: |
+          jdk="${JAVA_HOME_21_arm64:?macOS 镜像缺少预装的 JDK 21}"
+          "$jdk/bin/java" -version
+          echo "JAVA_HOME=$jdk" >> "$GITHUB_ENV"
+          echo "$jdk/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/setup-gradle
         with:
           warm: ${{ inputs.cache_only }}
@@ -96,7 +107,7 @@ jobs:
         run: |
           # 让 xcodebuild 的失败穿过日志管道，避免格式化成功掩盖构建失败。
           set -o pipefail
-          # 构建机不启动设备，测试机通过 xctestrun 复用同一次构建。
+          # 编译结束后再启动设备，两种运行方式都通过 xctestrun 复用同一次构建。
           python3 .github/mock-test/run.py ios --action build-for-testing \
             --destination "generic/platform=iOS Simulator" --derived-data "$RUNNER_TEMP/DerivedData" 2>&1 \
             | tee "$RUNNER_TEMP/ios-build.log" | xcbeautify --quiet --is-ci
@@ -119,7 +130,7 @@ jobs:
           fi
           python3 .github/scripts/ios/build_summary.py | tee -a "$GITHUB_STEP_SUMMARY"
       - name: 打包应用、测试程序和 Mock 后端
-        if: ${{ !inputs.cache_only }}
+        if: ${{ !inputs.cache_only && !inputs.single_runner }}
         working-directory: ${{ runner.temp }}/DerivedData/Build/Products
         # 只带上同一提交的 Mock 脚本和数据，两个模拟器任务解包后即可运行，无需再检出仓库。
         run: |
@@ -127,7 +138,7 @@ jobs:
             -C "$GITHUB_WORKSPACE/.github" mock-test/run.py mock-test/scenarios.py \
             mock-test/schedules.py mock-test/ios_diagnostics.py mock-test/fixtures/course.json
       - uses: actions/upload-artifact@v7
-        if: ${{ !inputs.cache_only }}
+        if: ${{ !inputs.cache_only && !inputs.single_runner }}
         with:
           name: ios-ui
           path: ${{ runner.temp }}/ios-ui.tar
@@ -145,9 +156,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true
+      - name: 释放编译内存并在同一台模拟器串行测试登录、课表、清单和事务
+        if: inputs.single_runner && !inputs.cache_only
+        id: serial
+        timeout-minutes: 30
+        run: python3 -u .github/scripts/ios/serial_simulator.py
+      - name: 保存完整测试日志和失败现场
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.serial.outcome != 'skipped' && inputs.single_runner }}
+        with:
+          name: ios-simulator-all
+          path: ${{ runner.temp }}/ios-all/
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
 
   simulator:
-    if: ${{ !inputs.cache_only }}
+    if: ${{ !inputs.cache_only && !inputs.single_runner }}
     name: Test · ${{ matrix.title }}
     needs: build
     runs-on: macos-26

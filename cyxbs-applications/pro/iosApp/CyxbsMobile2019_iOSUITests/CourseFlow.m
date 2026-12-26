@@ -2,11 +2,16 @@
 
 @implementation CyxbsMobile2019_iOSUITests (Courses)
 
+/// 与模拟课表的 16 个教学周对应，数组下标就是课表页码。
+- (NSArray<NSString *> *)weekTitles {
+    return @[@"整学期", @"第一周", @"第二周", @"第三周", @"第四周", @"第五周", @"第六周",
+        @"第七周", @"第八周", @"第九周", @"第十周", @"第十一周", @"第十二周", @"第十三周", @"第十四周", @"第十五周", @"第十六周"];
+}
+
 /// 检查整学期和每一周，含单双周、同名异地、完全重叠与部分重叠。
 - (void)verifyCourses {
     [self openWeek];
-    NSArray *titles = @[@"整学期", @"第一周", @"第二周", @"第三周", @"第四周", @"第五周", @"第六周",
-        @"第七周", @"第八周", @"第九周", @"第十周", @"第十一周", @"第十二周", @"第十三周", @"第十四周", @"第十五周", @"第十六周"];
+    NSArray *titles = [self weekTitles];
     NSInteger current = [self.plan[@"current"] integerValue];
     NSDictionary *weeks = self.plan[@"weeks"];
     for (NSInteger i = current - 1; i >= 0; i--) [self swipeTo:titles[i] earlier:YES];

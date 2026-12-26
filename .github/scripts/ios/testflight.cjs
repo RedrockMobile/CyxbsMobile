@@ -1,11 +1,11 @@
 const { appendFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { bundleId, request, required } = require('./app_store_connect.cjs');
-const { startExternalTesting } = require('./external_testing.cjs');
+const { startInternalTesting, startExternalTesting } = require('./testflight_groups.cjs');
 const { checkDistribution } = require('./rejection.cjs');
 const { archiveVersion, startBuild, waitForBuild, waitForUploadedBuild } = require('./xcode_cloud_candidate.cjs');
 
-/** 工作流确认外测勾选后，再核对同仓库 PR 的实际合入提交，供归档和外测共用。 */
+/** 工作流确认勾选后，再核对同仓库 PR 的实际合入提交，供归档和分发共用。 */
 function uploadPlan(pr, repo) {
   if (pr.head.repo.full_name !== repo || pr.base.ref !== 'develop' || !pr.merged || pr.state !== 'closed'
       || !/^[0-9a-f]{40}$/.test(pr.merge_commit_sha)) {
@@ -28,19 +28,20 @@ async function isCurrentDevelop(sha) {
   return current.commit.sha === sha;
 }
 
-/** 仅在外测任务中核对测试组、所属 App 和测试说明使用的语言。 */
-async function testGroup() {
-  const path = `/v1/betaGroups/${encodeURIComponent(required('TESTFLIGHT_BETA_GROUP_ID'))}`;
+/** 按勾选范围读取对应组，校验所属 App 和组类型，防止内测包误加外测组。 */
+async function testGroup(internal) {
+  const groupId = required(internal ? 'TESTFLIGHT_INTERNAL_GROUP_ID' : 'TESTFLIGHT_BETA_GROUP_ID');
+  const path = `/v1/betaGroups/${encodeURIComponent(groupId)}`;
   const { data: group, included } = await request(`${path}?include=app`);
   const app = included?.find(item => item.type === 'apps' && item.id === group.relationships.app.data.id);
   if (app?.attributes.bundleId !== bundleId || !app.attributes.primaryLocale
-      || group.attributes.isInternalGroup !== false || group.attributes.hasAccessToAllBuilds) {
-    throw new Error(`请选择 ${bundleId} 的指定构建外部测试组，并关闭该组自动接收全部构建。`);
+      || group.attributes.isInternalGroup !== internal || group.attributes.hasAccessToAllBuilds) {
+    throw new Error(`请选择 ${bundleId} 的${internal ? '内部' : '外部'}测试组，并关闭该组自动接收全部构建。`);
   }
   return { path, appId: app.id, name: group.attributes.name, locale: app.attributes.primaryLocale };
 }
 
-/** 上传核验成功就保存 Build，发版 PR 无需 Apple 密钥，也无需等待外测任务。 */
+/** 上传核验成功就保存 Build，发版 PR 无需 Apple 密钥，也无需等待分发任务。 */
 async function archive(plan) {
   const version = archiveVersion();
   const { cloudRunId, appId } = await startBuild(plan);
@@ -56,19 +57,20 @@ async function archive(plan) {
     version, buildNumber: build.attributes.version, buildId: build.id, expirationDate: build.attributes.expirationDate,
   };
   writeFileSync(join(required('RUNNER_TEMP'), 'daily-build.json'), JSON.stringify(record, null, 2) + '\n');
-  appendFileSync(required('GITHUB_OUTPUT'), `build_id=${build.id}\n`);
+  // 符号附件和后续正式提审共用 Apple 返回的构建身份。
+  appendFileSync(required('GITHUB_OUTPUT'), `build_id=${record.buildId}\nbuild_number=${record.buildNumber}\n`);
   appendFileSync(required('GITHUB_STEP_SUMMARY'),
     `\n已上传 iOS ${version} (${record.buildNumber})，Build ID \`${build.id}\`。\n`);
 }
 
-/** 两个任务各自检查合入提交。外测重跑只使用归档任务传来的 Build，不再触发 Cloud。 */
+/** 归档和分发各自检查合入提交。重跑任一分发任务都复用原 Build。 */
 async function main(command) {
   const pr = JSON.parse(required('MERGED_PR'));
   if (pr.merge_commit_sha !== required('GITHUB_SHA')) throw new Error('TestFlight 提交与本次 develop 推送不符。');
   const plan = uploadPlan(pr, required('GITHUB_REPOSITORY'));
   const isCurrent = () => isCurrentDevelop(plan.sha);
   if (!await isCurrent()) {
-    const message = `develop 已更新，跳过旧提交 ${plan.sha} 的${command === 'archive' ? '归档' : '外测'}。`;
+    const message = `develop 已更新，跳过旧提交 ${plan.sha} 的${command === 'archive' ? '归档' : '分发'}。`;
     console.log(message);
     appendFileSync(required('GITHUB_STEP_SUMMARY'), message + '\n');
     return;
@@ -76,15 +78,20 @@ async function main(command) {
   if (command === 'archive') return archive(plan);
   if (command !== 'distribute') throw new Error('请选择 archive 或 distribute。');
   const buildId = required('TESTFLIGHT_BUILD_ID');
-  const group = await testGroup();
+  const target = required('TESTFLIGHT_TARGET');
+  if (!['internal', 'external'].includes(target)) throw new Error('未知的 TestFlight 分发范围。');
+  const internal = target === 'internal';
+  const group = await testGroup(internal);
   await checkDistribution(group.appId);
-  const status = await startExternalTesting(group, buildId, async () => {
+  const distribute = internal ? startInternalTesting : startExternalTesting;
+  const status = await distribute(group, buildId, async () => {
     await checkDistribution(group.appId);
     return isCurrent();
   });
-  const message = `TestFlight 外部组「${group.name}」，${status}。`;
+  const label = internal ? '内部' : '外部';
+  const message = `TestFlight ${label}组「${group.name}」，${status}。`;
   console.log(message);
-  appendFileSync(required('GITHUB_STEP_SUMMARY'), `## TestFlight 外部测试\n\n${message}\n\nBuild ID \`${buildId}\`\n`);
+  appendFileSync(required('GITHUB_STEP_SUMMARY'), `## TestFlight ${label}测试\n\n${message}\n\nBuild ID \`${buildId}\`\n`);
 }
 
 if (require.main === module) main(process.argv[2]).catch(error => {
@@ -92,4 +99,4 @@ if (require.main === module) main(process.argv[2]).catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { uploadPlan, main };
+module.exports = { uploadPlan, main, testGroup };

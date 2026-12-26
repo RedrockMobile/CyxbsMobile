@@ -30,6 +30,10 @@ jobs:
   # 复用日常包时不创建标签。重新归档和补发都固定通过测试的源提交。
   pin_source:
     name: Pin Release Source
+    # 发布前等待同一 PR 同一提交的内测记录落盘，不能取消已启动的正式发布。
+    concurrency:
+      group: ios-release-build-${{ fromJSON(inputs.pr).number }}-${{ fromJSON(inputs.pr).head.sha }}
+      queue: max
     if: >-
       github.ref == 'refs/heads/release' &&
       ((github.event_name == 'push' && fromJSON(inputs.pr).merge_commit_sha == github.sha) ||
@@ -168,6 +172,7 @@ jobs:
     with:
       archive_action_id: ${{ needs.archive.outputs.archive_action_id }}
       build_id: ${{ fromJSON(needs.archive.outputs.candidate).buildId }}
+      build_number: ${{ fromJSON(needs.archive.outputs.candidate).buildNumber }}
     secrets:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}

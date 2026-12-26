@@ -1,0 +1,44 @@
+name: CI Security Review
+
+# 不按 paths 过滤。PR 撤回最后一个 CI 文件改动时，也要移除审查标签。
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+  # fork 的 review 事件没有写权限。这里只从默认分支重新读取 PR，不接收上游代码或附件。
+  workflow_run:
+    workflows: [CI Approval Event]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+  statuses: write
+  actions: write
+
+jobs:
+  review:
+    name: Flag CI Changes
+    if: >-
+      (github.event_name == 'pull_request_target' &&
+        (github.event.action != 'edited' || github.event.changes.base != null)) ||
+      (github.event.workflow_run.event == 'pull_request_review' &&
+        github.event.workflow_run.path == '.github/workflows/ci-approval-event.yml')
+    concurrency:
+      group: ci-security-review-${{ github.event.pull_request.number || github.event.workflow_run.display_title }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # 只读取定义本工作流的受信提交。PR 的改动只通过 GitHub API 作为文本检查。
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/notifications
+            .github/workflows
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const { reviewCI } = require('./.github/scripts/notifications/ci_security.cjs');
+            await reviewCI({ github, context });

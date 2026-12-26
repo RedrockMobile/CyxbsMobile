@@ -46,7 +46,6 @@ def main(command: str) -> None:
         _, info = prepare_symbols(directory / "ios.archive", directory)
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             print(f"version={info['CFBundleShortVersionString']}", file=output)
-            print(f"build_number={info['CFBundleVersion']}", file=output)
         return
 
     if command != "upload":
@@ -60,7 +59,7 @@ def main(command: str) -> None:
     upload_symbols(directory, download_tool(directory), app_id=os.environ["BUGLY_IOS_APP_ID"],
                    app_key=os.environ["BUGLY_IOS_APP_KEY"], bundle=info["CFBundleIdentifier"],
                    version=version, platform="IOS", source=directory / "symbols")
-    print(f"Bugly dSYM 上传成功：iOS {version} ({info['CFBundleVersion']})")
+    print(f"Bugly dSYM 上传成功：iOS {version} (App Store Build {os.environ['ASC_BUILD_NUMBER']})")
 
 
 if __name__ == "__main__":

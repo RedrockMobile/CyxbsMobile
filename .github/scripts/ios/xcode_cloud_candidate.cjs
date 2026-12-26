@@ -120,12 +120,13 @@ async function resumeBuild({ sha, tag, fix, cloudRunId, cloudBuild }) {
   return { cloudRunId, cloudBuild, appId: app.id };
 }
 
-/** 等待指定 Cloud 运行，只有目标提交归档成功才能向后续任务传递运行 ID。 */
-async function waitForBuild(runId, expectedSha) {
+/** 内测传入当前 PR 校验函数。过期时停止 GitHub 轮询并返回 false，不影响 Cloud 上的其他构建。 */
+async function waitForBuild(runId, expectedSha, isCurrent) {
   const path = `/v1/ciBuildRuns/${encodeURIComponent(runId)}`;
   const deadline = Date.now() + cloudTimeoutHours * 60 * 60_000;
   let previousProgress;
   while (true) {
+    if (isCurrent && !await isCurrent()) return false;
     const { data: run } = await request(path);
     const { attributes } = run;
     const label = `Xcode Cloud #${attributes.number}（${runId}）`;
@@ -149,7 +150,7 @@ async function waitForBuild(runId, expectedSha) {
       appendFileSync(required('GITHUB_OUTPUT'), `archive_action_id=${actions[0].id}\n`);
       appendFileSync(required('GITHUB_STEP_SUMMARY'),
         `## iOS 真机归档通过\n\n${message}\n\n提交 \`${expectedSha}\` · [App Store Connect](https://appstoreconnect.apple.com/apps)\n`);
-      return;
+      return true;
     }
     // 只在状态变化时记录，避免长时间归档刷屏。
     if (attributes.executionProgress !== previousProgress) {
@@ -201,12 +202,13 @@ async function readBuildDetails(buildId, version) {
   return { build, app };
 }
 
-/** Cloud 归档成功后锁定 Build ID，后续只轮询这一个 Build 的分发状态。 */
-async function waitForUploadedBuild(runId, version, appId) {
+/** 锁定 Cloud 返回的唯一 Build。若内测请求在 Apple 处理期间失效，停止等待并返回空。 */
+async function waitForUploadedBuild(runId, version, appId, isCurrent) {
   const deadline = Date.now() + 30 * 60_000;
   let buildId;
   let previousState;
   while (Date.now() < deadline) {
+    if (isCurrent && !await isCurrent()) return;
     buildId ??= await cloudBuildId(runId);
     const details = buildId && await readBuildDetails(buildId, version);
     if (details) {
@@ -226,6 +228,18 @@ async function waitForUploadedBuild(runId, version, appId) {
 /** 从已固定的源码归档，上传后核对真实版本。正式包不主动加入外部测试组。 */
 async function archiveRelease(target) {
   const { sha, version } = target;
+  // 正式发布仍从 Apple 读取归档动作和 Build 详情，让符号任务与全新归档使用同一条路径。
+  if (target.internalBuild) {
+    const record = target.internalBuild;
+    await waitForBuild(record.cloudRunId, sha);
+    if (await cloudBuildId(record.cloudRunId) !== record.buildId) throw new Error('内测 Build 与 Cloud 归档不符。');
+    const details = await readBuildDetails(record.buildId, version);
+    if (!details || details.build.attributes.version !== record.buildNumber) throw new Error('内测 Build 未就绪或构建号不符。');
+    await checkDistribution(details.app.id);
+    console.log(`复用内测 Build ${record.buildNumber}，跳过 Cloud 归档。`);
+    appendFileSync(required('GITHUB_OUTPUT'), `candidate=${JSON.stringify(record)}\n`);
+    return;
+  }
   const { cloudRunId, cloudBuild, appId } = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch'
     ? await resumeBuild(target) : await startBuild(target);
   // 即使等待超时，独立的失败通知任务也能给出正确的恢复参数。

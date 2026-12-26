@@ -41,7 +41,7 @@ interface CourseBottomSheetHeaderExtension : CourseItemExtension {
   fun CourseBottomSheetHeaderContent(modifier: Modifier)
 }
 
-// 只显示文本的 BottomSheet Header
+/** 课表折叠时的文字提示。只有传入操作的提示才自行处理手势。 */
 class HintCourseBottomSheetHeader(
   val hint: String,
   val onLongClick: (() -> Unit)? = null,
@@ -50,17 +50,23 @@ class HintCourseBottomSheetHeader(
 
   @Composable
   override fun CourseBottomSheetHeaderContent(modifier: Modifier) {
+    // 无课、假期等提示位于标题栏中央，空的点击监听也会拦住父布局的展开手势。
+    val gestures = if (onClick == null && onLongClick == null) {
+      Modifier
+    } else {
+      Modifier.combinedClickable(
+        interactionSource = null,
+        indication = null,
+        onLongClick = onLongClick,
+        onClick = { onClick?.invoke() },
+      )
+    }
     Box(modifier = modifier.fillMaxSize()) {
       Text(
         modifier = Modifier
           .align(Alignment.BottomCenter)
           .padding(bottom = 6.dp)
-          .combinedClickable(
-            interactionSource = null,
-            indication = null,
-            onLongClick = { onLongClick?.invoke() },
-            onClick = { onClick?.invoke() },
-          ),
+          .then(gestures),
         text = hint,
         color = LocalAppColors.current.tvLv4,
         fontSize = 14.sp,

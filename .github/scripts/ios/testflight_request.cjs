@@ -1,5 +1,10 @@
 const marker = '<!-- cyxbs-testflight-request -->';
-const checkbox = '- [ ] 发起 TestFlight 外测';
+const checkboxes = {
+  internal: '- [ ] 发起 TestFlight 内测',
+  external: '- [ ] 发起 TestFlight 外测',
+};
+// 同一外测组的各个构建共用公开邀请链接，评论直接展示完整地址，方便复制。
+const publicLink = 'https://testflight.apple.com/join/2H9yMzxe';
 
 /** 只查当前 PR 中机器人创建的专用评论，普通成员复制的内容不能作为授权。 */
 async function requestComment({ github, context }) {
@@ -9,33 +14,43 @@ async function requestComment({ github, context }) {
   return comments.find(c => c.user.login === 'github-actions[bot]' && c.body.startsWith(marker));
 }
 
-/** 确认针对整条 PR。追加提交或重跑 CI 时保留已有勾选，最终构建仍须通过最新提交的检查。 */
+/** 仅升级从未编辑的旧评论。机器人改写已勾选的评论会覆盖授权人的身份和编辑时间。 */
 async function postRequest(client) {
-  if (await requestComment(client)) return;
+  const comment = await requestComment(client);
   const { github, context } = client;
-  await github.rest.issues.createComment({
-    ...context.repo, issue_number: context.payload.pull_request.number,
-    body: [marker, '### iOS 真机测试', '', checkbox, '',
-      '有写权限的成员可在合入前勾选。合入 develop 后才会启动 Xcode Cloud 打包、上传并申请外测。未勾选不打包，不影响正式发版。',
-      '', '**如果临近发版，必须等 `release` 发版 PR 合入并成功提交 App Store 审核后，才能勾选。**',
-      '提前申请 TestFlight 外测可能导致正式版无法并行送审，延误发版。本 PR 若已合入，请在后续 PR 中勾选。'].join('\n'),
-  });
+  const body = [marker, '### iOS 真机测试', '',
+    '有写权限的成员可在合入 `develop` 前勾选，合入后打包分发。两项都选只打一次包，都不选就不打包。', '',
+    checkboxes.internal, '  分发给 App Store Connect 内部测试组。', '',
+    checkboxes.external, '  **临近发版时，必须等 `release` 发版 PR 合入并成功提交 App Store 审核后，才能勾选外测。**',
+    '  提前申请外测可能导致正式版无法并行送审，延误发版。', '',
+    `TestFlight 外测邀请链接：${publicLink}`].join('\n');
+  if (!comment) {
+    await github.rest.issues.createComment({
+      ...context.repo, issue_number: context.payload.pull_request.number, body,
+    });
+  } else if (comment.created_at === comment.updated_at && comment.body.includes(checkboxes.external)
+      && !comment.body.includes('发起 TestFlight 内测')) {
+    await github.rest.issues.updateComment({ ...context.repo, comment_id: comment.id, body });
+  }
 }
 
-/** 合入后核对实际编辑人和编辑时间，评论仅表达是否发外测，不能指定提交、版本或 Build。 */
-async function approved(client) {
+/** 只返回合入前有写权限的编辑人勾选的分发范围，评论不能指定组 ID、提交或 Build。 */
+async function approvedTargets(client) {
   const comment = await requestComment(client);
-  if (!comment?.body.split(/\r?\n/).includes(checkbox.replace('[ ]', '[x]'))) return false;
+  if (!comment) return [];
+  const lines = comment.body.split(/\r?\n/);
+  const targets = Object.keys(checkboxes).filter(key => lines.includes(checkboxes[key].replace('[ ]', '[x]')));
+  if (!targets.length) return [];
   const { github, context } = client;
   const { node } = await github.graphql(`query($id: ID!) {
     node(id: $id) { ... on IssueComment { body editor { login } lastEditedAt } }
   }`, { id: comment.node_id });
   if (!node?.editor || node.body !== comment.body || !node.lastEditedAt
-      || Date.parse(node.lastEditedAt) > Date.parse(context.payload.pull_request.merged_at)) return false;
+      || !(Date.parse(node.lastEditedAt) <= Date.parse(context.payload.pull_request.merged_at))) return [];
   const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
     ...context.repo, username: node.editor.login,
   });
-  return ['admin', 'maintain', 'write'].includes(data.permission);
+  return ['admin', 'maintain', 'write'].includes(data.permission) ? targets : [];
 }
 
-module.exports = { postRequest, approved };
+module.exports = { postRequest, approvedTargets };
